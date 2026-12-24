@@ -24,6 +24,8 @@ for (const [system, ua] of Object.entries(systems))
     await page.getByLabel("Note", { exact: true }).waitFor();
 
     await expect(page.locator("html")).toHaveClass({ linux: /\blinux\b/, macos: /\bmacos\b/, windows: /^(?!.*\b(linux|macos)\b)/ }[system]!);
+    const logo = page.locator("header h1 img");
+    await expect(logo).toBeVisible();
     const controls = page.locator(".window-controls button");
     if (system !== "linux") return void (await expect(controls).toHaveCount(0));
     await expect(controls).toHaveCount(3);
@@ -32,4 +34,6 @@ for (const [system, ua] of Object.entries(systems))
     const x = async (name: string) => (await page.getByRole("button", { name, exact: true }).boundingBox())!.x;
     expect(await x("Close window")).toBeLessThan(await x("Search"));
     expect(await x("Search")).toBeLessThan(await x("Minimize"));
+    expect(await x("Close window")).toBeLessThan((await logo.boundingBox())!.x);
+    expect((await logo.boundingBox())!.x).toBeLessThan(60);
   });

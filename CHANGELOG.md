@@ -6,8 +6,8 @@
 - public links to files. Anyone with the link can open the file without an account, until you revoke it in the file's menu or in Settings. The key is only in the link, so the server still can't read the file
 
 ### Changed
-- the macOS app looks like a Mac app, with the window buttons in its own toolbar and the system's font sizes, menus and dialogs
-- the Linux app looks like a GNOME app (libadwaita 1.10), with its own header bar, rounded corners and the window buttons where your desktop has them
+- the macOS app looks like a Mac app, with the window buttons and the logo in its own toolbar and the system's font sizes, menus and dialogs
+- the Linux app looks like a GNOME app (libadwaita 1.10), with the logo in its own header bar, rounded corners and the window buttons where your desktop has them
 
 ## [0.1.0] - 2026-12-24
 
