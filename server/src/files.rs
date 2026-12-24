@@ -1,5 +1,6 @@
 use crate::{
-    auth::{MediaUser, User},
+    auth::{random_hex, MediaUser, User},
+    db::now,
     App, Error, Result,
 };
 use axum::{
@@ -24,6 +25,7 @@ use tower_http::services::ServeFile;
 
 const ABANDONED: Duration = Duration::from_secs(24 * 3600);
 const MAX_THUMB: usize = 512 * 1024;
+const MAX_SHARE: usize = 16 * 1024;
 
 /// Ids become file names, so only a canonical UUID is accepted.
 pub fn check_id(id: &str) -> Result<()> {
@@ -185,10 +187,14 @@ pub async fn get_file(State(app): State<Arc<App>>, user: MediaUser, Path(id): Pa
     serve(app, user, id, path, req).await
 }
 
-/// Always encrypted, only the devices know what is inside.
 async fn serve(app: Arc<App>, MediaUser(user): MediaUser, id: String, path: PathBuf, req: Request) -> Result<Response> {
     check_id(&id)?;
     app.run(move |db| owned(db, &id, user)).await?;
+    send(path, req, "private, max-age=31536000, immutable").await
+}
+
+/// Always encrypted, only the devices and public links know what is inside.
+async fn send(path: PathBuf, req: Request, cache: &'static str) -> Result<Response> {
     let mut res = ServeFile::new(path)
         .oneshot(req)
         .await
@@ -200,6 +206,77 @@ async fn serve(app: Arc<App>, MediaUser(user): MediaUser, id: String, path: Path
     let h = res.headers_mut();
     h.insert(header::CONTENT_TYPE, HeaderValue::from_static("application/octet-stream"));
     h.insert(header::X_CONTENT_TYPE_OPTIONS, HeaderValue::from_static("nosniff"));
-    h.insert(header::CACHE_CONTROL, HeaderValue::from_static("private, max-age=31536000, immutable"));
+    h.insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
     Ok(res)
+}
+
+#[derive(Deserialize)]
+pub struct NewShare {
+    /// What the file is, encrypted with the file's own key.
+    data: String,
+}
+
+/// Makes a public link. A file has at most one, so asking again returns the same.
+pub async fn share(State(app): State<Arc<App>>, user: User, Path(id): Path<String>, Json(s): Json<NewShare>) -> Result<Json<Value>> {
+    if s.data.is_empty() || s.data.len() > MAX_SHARE {
+        return Err(Error::bad("Invalid link"));
+    }
+    app.run(move |db| {
+        owned(db, &id, user.id)?;
+        // Only files in a note. Others may be incomplete.
+        db.execute(
+            "INSERT INTO share SELECT ?, file_id, ?, ? FROM message_file WHERE file_id = ? ON CONFLICT DO NOTHING",
+            params![random_hex::<16>(), s.data, now(), id],
+        )?;
+        db.query_row("SELECT token FROM share WHERE file_id = ?", [id], |r| r.get::<_, String>(0))
+            .optional()?
+            .map(|token| Json(json!({ "token": token })))
+            .ok_or_else(Error::not_found)
+    })
+    .await
+}
+
+pub async fn unshare(State(app): State<Arc<App>>, user: User, Path(id): Path<String>) -> Result<StatusCode> {
+    app.run(move |db| {
+        owned(db, &id, user.id)?;
+        db.execute("DELETE FROM share WHERE file_id = ?", [id])?;
+        Ok(StatusCode::NO_CONTENT)
+    })
+    .await
+}
+
+/// The account's public links, newest first.
+pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<Value>>> {
+    app.run(move |db| {
+        let mut q = db.prepare(
+            "SELECT s.token, s.file_id, m.id, s.created_at FROM share s JOIN message_file f ON f.file_id = s.file_id
+             JOIN message m ON m.n = f.message_n WHERE m.user_id = ? ORDER BY s.created_at DESC",
+        )?;
+        let rows = q.query_map([user.id], |r| {
+            Ok(json!({ "token": r.get::<_, String>(0)?, "file_id": r.get::<_, String>(1)?,
+                "message_id": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)? }))
+        })?;
+        Ok(Json(rows.collect::<rusqlite::Result<_>>()?))
+    })
+    .await
+}
+
+/// Public. The token can't be guessed, and without the key from the link the answer is useless.
+pub async fn shared(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Response> {
+    let data: String = app
+        .run(move |db| {
+            db.query_row("SELECT data FROM share WHERE token = ?", [token], |r| r.get(0)).optional()?.ok_or_else(Error::not_found)
+        })
+        .await?;
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "data": data }))).into_response())
+}
+
+/// Public. Never cached on the way, a revoked link has to stop working at once.
+pub async fn shared_file(State(app): State<Arc<App>>, Path(token): Path<String>, req: Request) -> Result<Response> {
+    let id: String = app
+        .run(move |db| {
+            db.query_row("SELECT file_id FROM share WHERE token = ?", [token], |r| r.get(0)).optional()?.ok_or_else(Error::not_found)
+        })
+        .await?;
+    send(app.file(&id), req, "no-store").await
 }

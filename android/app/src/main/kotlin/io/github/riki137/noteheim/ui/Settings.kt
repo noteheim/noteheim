@@ -62,15 +62,18 @@ import androidx.compose.ui.unit.sp
 import io.github.riki137.noteheim.Device
 import io.github.riki137.noteheim.Me
 import io.github.riki137.noteheim.Repo
+import io.github.riki137.noteheim.Share
 import io.github.riki137.noteheim.addPerson as add
 import io.github.riki137.noteheim.changePassword as change
 import io.github.riki137.noteheim.createPairCode
+import io.github.riki137.noteheim.listShares
+import io.github.riki137.noteheim.revokeShare
 import io.nayuki.qrcodegen.QrCode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
 
-private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), People("People"), Person("Add person"), Password("Change password") }
+private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), People("People"), Person("Add person"), Password("Change password") }
 
 @Composable
 fun Settings(signedOut: () -> Unit, close: () -> Unit) {
@@ -82,6 +85,7 @@ fun Settings(signedOut: () -> Unit, close: () -> Unit) {
     var page by remember { mutableStateOf(Page.Menu) }
     var devices by remember { mutableStateOf<List<Device>?>(null) }
     var people by remember { mutableStateOf<List<Me>?>(null) }
+    var links by remember { mutableStateOf<List<Pair<Share, String>>?>(null) }
     var qr by remember { mutableStateOf<QrCode?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf("") }
@@ -111,6 +115,7 @@ fun Settings(signedOut: () -> Unit, close: () -> Unit) {
     }
     suspend fun load() {
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
+        if (page == Page.Links) links = listShares().map { it to (Repo.file(it.message_id, it.file_id)?.name ?: "A file that isn't on this phone yet") }
         if (page == Page.People) people = Repo.api.call("GET", "/api/users")
     }
     fun go(to: Page) {
@@ -203,6 +208,7 @@ fun Settings(signedOut: () -> Unit, close: () -> Unit) {
                     Page.Menu -> {
                         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { Quiet("Signed in to $server as ${me.name}") }
                         Item("Devices", "Add another device, or sign one out") { go(Page.Devices) }
+                        Item("Public links", "Files you shared, and revoking them") { go(Page.Links) }
                         if (me.is_admin) Item("People", "Who can use this server") { go(Page.People) }
                         Item("Change password", "Signs out your other devices") { go(Page.Password) }
                         Item("Sign out", click = ::signOut)
@@ -236,6 +242,23 @@ fun Settings(signedOut: () -> Unit, close: () -> Unit) {
                                             Repo.api.call<Unit>("DELETE", "/api/sessions/${d.id}")
                                             load()
                                         }
+                                    }
+                                }
+                            }
+                        }
+                    }
+
+                    Page.Links -> Section {
+                        Quiet("Anyone with one of these links can open its file without signing in. To make one, hold a file and choose \"Public link\".")
+                        Problem()
+                        val all = links
+                        if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)
+                        for ((share, name) in all.orEmpty()) {
+                            Entry(name, "Created ${seen(share.created_at)}", "Revoke", busy) {
+                                ask = Question("Revoke the link to $name? It stops working for everyone who has it.", "Revoke") {
+                                    run {
+                                        revokeShare(share.file_id)
+                                        load()
                                     }
                                 }
                             }

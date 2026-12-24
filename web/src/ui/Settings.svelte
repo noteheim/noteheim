@@ -4,6 +4,7 @@
   import { addPerson, changePassword as change, createPairCode } from "../lib/account";
   import { api, ApiError, server, setServer } from "../lib/api";
   import { isTouch } from "../lib/platform";
+  import { listShares, revokeShare, type Share } from "../lib/share";
   import { store } from "../lib/store.svelte";
   import { stop } from "../lib/sync";
   import { ui } from "../lib/ui.svelte";
@@ -13,13 +14,14 @@
 
   interface Session { id: number; device: string; last_seen: number; current: boolean }
   interface User { id: number; name: string; is_admin: boolean }
-  const titles = { "": "Settings", devices: "Devices", people: "People", person: "Add person", password: "Change password" };
+  const titles = { "": "Settings", devices: "Devices", links: "Public links", people: "People", person: "Add person", password: "Change password" };
   type Page = keyof typeof titles;
 
   let dialog: HTMLDialogElement;
   let page = $state<Page>("");
   let sessions = $state.raw<Session[] | null>(null);
   let users = $state.raw<User[] | null>(null);
+  let links = $state.raw<(Share & { name: string })[] | null>(null);
   let qr = $state("");
   let busy = $state(false);
   let failed = $state("");
@@ -50,6 +52,11 @@
   async function load() {
     if (page === "devices") sessions = (await api<Session[]>("GET", "/api/sessions")).sort((a, b) => +b.current - +a.current);
     if (page === "people") users = await api("GET", "/api/users");
+    if (page === "links") {
+      const [shares, notes] = await Promise.all([listShares(), store.all()]);
+      const names = new Map(notes.flatMap((m) => m.files.map((f) => [f.id, f.name])));
+      links = shares.map((s) => ({ ...s, name: names.get(s.file_id) ?? "A file that isn't on this device yet" }));
+    }
   }
   function go(to: Page) {
     dialog.focus(); // the button that was pressed is about to disappear
@@ -95,6 +102,10 @@
   async function signOutDevice(s: Session) {
     if (!(await ui.ask(`Sign out ${s.device || "this unknown device"}?`, "Sign out"))) return;
     await run(async () => (await api("DELETE", `/api/sessions/${s.id}`), await load()));
+  }
+  async function revoke(s: Share & { name: string }) {
+    if (!(await ui.ask(`Revoke the link to ${s.name}? It stops working for everyone who has it.`, "Revoke"))) return;
+    await run(async () => (await revokeShare(s.file_id), await load()));
   }
   async function removeUser(u: User) {
     if (!(await ui.ask(`Remove ${u.name} and delete all their notes and files?`, "Remove"))) return;
@@ -188,6 +199,23 @@
           {@render waiting()}
         {/if}
       </section>
+    {:else if page === "links"}
+      <section>
+        <p>Anyone with one of these links can open its file without signing in. To make one, choose "Public link" in the menu of a file.</p>
+        {@render problem()}
+        {#if links}
+          <ul>
+            {#each links as s (s.token)}
+              <li><span>{s.name}<small>Created {seen(s.created_at)}</small></span>
+                <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
+            {:else}
+              <li>There are no public links.</li>
+            {/each}
+          </ul>
+        {:else}
+          {@render waiting()}
+        {/if}
+      </section>
     {:else if page === "people"}
       <section>
         <p>Everyone has their own private notes.</p>
@@ -225,6 +253,7 @@
       <p class="me">Signed in to <span class="address">{at.host}</span> as <span class="address">{store.me?.name}</span></p>
       <nav>
         {@render row("devices", isTouch ? "Add another device, or sign one out" : "Add your phone, or sign out a device")}
+        {@render row("links", "Files you shared, and revoking them")}
         {#if store.me?.is_admin}{@render row("people", "Who can use this server")}{/if}
         {@render row("password", "Signs out your other devices")}
         <button class="row danger" onclick={signOut} disabled={busy}>Sign out</button>

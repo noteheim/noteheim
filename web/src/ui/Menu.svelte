@@ -23,6 +23,7 @@
         list.push(["copy", "Copy image", () => copyImage(target).then(() => ui.say("Copied"), () => ui.say("This image can't be copied. Save it instead."))]);
       if (canOpen(target) && !isVisual(target)) list.push(["file", "Open", () => open(target)]);
       list.push(["download", "Save file", () => save(target)]);
+      list.push(["link", "Public link", () => (ui.sharing = target)]);
     }
     if (sent && m.files.length > 1) list.push(["download", `Save all ${m.files.length} files`, async () => {
       for (const f of m.files) (await save(f), await new Promise((r) => setTimeout(r, 300))); // browsers drop downloads started together

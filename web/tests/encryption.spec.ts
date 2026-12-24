@@ -133,6 +133,80 @@ test("an opened page can't reach the notes", async ({ server, browser, browserNa
   await expect(tab.locator("body")).toHaveText("opened-blocked");
 });
 
+test("a public link opens one file without an account until it is revoked @phone", async ({ server, browser }) => {
+  const page = await server.device(browser);
+  const requests: string[] = [];
+  page.context().on("request", (r) => requests.push(r.url() + (r.postData() ?? "")));
+  await attach(page, "secret-name.html", "text/html", Buffer.from("<b>secret-content</b>"));
+  await write(page, "secret-caption");
+  await expect(page.getByTitle("Saved", { exact: true })).toHaveCount(1);
+  const dialog = page.getByRole("dialog", { name: "Public link" });
+  const create = async () => {
+    await page.locator("[data-file]").dispatchEvent("contextmenu", { clientX: 50, clientY: 50, bubbles: true });
+    await page.getByRole("menuitem", { name: "Public link" }).click();
+    await dialog.getByRole("button", { name: "Create link" }).click();
+    return dialog.getByRole("textbox").inputValue();
+  };
+  const link = await create();
+  expect(link).toMatch(/\/s\/[0-9a-f]{32}#[0-9a-f]{64}$/);
+
+  const visitor = await (await browser.newContext()).newPage();
+  visitor.context().on("request", (r) => requests.push(r.url() + (r.postData() ?? "")));
+  await visitor.goto(link);
+  await expect(visitor.getByRole("heading")).toHaveText("secret-name.html");
+  await expect(visitor.getByText("secret-caption")).toHaveCount(0);
+  const [download] = await Promise.all([visitor.waitForEvent("download"), visitor.getByRole("button", { name: "Download" }).click()]);
+  expect(download.suggestedFilename()).toBe("secret-name.html");
+  expect(readFileSync(await download.path(), "utf8")).toBe("<b>secret-content</b>");
+  expect(await visitor.evaluate(() => [localStorage.length, document.cookie])).toEqual([0, ""]);
+  // The key is only in the link.
+  const seen = server.disk().toString("latin1") + requests.map((r) => r.split("#")[0]).join("\n");
+  for (const s of ["secret", link.split("#")[1]]) expect(seen).not.toContain(s);
+
+  await visitor.goto("about:blank");
+  await visitor.goto(link.slice(0, -1));
+  await expect(visitor.getByRole("alert")).toContainText("not complete");
+  await visitor.goto("about:blank");
+  await visitor.goto(link.slice(0, -4) + (link.endsWith("0000") ? "1111" : "0000"));
+  await expect(visitor.getByRole("alert")).toContainText("not complete");
+
+  await dialog.getByRole("button", { name: "Revoke" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
+  await expect(dialog.getByRole("button", { name: "Create link" })).toBeVisible();
+  await visitor.goto("about:blank");
+  await visitor.goto(link);
+  await expect(visitor.getByRole("alert")).toContainText("revoked");
+
+  // Sharing again gives another link, which Settings can revoke too.
+  await dialog.getByRole("button", { name: "Close" }).click();
+  const second = await create();
+  expect(second).not.toBe(link);
+  await dialog.getByRole("button", { name: "Close" }).click();
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Public links/ }).click();
+  await page.getByRole("button", { name: "Revoke the link to secret-name.html" }).click();
+  await page.getByRole("alertdialog").getByRole("button", { name: "Revoke" }).click();
+  await expect(page.getByText("There are no public links.")).toBeVisible();
+  await visitor.goto("about:blank");
+  await visitor.goto(second);
+  await expect(visitor.getByRole("alert")).toContainText("revoked");
+});
+
+test("a shared picture is shown right away, also on a plain http:// address", async ({ server, browser }) => {
+  server.host = Object.values(networkInterfaces()).flat().find((i) => i!.family === "IPv4" && !i!.internal)!.address;
+  const page = await server.device(browser);
+  await attach(page, "icon.png", "image/png", readFileSync(join(import.meta.dirname, "../public/icon-180.png")));
+  await write(page, "");
+  await expect(page.getByTitle("Saved", { exact: true })).toHaveCount(1);
+  await page.locator("[data-file], .album button, .album img").first().dispatchEvent("contextmenu", { clientX: 50, clientY: 50, bubbles: true });
+  await page.getByRole("menuitem", { name: "Public link" }).click();
+  const dialog = page.getByRole("dialog", { name: "Public link" });
+  await dialog.getByRole("button", { name: "Create link" }).click();
+  const visitor = await (await browser.newContext()).newPage();
+  await visitor.goto(await dialog.getByRole("textbox").inputValue());
+  await expect.poll(() => visitor.getByRole("img", { name: "icon.png" }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(180);
+});
+
 test("notes from version 0.1 are encrypted after the first sign-in", async ({ server, browser }) => {
   await server.stop();
   rmSync(server.dir, { recursive: true });

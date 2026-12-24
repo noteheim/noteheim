@@ -155,6 +155,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/files", post(files::create))
         .route("/api/files/{id}", patch(files::upload).layer(DefaultBodyLimit::disable()))
         .route("/api/files/{id}/thumb", put(files::put_thumb))
+        .route("/api/files/{id}/share", put(files::share).delete(files::unshare))
+        .route("/api/shares", get(files::shares))
+        .route("/api/shares/{token}", get(files::shared)) // this one and the next are public
+        .route("/api/shares/{token}/file", get(files::shared_file))
         .route("/files/{id}", get(files::get_file))
         .route("/thumbs/{id}", get(files::get_thumb))
         .fallback(web)

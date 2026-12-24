@@ -316,6 +316,7 @@ fun Main(ui: Ui) {
         val gallery = messages.asReversed().filter { it.id !in waiting }.flatMap { m -> m.files.filter { it.isVisual } }
         Viewer(gallery.ifEmpty { listOf(first) }, first) { ui.viewing = null }
     }
+    ui.sharing?.let { ShareDialog(it) { ui.sharing = null } }
     if (ui.settings) Settings(ui::clear) { ui.settings = false }
 }
 
@@ -367,6 +368,7 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
         if (sent && target != null) {
             Item(Icons.file, "Open", choose { open(target) })
             Item(Icons.download, "Save file", choose { save(context, target) })
+            Item(Icons.link, "Public link", choose { ui.sharing = target })
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })
         Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
@@ -375,7 +377,7 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
     }
 }
 
-private fun copy(context: Context, text: String) {
+fun copy(context: Context, text: String) {
     context.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Note", text))
     // Newer Android versions show their own confirmation.
     if (android.os.Build.VERSION.SDK_INT < 33) say(context, "Copied")

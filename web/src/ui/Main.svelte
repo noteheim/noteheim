@@ -318,6 +318,7 @@
 <Composer />
 {#if ui.menu}<Menu {...ui.menu} />{/if}
 {#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}
+{#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share file={ui.sharing} />{/await}{/if}
 {#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}
 
 <style>
