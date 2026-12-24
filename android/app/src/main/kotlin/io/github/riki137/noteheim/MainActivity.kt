@@ -66,6 +66,7 @@ class MainActivity : ComponentActivity() {
         // Reopening from the list of recent apps delivers the old intent again.
         if (intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY != 0) return
         when (intent.action) {
+            REMINDER -> ui.reveal = intent.getStringExtra("id").orEmpty()
             Intent.ACTION_VIEW -> {
                 val u = intent.data ?: return
                 ui.link = PairLink(u.getQueryParameter("server") ?: return, u.getQueryParameter("code") ?: return)

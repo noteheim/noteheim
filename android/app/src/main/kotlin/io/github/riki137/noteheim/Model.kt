@@ -37,12 +37,17 @@ data class Message(
     val files: List<FileInfo> = emptyList(),
     /** Only when the body is a single link. The title is empty until a device that can open pages adds it. */
     val preview: Preview? = null,
+    /** When to remind, in ms. */
+    val remind_at: Long? = null,
 )
 
 @Serializable data class Preview(val title: String = "", val description: String = "")
 
 /** What is encrypted in [WireMessage.data]. */
-@Serializable data class Content(val body: String = "", val files: List<FileInfo> = emptyList(), val preview: Preview? = null)
+@Serializable
+data class Content(val body: String = "", val files: List<FileInfo> = emptyList(), val preview: Preview? = null, val remind_at: Long? = null)
+
+const val UNREADABLE = "This note can't be decrypted."
 
 /** A message as the server has it. */
 @Serializable
@@ -55,8 +60,8 @@ data class WireMessage(
     val seq: Long = 0,
 ) {
     fun open(notes: Notes): Message {
-        val content = if (data == null) Content() else notes.open(id, data) ?: Content("This note can't be decrypted.")
-        return Message(id, content.body, created_at, edited_at, deleted, seq, content.files, content.preview)
+        val content = if (data == null) Content() else notes.open(id, data) ?: Content(UNREADABLE)
+        return Message(id, content.body, created_at, edited_at, deleted, seq, content.files, content.preview, content.remind_at)
     }
 }
 
@@ -68,6 +73,7 @@ data class Op(
     val id: String,
     val body: String = "",
     val files: List<FileInfo> = emptyList(),
+    val remind_at: Long? = null,
     /** Text never waits behind a large upload: each lane is sent in order, independently. */
     val lane: Lane,
     val created_at: Long,
@@ -75,7 +81,7 @@ data class Op(
     val error: String? = null,
 )
 
-@Serializable enum class Kind { Create, Edit, Delete }
+@Serializable enum class Kind { Create, Edit, Remind, Delete }
 
 @Serializable enum class Lane { Text, Upload }
 
@@ -96,6 +102,9 @@ data class Op(
 
 @Serializable data class Batch(val messages: List<WireMessage>, val cursor: Long, val reset: Boolean = false)
 
+/** Whether a browser of this account is woken up by the server, which needs the times of reminders for it. */
+@Serializable data class PushStatus(val on: Boolean = false)
+
 @Serializable data class Received(val received: Long)
 
 @Serializable data class Status(val app: String = "", val id: String? = null, val needs_setup: Boolean = false)
@@ -115,10 +124,13 @@ fun overlay(messages: List<Message>, outbox: List<Op>): List<Message> {
     val stored = messages.mapNotNull { m ->
         val mine = ops[m.id] ?: return@mapNotNull m
         if (mine.any { it.kind == Kind.Delete }) return@mapNotNull null
-        mine.lastOrNull { it.kind == Kind.Edit }?.let { m.copy(body = it.body, edited_at = it.created_at, preview = null) } ?: m
+        val edited = mine.lastOrNull { it.kind == Kind.Edit }?.let { m.copy(body = it.body, edited_at = it.created_at, preview = null) } ?: m
+        mine.lastOrNull { it.kind == Kind.Remind }?.let { edited.copy(remind_at = it.remind_at) } ?: edited
     }
     val waiting = outbox.filter { it.kind == Kind.Create && it.id !in known }.map { op ->
-        Message(op.id, ops.getValue(op.id).last { it.kind != Kind.Delete }.body, op.created_at, files = op.files)
+        val mine = ops.getValue(op.id)
+        val body = mine.last { it.kind == Kind.Create || it.kind == Kind.Edit }.body
+        Message(op.id, body, op.created_at, files = op.files, remind_at = mine.lastOrNull { it.kind == Kind.Remind }?.remind_at)
     }
     return stored + waiting
 }

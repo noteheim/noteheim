@@ -1,7 +1,9 @@
 package io.github.riki137.noteheim.ui
 
+import android.content.Context
 import android.net.Uri
 import android.text.format.DateFormat
+import android.text.format.DateUtils
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -250,10 +252,18 @@ private fun Stamp(m: Message, op: Op?, color: Color, background: Color?) {
         Arrangement.spacedBy(4.dp),
         Alignment.CenterVertically,
     ) {
+        m.remind_at?.let { at ->
+            Icon(Icons.bell.value, "Reminder", Modifier.size(14.dp), color)
+            Text(remember(at) { reminderLabel(context, at) }, Modifier.padding(end = 4.dp), color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
+        }
         Text(if (m.edited_at != null) "edited $time" else time, color = color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
         Icon(icon.value, meaning, Modifier.size(14.dp), if (op?.error != null) LocalPalette.current.danger else color)
     }
 }
+
+private fun reminderLabel(context: Context, at: Long) =
+    if (DateUtils.isToday(at)) DateFormat.getTimeFormat(context).format(Date(at))
+    else DateUtils.formatDateTime(context, at, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_SHOW_TIME or DateUtils.FORMAT_ABBREV_MONTH)
 
 private fun ratio(f: FileInfo) = (f.width!!.toFloat() / f.height!!).coerceIn(.6f, 2.4f)
 private fun pictureWidth(f: FileInfo, limit: Dp) = minOf(limit, 420.dp, 460.dp * ratio(f)).coerceAtMost(max(220, f.width!!).dp)

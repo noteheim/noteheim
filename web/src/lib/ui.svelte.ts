@@ -9,21 +9,24 @@ class Ui {
   /** The file whose public link is open. */
   sharing = $state.raw<FileInfo | null>(null);
   settings = $state(false);
+  reminding = $state.raw<Message | null>(null);
+  /** The id of a note to scroll to, as soon as it is here. */
+  reveal = $state("");
   toast = $state("");
   highlight = $state("");
-  asking = $state.raw<{ text: string; yes: string; answer: (ok: boolean) => void } | null>(null);
+  asking = $state.raw<{ text: string; yes: string; danger: boolean; answer: (ok: boolean) => void } | null>(null);
 
   private timer = 0;
-  say(text: string) {
+  say(text: string, ms = 3500) {
     this.toast = text;
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => (this.toast = ""), 3500);
+    this.timer = window.setTimeout(() => (this.toast = ""), ms);
   }
 
   /** Instead of confirm(), which the macOS app's webview answers with "no" without showing anything. */
-  ask(text: string, yes: string) {
+  ask(text: string, yes: string, danger = true) {
     return new Promise<boolean>((resolve) => {
-      this.asking = { text, yes, answer: (ok) => ((this.asking = null), resolve(ok)) };
+      this.asking = { text, yes, danger, answer: (ok) => ((this.asking = null), resolve(ok)) };
     });
   }
 

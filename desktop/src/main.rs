@@ -16,8 +16,9 @@ use std::{
 use tauri::{
     http::{Request, Response as HttpResponse},
     ipc::Response,
+    utils::config::BackgroundThrottlingPolicy,
     webview::PageLoadEvent,
-    AppHandle, Manager, State, WebviewUrl, WebviewWindowBuilder,
+    AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
@@ -234,6 +235,38 @@ fn show(app: &AppHandle) {
     }
 }
 
+/// Shows a reminder. The page scrolls to the note when it's pressed.
+#[tauri::command]
+fn notify(app: AppHandle, id: String, text: String) {
+    // Waits until the notification is pressed or closed.
+    std::thread::spawn(move || {
+        let app_id = &app.config().identifier;
+        let mut reminder = notify_rust::Notification::new();
+        reminder.summary("Reminder").body(&text).action("default", "Open");
+        // The name the installer gave to the shortcut in the Start menu. Critical ones wait on the screen.
+        #[cfg(windows)]
+        reminder.app_id(app_id).urgency(notify_rust::Urgency::Critical);
+        #[cfg(target_os = "macos")]
+        {
+            let _ = notify_rust::set_application(app_id); // fails when called again
+            reminder.sound_name("default");
+        }
+        #[cfg(target_os = "linux")]
+        reminder.appname("Noteheim").icon(if std::env::var_os("FLATPAK_ID").is_some() { app_id } else { "noteheim" });
+        match reminder.show() {
+            Ok(shown) => {
+                let _ = shown.wait_for_response(|response: &notify_rust::NotificationResponse| {
+                    if !matches!(response, notify_rust::NotificationResponse::Closed(_)) {
+                        show(&app);
+                        let _ = app.emit("reminder", id);
+                    }
+                });
+            }
+            Err(e) => eprintln!("The reminder couldn't be shown: {e}"),
+        }
+    });
+}
+
 #[cfg(feature = "tray")]
 fn tray(app: &tauri::App) -> tauri::Result<()> {
     use tauri::{
@@ -324,7 +357,7 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(remembered).build())
         .manage(Dropped::default())
         .manage(started)
-        .invoke_handler(tauri::generate_handler![save_file, open_file, open_link, preview, read_file, clipboard_image, ready])
+        .invoke_handler(tauri::generate_handler![save_file, open_file, open_link, preview, read_file, clipboard_image, ready, notify])
         .register_asynchronous_uri_scheme_protocol("stream", |_, request, responder| {
             std::thread::spawn(move || {
                 let failed = |_| HttpResponse::builder().status(400).body(Vec::new()).expect("a valid response");
@@ -342,6 +375,7 @@ fn main() {
                 .prevent_overflow() // a 768 px high laptop would hide the text field under the taskbar
                 // On Linux it gets its frame first, which GTK can't replace on a window that was already shown.
                 .visible(!warm && !hidden && !cfg!(target_os = "linux"))
+                .background_throttling(BackgroundThrottlingPolicy::Disabled) // reminders ring while it's hidden
                 .on_page_load(move |window, page| {
                     #[cfg(any(target_os = "macos", target_os = "linux"))]
                     shell::refresh(&window);

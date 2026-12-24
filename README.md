@@ -5,7 +5,7 @@
 <p align="center">
   <a href="https://github.com/riki137/noteheim/releases/latest"><img src="https://img.shields.io/github/v/release/riki137/noteheim?label=release&color=F6B21B&labelColor=1C2326" alt="Latest release"></a>&nbsp;
   <a href="#your-server-cant-read-your-notes"><img src="https://img.shields.io/badge/encryption-end--to--end,_post--quantum-F6B21B?labelColor=1C2326" alt="Encryption: end-to-end, post-quantum"></a>&nbsp;
-  <a href="https://github.com/riki137/noteheim/pkgs/container/noteheim"><img src="https://img.shields.io/badge/docker_image-3_MB-F6B21B?labelColor=1C2326" alt="Docker image: 3 MB"></a>&nbsp;
+  <a href="https://github.com/riki137/noteheim/pkgs/container/noteheim"><img src="https://img.shields.io/badge/docker_image-4.5_MB-F6B21B?labelColor=1C2326" alt="Docker image: 4.5 MB"></a>&nbsp;
   <a href="#how-small-and-fast-is-it"><img src="https://img.shields.io/badge/server_RAM-~3_MB-F6B21B?labelColor=1C2326" alt="Server RAM: about 3 MB"></a>&nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-F6B21B?labelColor=1C2326" alt="License: GPL-3.0"></a>
 </p>
@@ -20,6 +20,7 @@
 Noteheim is for the things you'd otherwise send to yourself: a link, a photo, a shopping list, a PDF you need on the other computer. Write a note on one device and it shows up on the others. In between, nobody can read it, not even your own server.
 
 - **Your notes never leave your device unencrypted.** Text, photos, files and even their names are locked before they're sent. The server stores and passes on data it can't open. The encryption is post-quantum, so a future quantum computer shouldn't open it either.
+- **Reminds you.** Put a time on any note, also encrypted, and your devices ring.
 - **Uses about 3 MB of RAM on your server.** It's a single Rust binary with SQLite.
 - **Native Android app, no HTML inside.** Written in Kotlin, with your notes on screen in 0.3 s.
 - **Extremely fast desktop apps, open in under 0.5 s.** For Windows, macOS and Linux, up to 7 MB each and no Electron.
@@ -171,7 +172,7 @@ The link has the address your app uses for the server. If that only works in you
 
 ### Does it sync in the background?
 
-Only to finish what you just sent. Other notes sync while the app is open, and there are no push notifications.
+The Android app does, a few times an hour, so it also rings for reminders you set elsewhere. The Windows and macOS apps sync while they are hidden. Browsers and iPhones sync while Noteheim is open.
 
 ### Can I share to it from other apps on an iPhone?
 
@@ -185,8 +186,8 @@ On Windows and macOS it starts hidden when you log in, so it opens instantly. Yo
 
 | What | Measured |
 |---|---|
-| Server RAM with nobody connected | 2.5 MB |
-| Server RAM with 10 devices connected | under 4 MB |
+| Server RAM with nobody connected | 3.5 MB |
+| Server RAM with 10 devices connected | under 5 MB |
 | From sending a note to another device having it | 10 ms, plus your network |
 | Opening the Android app with 1000 notes | 0.3 s |
 | Opening the desktop apps | 0.2 to 0.45 s |

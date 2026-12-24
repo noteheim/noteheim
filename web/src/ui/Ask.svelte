@@ -1,5 +1,5 @@
 <script lang="ts">
-  let { text, yes, answer }: { text: string; yes: string; answer: (ok: boolean) => void } = $props();
+  let { text, yes, danger, answer }: { text: string; yes: string; danger: boolean; answer: (ok: boolean) => void } = $props();
 
   const show = (d: HTMLDialogElement) => d.showModal();
 </script>
@@ -8,7 +8,7 @@
   <form method="dialog">
     <p id="ask">{text}</p>
     <button class="secondary" value="">Cancel</button>
-    <button class="secondary danger" value="yes">{yes}</button>
+    <button class={["secondary", { danger }]} value="yes">{yes}</button>
   </form>
 </dialog>
 

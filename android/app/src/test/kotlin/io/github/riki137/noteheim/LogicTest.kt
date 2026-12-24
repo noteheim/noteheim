@@ -51,6 +51,24 @@ class LogicTest {
         assertEquals(listOf("a", "b"), overlay(have, listOf(op(1, Kind.Create, "b"))).map { it.id })
     }
 
+    @Test
+    fun remindersRingOnceAndNotTooLate() {
+        fun note(id: String, at: Long?) = message(id, 1).copy(remind_at = at)
+        val notes = listOf(note("none", null), note("old", 10), note("missed", 60), note("rung", 70), note("now", 100), note("next", 150), note("later", 200))
+        val (due, next) = due(notes, 100, 50) { if (it == "rung") 70L else if (it == "now") 60L else null }
+        assertEquals(listOf("missed", "now"), due.map { it.id })
+        assertEquals(150L, next)
+        assertEquals(emptyList<Message>() to null, due(notes.take(2), 100, 50) { null })
+
+        // Unsent reminders count too, also of notes that are not sent yet. An edit keeps the reminder.
+        fun remind(n: Long, id: String, at: Long?) = op(n, Kind.Remind, id).copy(remind_at = at)
+        val ops = listOf(remind(1, "missed", null), op(2, Kind.Edit, "now", "edited"), op(3, Kind.Create, "new", "text"), remind(4, "new", 120), remind(5, "next", 170))
+        val shown = overlay(notes, ops).associateBy { it.id }
+        assertEquals(listOf(null, 100L, 120L, 170L), listOf("missed", "now", "new", "next").map { shown.getValue(it).remind_at })
+        assertEquals("edited" to "text", shown.getValue("now").body to shown.getValue("new").body)
+        assertEquals(null, shown.getValue("next").edited_at)
+    }
+
     /** The expected values come from the JavaScript library that the web app uses. */
     @Test
     fun blurHashesMatchTheWebApp() {

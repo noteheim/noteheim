@@ -95,7 +95,7 @@ test("a link sent from a browser gets its title from the desktop app @phone", as
   }
   expect(server.disk().includes("Marmalade")).toBe(false);
   await pc.getByRole("link").last().click({ button: "right" });
-  await expect(pc.getByRole("menuitem")).toHaveText(["Copy link", "Edit", "Select", "Delete"]);
+  await expect(pc.getByRole("menuitem")).toHaveText(["Copy link", "Edit", "Remind me", "Select", "Delete"]);
   await pc.keyboard.press("Escape");
 
   // Sent while the app is open. Text around a link: no preview.

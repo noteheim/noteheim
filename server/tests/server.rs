@@ -423,3 +423,133 @@ fn a_public_link_works_until_it_is_revoked() {
     assert_eq!(me.call("DELETE", &note, Value::Null).0, 204);
     assert!(gone(&second));
 }
+
+/// Answers one request like a browser maker's push service, and returns its headers and body.
+fn push_service(listener: &TcpListener, status: &str) -> (String, Vec<u8>) {
+    let (mut tcp, _) = listener.accept().unwrap();
+    let mut reader = BufReader::new(tcp.try_clone().unwrap());
+    let mut head = String::new();
+    while !head.ends_with("\r\n\r\n") {
+        reader.read_line(&mut head).unwrap();
+    }
+    let head = head.to_lowercase();
+    let length = head.lines().find_map(|l| l.strip_prefix("content-length: ")).unwrap().parse().unwrap();
+    let mut body = vec![0; length];
+    reader.read_exact(&mut body).unwrap();
+    write!(tcp, "HTTP/1.1 {status}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n").unwrap();
+    (head, body)
+}
+
+#[test]
+fn reminders_wake_up_browsers_that_asked_for_it() {
+    use base64ct::{Base64UrlUnpadded as Base64Url, Encoding};
+    use ring::{agreement, rand::SystemRandom, signature};
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    let times = || -> Vec<i64> {
+        let db = rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap();
+        let mut q = db.prepare("SELECT push_at FROM message WHERE push_at IS NOT NULL ORDER BY push_at").unwrap();
+        let rows = q.query_map([], |r| r.get(0)).unwrap();
+        rows.map(Result::unwrap).collect()
+    };
+    let forgotten = || (0..100).any(|_| times().is_empty() || { sleep(Duration::from_millis(20)); false });
+    let status = me.call("GET", "/api/push", Value::Null).1;
+    assert_eq!(status["on"], false);
+
+    let path = format!("/api/messages/{}", me.send("milk"));
+    let seq = me.list("")[0]["seq"].clone();
+    // A reminder is not an edit, a changed text is.
+    let m = me.call("PATCH", &path, json!({ "data": "milk at 5", "seq": seq })).1;
+    assert_eq!(m["edited_at"], Value::Null);
+    let m = me.call("PATCH", &path, json!({ "data": "oat milk at 5", "seq": m["seq"], "edited": true })).1;
+    assert!(m["edited_at"].is_i64());
+    // Nobody asked for a push, so the server doesn't keep a time even if it gets one.
+    let m = me.call("PATCH", &path, json!({ "data": "oat milk at 5", "seq": m["seq"], "push_at": now() + 600_000 })).1;
+    assert!(m.get("push_at").is_none());
+    assert!(forgotten());
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let browser = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &SystemRandom::new()).unwrap();
+    let public = browser.compute_public_key().unwrap();
+    let subscribe = |c: &Client, endpoint: &str, reminders: Value| {
+        let keys = (Base64Url::encode_string(public.as_ref()), Base64Url::encode_string(&[7; 16]));
+        c.call("PUT", "/api/push", json!({ "endpoint": endpoint, "p256dh": keys.0, "auth": keys.1, "reminders": reminders })).0
+    };
+    assert_eq!(subscribe(&me, "https://192.168.1.1/", json!([])), 400);
+    let id = m["id"].clone();
+    let at = now() + 1500;
+    // The second one is from an old version of the note, and another one isn't ours.
+    assert_eq!(subscribe(&me, &format!("{origin}/a"), json!([{ "id": id, "seq": m["seq"], "at": at }, { "id": id, "seq": seq, "at": at + 1 }])), 204);
+    assert_eq!(times(), [at]);
+    assert_eq!(me.call("GET", "/api/push", Value::Null).1["on"], true);
+
+    let (head, body) = push_service(&listener, "201 Created");
+    assert!((at..at + 1000).contains(&now()), "{} ms late", now() - at);
+    assert!(head.starts_with("post /a ") && head.contains("content-encoding: aes128gcm") && head.contains("ttl: 86400"), "{head}");
+    assert!(times().is_empty());
+    assert!(!String::from_utf8_lossy(&body).contains("milk"));
+    assert_eq!(body.len(), 86 + 2821 + 16);
+
+    // What the browser does with it, according to RFC 8291.
+    let hmac = |key: &[u8], parts: &[&[u8]]| ring::hmac::sign(&ring::hmac::Key::new(ring::hmac::HMAC_SHA256, key), &parts.concat());
+    let text = agreement::agree_ephemeral(browser, &agreement::UnparsedPublicKey::new(&agreement::ECDH_P256, &body[21..86]), |secret| {
+        let shared = hmac(hmac(&[7; 16], &[secret]).as_ref(), &[b"WebPush: info\0", public.as_ref(), &body[21..86], &[1]]);
+        let root = hmac(&body[..16], &[shared.as_ref()]);
+        let key = hmac(root.as_ref(), &[b"Content-Encoding: aes128gcm\0\x01"]);
+        let nonce = hmac(root.as_ref(), &[b"Content-Encoding: nonce\0\x01"]);
+        let key = ring::aead::LessSafeKey::new(ring::aead::UnboundKey::new(&ring::aead::AES_128_GCM, &key.as_ref()[..16]).unwrap());
+        let mut data = body[86..].to_vec();
+        let nonce = ring::aead::Nonce::try_assume_unique_for_key(&nonce.as_ref()[..12]).unwrap();
+        key.open_in_place(nonce, ring::aead::Aad::empty(), &mut data).unwrap().to_vec()
+    })
+    .unwrap();
+    let end = text.iter().rposition(|b| *b != 0).unwrap();
+    assert_eq!(text[end], 2);
+    assert_eq!(serde_json::from_slice::<Value>(&text[..end]).unwrap(), json!({ "id": id, "data": "oat milk at 5" }));
+
+    // The key of the server is stable, and it signs the request. Headers were lowercased, so this one is read again.
+    assert_eq!(me.call("GET", "/api/push", Value::Null).1["key"], status["key"]);
+    let raw = spawn({
+        let listener = listener.try_clone().unwrap();
+        move || {
+            let (tcp, _) = listener.accept().unwrap();
+            let lines = BufReader::new(tcp.try_clone().unwrap()).lines().map_while(Result::ok);
+            let line = lines.take_while(|l| !l.is_empty()).find(|l| l.to_lowercase().starts_with("authorization")).unwrap();
+            write!(&tcp, "HTTP/1.1 410 Gone\r\nContent-Length: 0\r\n\r\n").unwrap();
+            line
+        }
+    });
+    let later = me.call("PATCH", &path, json!({ "data": "later", "seq": m["seq"], "push_at": now() + 100_000 })).1;
+    assert_eq!(times().len(), 1);
+    // The time is over already, for example because the phone was offline when it was set.
+    let other = format!("/api/messages/{}", me.send("other"));
+    let seq = later["seq"].as_i64().unwrap() + 1;
+    me.call("PATCH", &other, json!({ "data": "other", "seq": seq, "push_at": now() - 5 }));
+    let line = raw.join().unwrap();
+    let (token, key) = line.split_once("vapid t=").unwrap().1.split_once(", k=").unwrap();
+    assert_eq!(status["key"], key);
+    let (signed, signature) = token.rsplit_once('.').unwrap();
+    signature::UnparsedPublicKey::new(&signature::ECDSA_P256_SHA256_FIXED, Base64Url::decode_vec(key).unwrap())
+        .verify(signed.as_bytes(), &Base64Url::decode_vec(signature).unwrap())
+        .unwrap();
+    let claims: Value = serde_json::from_slice(&Base64Url::decode_vec(signed.split_once('.').unwrap().1).unwrap()).unwrap();
+    assert_eq!(claims["aud"], origin);
+
+    // The browser is gone, and with it the time of the other reminder.
+    assert!(forgotten());
+    assert_eq!(me.call("GET", "/api/push", Value::Null).1["on"], false);
+
+    // The same happens when it is turned off, and when the device is signed out.
+    let web = server.client("/api/login", "me");
+    for off in ["DELETE /api/push", "POST /api/logout"] {
+        assert_eq!(subscribe(&web, &format!("{origin}/b"), json!([])), 204);
+        let m = me.list("").into_iter().find(|m| m["data"] == "later").unwrap();
+        me.call("PATCH", &path, json!({ "data": "later", "seq": m["seq"], "push_at": now() + 100_000 }));
+        assert_eq!(times().len(), 1);
+        let (method, path) = off.split_once(' ').unwrap();
+        assert_eq!(web.call(method, path, Value::Null).0, 204);
+        assert!(forgotten());
+    }
+}

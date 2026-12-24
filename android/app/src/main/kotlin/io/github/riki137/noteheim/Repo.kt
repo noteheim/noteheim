@@ -13,6 +13,7 @@ import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import coil3.SingletonImageLoader
 import io.github.riki137.noteheim.ui.onlyLink
+import io.github.riki137.noteheim.ui.say
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -43,6 +44,9 @@ import kotlin.math.min
 import kotlin.random.Random
 
 private const val PAGE = 60
+
+/** The server sends this many changes at once, and fewer only when there are no more. */
+private const val BATCH = 200
 private const val MIN_CHUNK = 256L * 1024
 
 /** After this long, a page that can't be reached is left as a plain link. */
@@ -132,6 +136,7 @@ object Repo {
         connect()
         Lane.entries.forEach(::pump)
         wake.tryEmit(Unit)
+        ring()
     }
 
     fun stop() {
@@ -140,6 +145,13 @@ object Repo {
         following = null
         context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks)
         if (outbox.value.any { it.error == null }) SendWorker.schedule(context)
+        SyncWorker.schedule(context)
+    }
+
+    /** Rings for due reminders and sets the next alarm. Called whenever a reminder may have changed. */
+    fun ring(): Job {
+        val mine = outbox.value
+        return scope.launch(disk) { if (me.value != null) ring(context, db, mine) else alarm(context, null) }
     }
 
     private fun connect() {
@@ -157,19 +169,9 @@ object Repo {
                 if (cursor == 0L) firstLoad()
                 val backfill = scope.launch { backfill() }
                 try {
-                    val request = Request.Builder().url(api.url("/api/events?since=$cursor")).build()
-                    api.streaming.newCall(request).run { response ->
-                        val source = response.checked().body.source()
-                        while (true) {
-                            val line = source.readUtf8Line() ?: break
-                            if (!line.startsWith("data: ")) continue
-                            val batch = json.decodeFromString<Batch>(line.substring(6))
-                            // Stored before it is shown, in one transaction with the cursor.
-                            val messages = open(batch.messages)
-                            if (!batch.reset && messages.isNotEmpty()) db.save(messages, "cursor" to batch.cursor)
-                            scope.launch { receive(batch, messages) }
-                            attempt = 0
-                        }
+                    listen {
+                        attempt = 0
+                        true
                     }
                 } finally {
                     backfill.cancel()
@@ -181,6 +183,37 @@ object Repo {
             online.value = false
             pause(backoff(attempt++))
         }
+    }
+
+    /** Receives changes for as long as `more` wants them. */
+    private suspend fun listen(more: (Batch) -> Boolean) {
+        val request = Request.Builder().url(api.url("/api/events?since=$cursor")).build()
+        api.streaming.newCall(request).run { response ->
+            val source = response.checked().body.source()
+            while (true) {
+                val line = source.readUtf8Line() ?: break
+                if (!line.startsWith("data: ")) continue
+                val batch = json.decodeFromString<Batch>(line.substring(6))
+                // Stored before it is shown, in one transaction with the cursor.
+                val messages = open(batch.messages)
+                if (!batch.reset && messages.isNotEmpty()) db.save(messages, "cursor" to batch.cursor)
+                scope.launch { receive(batch, messages) }
+                if (!more(batch)) break
+            }
+        }
+    }
+
+    /** For [SyncWorker]: one look at what has changed while the app was closed. */
+    suspend fun catchUp() {
+        ready()
+        if (!signedIn || following != null || cursor == 0L) return
+        try {
+            listen { it.messages.size == BATCH }
+        } catch (_: IOException) {
+        } catch (_: ApiException) {
+        }
+        if (following == null) online.value = false
+        ring().join()
     }
 
     private fun open(messages: List<WireMessage>) = api.session.notes.let { notes -> messages.map { it.open(notes) } }
@@ -197,6 +230,7 @@ object Repo {
         }
         cursor = batch.cursor
         show(messages)
+        if (messages.isNotEmpty()) ring()
         addPreviews(messages)
         if (!online.value) {
             online.value = true
@@ -259,7 +293,7 @@ object Repo {
             null
         }
         // The server ignores it if the note has changed in the meantime. The result arrives through the stream.
-        api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to notes.seal(m.id, Content(m.body, m.files, preview)), "seq" to m.seq))
+        api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to notes.seal(m.id, Content(m.body, m.files, preview, m.remind_at)), "seq" to m.seq, "push_at" to pushAt(future(m.remind_at))))
     }
 
     /** Links that arrived with the history, or whose page couldn't be reached the last time. */
@@ -279,6 +313,7 @@ object Repo {
                 withContext(disk) { db.save(open(page.messages), "oldest" to before, "complete" to if (page.more) 0 else 1) }
                 atStart = false // more to scroll to
                 complete.value = !page.more
+                ring()
             }
             addOldPreviews()
         } catch (_: IOException) {
@@ -345,6 +380,8 @@ object Repo {
         complete.value = false
         atStart = false
         checkedOld = false
+        SyncWorker.cancel(context)
+        ring()
         withContext(disk) {
             db.clear(outboxToo = true)
             File(context.filesDir, "outbox").deleteRecursively()
@@ -374,10 +411,10 @@ object Repo {
     private val running = HashSet<Lane>()
     private val sending = HashMap<String, Job>()
 
-    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane) {
+    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null) {
         val now = System.currentTimeMillis()
         last = maxOf(last + 1, now * 1000)
-        val op = Op(last, kind, id, body, files, lane, now)
+        val op = Op(last, kind, id, body, files, remindAt, lane, now)
         outbox.update { it + op }
         scope.launch(disk) { db.put(op) }
         pump(lane)
@@ -407,11 +444,24 @@ object Repo {
         enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text)
     }
 
+    /** Null removes the reminder. */
+    fun remind(id: String, at: Long?) {
+        enqueue(Kind.Remind, id, "", emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, at)
+        ring()
+    }
+
+    /** With this phone's unsent changes. */
+    suspend fun find(id: String): Message? {
+        val m = messages.value.find { it.id == id } ?: withContext(disk) { db.get(id) }
+        return overlay(listOfNotNull(m?.takeIf { !it.deleted }), outbox.value).find { it.id == id }
+    }
+
     fun delete(id: String) {
         sending[id]?.cancel()
         dequeue(outbox.value.filter { it.id == id })
         // Sent even if the message never left this device: the request may already have been on its way.
         enqueue(Kind.Delete, id, "", emptyList(), Lane.Text)
+        ring()
     }
 
     fun retry(id: String) {
@@ -456,7 +506,10 @@ object Repo {
                         e is ApiException && expired(e) -> return@launch
                         // Anything but a clear refusal by the server is worth repeating. Repeats are harmless.
                         e !is ApiException || e.status !in listOf(400, 403, 404, 410, 413, 507) -> pause(backoff(attempt++))
-                        op.kind != Kind.Create -> dequeue(listOf(op))
+                        op.kind != Kind.Create -> {
+                            dequeue(listOf(op))
+                            if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
+                        }
                         else -> {
                             val failed = op.copy(error = e.message)
                             outbox.update { all -> all.map { if (it.n == op.n) failed else it } }
@@ -478,28 +531,51 @@ object Repo {
             messages.update { all -> all.filter { it.id != op.id } }
             return
         }
-        val files = if (op.kind == Kind.Edit) {
-            // The files are encrypted together with the text, so they have to be sent again.
-            val m = messages.value.find { it.id == op.id } ?: withContext(disk) { db.get(op.id) }
-            m?.files ?: throw ApiException(404, "This note no longer exists.")
-        } else op.files
-        if (files.any { it.key.isEmpty() }) throw IOException("the server is still encrypting this note from version 0.1")
-        if (op.kind == Kind.Create) for (f in files) upload(f)
+        if (op.kind != Kind.Create) return change(op)
+        for (f in op.files) upload(f)
         // The file is up. Notes written before it go first, so they stay above it, unless they are stuck.
         if (op.lane == Lane.Upload) {
             withTimeoutOrNull(10_000) { outbox.first { all -> all.none { it.lane == Lane.Text && it.n < op.n && it.error == null } } }
         }
         val notes = api.session.notes
-        val preview = if (files.isEmpty() && onlyLink(op.body) != null) Preview() else null
-        val data = notes.seal(op.id, Content(op.body, files, preview))
-        val saved = if (op.kind == Kind.Edit) {
-            api.call<WireMessage>("PATCH", path, obj("data" to data))
-        } else {
-            api.call<WireMessage>("PUT", path, obj("data" to data, "files" to files.map { it.id }))
-        }.open(notes)
-        // Shown before the operation leaves the outbox, so the bubble never disappears for a frame.
+        val data = notes.seal(op.id, Content(op.body, op.files, preview(op.body, op.files)))
+        keep(api.call<WireMessage>("PUT", path, obj("data" to data, "files" to op.files.map { it.id })).open(notes))
+    }
+
+    private fun preview(body: String, files: List<FileInfo>) = if (files.isEmpty() && onlyLink(body) != null) Preview() else null
+    private fun future(at: Long?) = at?.takeIf { it > System.currentTimeMillis() }
+
+    /** The time for the server, if some browser of this account needs it. */
+    private suspend fun pushAt(at: Long?): Long? = try {
+        at?.takeIf { api.call<PushStatus>("GET", "/api/push").on }
+    } catch (e: ApiException) {
+        if (e.status == 404) null else throw e // an older server
+    }
+
+    /** Shown before the operation leaves the outbox, so the bubble never disappears for a frame. */
+    private suspend fun keep(saved: Message) {
         show(listOf(saved))
         withContext(disk) { db.save(listOf(saved)) }
+    }
+
+    /** Everything in a note is encrypted together, so the parts that stay the same have to be sent again. */
+    private suspend fun change(op: Op) {
+        val notes = api.session.notes
+        val edited = op.kind == Kind.Edit
+        var m = messages.value.find { it.id == op.id } ?: withContext(disk) { db.get(op.id) } ?: throw ApiException(404, "This note no longer exists.")
+        while (!m.deleted) {
+            if (!edited && m.body == UNREADABLE) throw ApiException(400, UNREADABLE) // would replace what is there
+            if (m.files.any { it.key.isEmpty() }) throw IOException("the server is still encrypting this note from version 0.1")
+            val content = if (edited) Content(op.body, m.files, preview(op.body, m.files), m.remind_at) else Content(m.body, m.files, m.preview, op.remind_at)
+            val data = notes.seal(op.id, content)
+            // A new reminder is sent even if it's due already, because this phone may have been offline until now.
+            val pushAt = pushAt(if (edited) future(m.remind_at) else op.remind_at)
+            val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", obj("data" to data, "seq" to m.seq, "edited" to edited, "push_at" to pushAt))
+            m = now.open(notes)
+            keep(m)
+            if (now.data == data) return
+            // Another device has changed the note in the meantime. Again, with what it says now.
+        }
     }
 
     private var chunk = 8L * 1024 * 1024

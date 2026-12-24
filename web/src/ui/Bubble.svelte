@@ -21,6 +21,11 @@
   const selecting = $derived(ui.selected.size > 0);
   const time = $derived(new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
 
+  function reminder(at: number) {
+    const today = new Date(at).toDateString() === new Date().toDateString();
+    return new Date(at).toLocaleString([], { ...(!today && { day: "numeric", month: "short" }), hour: "numeric", minute: "2-digit" });
+  }
+
   function menu(e: { clientX: number; clientY: number; target: EventTarget | null }) {
     const id = (e.target as Element).closest?.<HTMLElement>("[data-file]")?.dataset.file;
     ui.menu = { message: m, file: m.files.find((f) => f.id === id), x: e.clientX, y: e.clientY };
@@ -106,7 +111,7 @@
     {/each}
     <div class="text">
       {#if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{/if}<span class="stamp">
-        {#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span title="Waiting to be saved"><Icon name="clock" size={13} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
+        {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span title="Waiting to be saved"><Icon name="clock" size={13} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
       </span>
     </div>
     {#if op?.error}
@@ -133,6 +138,7 @@
   .media:not(.bare) .album { margin: -7px -11px 7px; width: calc(100% + 22px); max-width: none; }
   .stamp { float: right; display: inline-flex; align-items: center; gap: 4px; margin: 7px -3px -3px 12px; font-size: 12px; line-height: 16px; color: var(--quiet-on-note); white-space: nowrap; user-select: none; }
   .stamp > span { display: inline-flex; }
+  .reminder { gap: 2px; margin-right: 4px; }
   .file ~ .text > .stamp:only-child { margin-top: 0; }
   .big { background: none; }
   .big .text { font-size: 48px; line-height: 1.15; text-align: right; }

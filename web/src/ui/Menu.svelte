@@ -29,6 +29,7 @@
       for (const f of m.files) (await save(f), await new Promise((r) => setTimeout(r, 300))); // browsers drop downloads started together
     }]);
     if (m.body || m.files.length) list.push(["edit", m.body ? "Edit" : "Add a caption", () => (ui.editing = m)]);
+    list.push(["bell", m.remind_at && m.remind_at > Date.now() ? "Change reminder" : "Remind me", () => (ui.reminding = m)]);
     list.push(["select", "Select", () => ui.toggle(m.id)]);
     list.push(["trash", "Delete", async () => (await ui.ask("Delete this message on all your devices?", "Delete")) && remove(m.id), true]);
     return list;

@@ -20,7 +20,7 @@ export interface Preview {
 /** A message as the server has it. */
 export interface WireMessage {
   id: string;
-  /** The encrypted `body`, `files` and `preview`. Null when deleted. */
+  /** The encrypted `body`, `files`, `preview` and `remind_at`. Null when deleted. */
   data: string | null;
   created_at: number;
   edited_at: number | null;
@@ -39,16 +39,19 @@ export interface Message {
   files: FileInfo[];
   /** Only when the body is a single link. The title is empty until a device that can open pages adds it. */
   preview?: Preview | null;
+  /** When to remind, in ms. */
+  remind_at?: number | null;
 }
 
 /** A change waiting to reach the server. */
 export interface Op {
   /** Position in the queue. */
   n: number;
-  kind: "create" | "edit" | "delete";
+  kind: "create" | "edit" | "remind" | "delete";
   id: string;
   body: string;
   files: FileInfo[];
+  remind_at?: number | null;
   /** Text never waits behind a large upload: each lane is sent in order, independently. */
   lane: "text" | "upload";
   created_at: number;

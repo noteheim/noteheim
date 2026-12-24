@@ -1,6 +1,7 @@
 mod auth;
 mod db;
 mod files;
+mod push;
 mod seal;
 mod sync;
 
@@ -152,6 +153,7 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/events", get(sync::events))
         .route("/api/messages", get(sync::list))
         .route("/api/messages/{id}", put(sync::put).patch(sync::edit).delete(sync::delete).layer(DefaultBodyLimit::max(4 << 20)))
+        .route("/api/push", get(push::status).put(push::subscribe).delete(push::unsubscribe))
         .route("/api/files", post(files::create))
         .route("/api/files/{id}", patch(files::upload).layer(DefaultBodyLimit::disable()))
         .route("/api/files/{id}/thumb", put(files::put_thumb))
@@ -217,6 +219,7 @@ async fn serve(dir: PathBuf, port: &str) -> Result<()> {
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
+    tokio::spawn(app.clone().push_reminders());
     // Dual-stack where the host has IPv6, IPv4 otherwise.
     let listener = match tokio::net::TcpListener::bind(format!("[::]:{port}")).await {
         Ok(l) => l,

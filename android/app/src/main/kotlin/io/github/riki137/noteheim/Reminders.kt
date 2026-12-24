@@ -1,0 +1,116 @@
+package io.github.riki137.noteheim
+
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.os.Build
+import androidx.core.app.NotificationCompat
+import androidx.work.Constraints
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.NetworkType
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.MainScope
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.util.concurrent.TimeUnit
+
+const val REMINDER = "io.github.riki137.noteheim.REMINDER"
+private const val WEEK = 7 * 24 * 3600_000L
+
+/** The notes to ring for now, and the time of the next one. `rung` gives the time a note has rung for already. */
+fun due(notes: List<Message>, now: Long, since: Long, rung: (String) -> Long?): Pair<List<Message>, Long?> {
+    val (past, future) = notes.filter { (it.remind_at ?: 0) > since }.partition { it.remind_at!! <= now }
+    return past.filter { rung(it.id) != it.remind_at } to future.minOfOrNull { it.remind_at!! }
+}
+
+/**
+ * Rings for what is due, also for what was missed while the phone was off, and sets the alarm for the next reminder.
+ * Never for anything older than this sign-in, or than a week.
+ */
+fun ring(context: Context, db: Db, outbox: List<Op>) {
+    val now = System.currentTimeMillis()
+    val since = maxOf(now - WEEK, db.meta("since") ?: now.also { db.put("since", it) })
+    db.forgetRung(since)
+    val changed = outbox.filter { it.kind == Kind.Remind }.mapNotNull { db.get(it.id) }
+    val notes = overlay((db.reminders(since) + changed).distinctBy { it.id }.filter { !it.deleted }, outbox)
+    val (due, next) = due(notes, now, since) { db.meta("rung:$it") }
+    val manager = context.getSystemService(NotificationManager::class.java)
+    // Without the permission they stay due, and ring once it is given.
+    if (manager.areNotificationsEnabled()) for (m in due) {
+        show(context, manager, m)
+        db.put("rung:${m.id}", m.remind_at!!)
+    }
+    alarm(context, next)
+}
+
+/** Null when there is nothing to wait for. */
+fun alarm(context: Context, at: Long?) {
+    val alarms = context.getSystemService(AlarmManager::class.java)
+    val intent = PendingIntent.getBroadcast(context, 0, Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+    when {
+        at == null -> alarms.cancel(intent)
+        // Only on Android 12 it can be turned off in the settings.
+        Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms() -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+        else -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+    }
+}
+
+private fun show(context: Context, manager: NotificationManager, m: Message) {
+    manager.createNotificationChannel(NotificationChannel("reminders", "Reminders", NotificationManager.IMPORTANCE_HIGH))
+    val open = Intent(context, MainActivity::class.java).setAction(REMINDER).putExtra("id", m.id)
+    // The same rule as in web/src/lib/reminders.ts.
+    val text = m.preview?.title?.ifEmpty { null } ?: m.body.ifEmpty { m.files.joinToString { it.name } }
+    val notification = NotificationCompat.Builder(context, "reminders")
+        .setSmallIcon(R.drawable.bell)
+        .setContentTitle("Reminder")
+        .setContentText(text.take(300))
+        .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(300)))
+        .setCategory(NotificationCompat.CATEGORY_REMINDER)
+        .setPriority(NotificationCompat.PRIORITY_HIGH)
+        .setAutoCancel(true)
+        .setContentIntent(PendingIntent.getActivity(context, m.id.hashCode(), open, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        .build()
+    manager.notify(m.id, 0, notification)
+}
+
+/** The alarm. Android forgets it when the phone restarts and when the app is updated, so it's set again then. */
+class ReminderReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        val result = goAsync()
+        MainScope().launch {
+            try {
+                Repo.ready()
+                Repo.ring().join()
+            } finally {
+                result.finish()
+            }
+        }
+    }
+}
+
+/** Finds out about reminders that were set on other devices while the app is closed. */
+class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result = withContext(Dispatchers.Main) {
+        Repo.catchUp()
+        Result.success()
+    }
+
+    companion object {
+        /** As often as Android allows. */
+        fun schedule(context: Context) {
+            val connected = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+            val work = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(connected).build()
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.KEEP, work)
+        }
+
+        fun cancel(context: Context) = WorkManager.getInstance(context).cancelUniqueWork("sync")
+    }
+}

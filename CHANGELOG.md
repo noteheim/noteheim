@@ -4,6 +4,10 @@
 
 ### Added
 - public links to files. Anyone with the link can open the file without an account, until you revoke it in the file's menu or in Settings. The key is only in the link, so the server still can't read the file
+- reminders - set a time on any note with "Remind me" in its menu. The time is encrypted like the rest of the note
+- the Android app rings even when it's closed, the Windows and macOS apps while they run hidden
+- "Reminders when Noteheim is closed" in the Settings of a browser or an iPhone web app wakes it up with Web Push. It's off by default, because the server has to know the times of your reminders for it, but never what the notes say
+- the Android app syncs in the background a few times an hour
 
 ### Changed
 - the macOS app looks like a Mac app, with the window buttons in its own toolbar and the system's font sizes, menus and dialogs
