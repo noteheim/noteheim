@@ -5,7 +5,7 @@ import { test, type Server } from "./server";
 
 const note = (p: Page) => p.getByLabel("Note", { exact: true });
 const bubbles = (p: Page) => p.locator("article");
-const saved = (p: Page) => p.getByTitle("Saved");
+const saved = (p: Page) => p.getByTitle("Saved", { exact: true });
 async function write(p: Page, text: string) {
   await note(p).fill(text);
   await p.getByRole("button", { name: "Save", exact: true }).click();
@@ -356,12 +356,12 @@ test("opens with the latest messages before anything is loaded", async ({ server
   console.log(`messages rendered after ${times.map(Math.round).join(", ")} ms`);
   expect(Math.max(...times)).toBeLessThan(300);
 
-  // The whole history is on the device and loads while scrolling up.
-  const list = page.locator(".scroller");
-  await expect(async () => {
-    await list.evaluate((l) => l.scrollTo(0, -l.scrollHeight));
-    await expect(page.getByText("message 0.")).toBeAttached({ timeout: 100 });
-  }).toPass({ timeout: 10_000 });
+  // The whole history is on the device and loads while scrolling up, also when the scrollbar is held at the top.
+  await page.locator(".scroller").evaluate((l) => {
+    const hold = () => (l.scrollTo(0, -l.scrollHeight), requestAnimationFrame(hold));
+    hold();
+  });
+  await expect(page.getByText("message 0.")).toBeAttached({ timeout: 10_000 });
 });
 
 test("a new note doesn't move what you are reading", async ({ server, browser }) => {

@@ -73,16 +73,19 @@
   });
 
   onMount(() => {
-    const seen = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && void more(), { root: scroller, rootMargin: "1200px" });
+    const seen = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && void more(seen), { root: scroller, rootMargin: "1200px" });
     seen.observe(top);
     return () => seen.disconnect();
   });
-  async function more() {
-    const count = store.messages.length;
+  async function more(seen: IntersectionObserver) {
+    const oldest = store.messages[0];
     await store.loadOlder();
+    if (store.messages[0] === oldest) return;
     await tick();
-    // Still near the top after loading a page: the observer won't fire again by itself.
-    if (store.messages.length > count && top.getBoundingClientRect().bottom > scroller.getBoundingClientRect().top - 1200) void more();
+    if (!top) return; // the chat was closed meanwhile
+    // The observer only reports changes. If the top is still in view, or is again before the next frame, it has to start over.
+    seen.unobserve(top);
+    seen.observe(top);
   }
 
   /* ---------- Search ---------- */

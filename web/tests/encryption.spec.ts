@@ -29,7 +29,7 @@ test("the server never has anything readable", async ({ server, browser }) => {
   await write(page, "secret-text");
   await attach(page, "secret-name.txt", "text/x-secret", Buffer.from("secret-content"));
   await write(page, "secret-caption");
-  await expect(page.getByTitle("Saved")).toHaveCount(2);
+  await expect(page.getByTitle("Saved", { exact: true })).toHaveCount(2);
   await bubbles(page).first().click({ button: "right" });
   await page.getByRole("menuitem", { name: "Edit" }).click();
   await write(page, "secret-edit");
@@ -69,7 +69,7 @@ test("the password is typed once and changing it keeps the notes", async ({ serv
 test("a password reset on the server is repaired by a device that has the key", async ({ server, browser }) => {
   const old = await server.device(browser);
   await write(old, "still here");
-  await expect(old.getByTitle("Saved")).toHaveCount(1);
+  await expect(old.getByTitle("Saved", { exact: true })).toHaveCount(1);
   expect(await server.command(["passwd", "me"], "password3\n")).toBe(0);
   const fresh = await (await browser.newContext()).newPage();
   await fresh.goto(server.url);
@@ -128,7 +128,7 @@ test("an opened page can't reach the notes", async ({ server, browser, browserNa
   await expect.poll(() => page.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
   await attach(page, "page.html", "text/html", Buffer.from("<body>opened<script>try{document.body.append(localStorage.key)}catch{document.body.append('-blocked')}</script>"));
   await write(page, "");
-  await expect(page.getByTitle("Saved")).toHaveCount(1);
+  await expect(page.getByTitle("Saved", { exact: true })).toHaveCount(1);
   const [tab] = await Promise.all([page.context().waitForEvent("page"), page.locator('button[title="Open"]').click()]);
   await expect(tab.locator("body")).toHaveText("opened-blocked");
 });

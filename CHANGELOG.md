@@ -26,6 +26,7 @@
 
 ### Fixed
 - macOS app: blurry icon on macOS 26
+- older notes sometimes stopped loading after scrolling quickly to the top
 - macOS app: deleting messages and removing people did nothing
 - right click on the text of a note opens its menu on a Mac too
 - messages in Settings were hidden behind it, and errors could be out of view
