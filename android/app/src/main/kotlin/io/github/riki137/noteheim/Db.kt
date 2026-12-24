@@ -6,7 +6,7 @@ import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
 
 /** This device's copy of everything. Rows hold the message as JSON next to the columns that are searched by. */
-class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 1) {
+class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -16,15 +16,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 1) {
         db.execSQL("CREATE INDEX message_order ON message(created_at) WHERE deleted = 0")
         db.execSQL("CREATE TABLE outbox (n INTEGER PRIMARY KEY, json TEXT NOT NULL)")
         db.execSQL("CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID")
+        onUpgrade(db, 1, 2)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = Unit
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
+        db.execSQL("ALTER TABLE message ADD COLUMN remind_at INTEGER")
+        db.execSQL("CREATE INDEX message_remind ON message(remind_at) WHERE remind_at IS NOT NULL")
+    }
 
     /** Never replaces a newer version. Tombstones are kept, so an old page can't revive them. */
     fun save(messages: List<Message>, vararg meta: Pair<String, Long>) = writableDatabase.transaction {
         val sql = compileStatement(
-            """INSERT INTO message VALUES (?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
-               created_at = excluded.created_at, seq = excluded.seq, deleted = excluded.deleted, json = excluded.json
+            """INSERT INTO message VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT(id) DO UPDATE SET
+               created_at = excluded.created_at, seq = excluded.seq, deleted = excluded.deleted, json = excluded.json, remind_at = excluded.remind_at
                WHERE excluded.seq > seq""",
         )
         for (m in messages) {
@@ -33,6 +37,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 1) {
             sql.bindLong(3, m.seq)
             sql.bindLong(4, if (m.deleted) 1 else 0)
             sql.bindString(5, json.encodeToString(m))
+            m.remind_at?.let { sql.bindLong(6, it) } ?: sql.bindNull(6)
             sql.executeInsert()
         }
         for ((key, value) in meta) execSQL("INSERT OR REPLACE INTO meta VALUES (?, ?)", arrayOf<Any>(key, value))
@@ -46,6 +51,9 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 1) {
 
     fun get(id: String): Message? = readableDatabase.rawQuery("SELECT json FROM message WHERE id = ?", arrayOf(id))
         .use { c -> if (c.moveToFirst()) json.decodeFromString<Message>(c.getString(0)) else null }
+
+    fun reminders(since: Long): List<Message> = readableDatabase.rawQuery("SELECT json FROM message WHERE deleted = 0 AND remind_at > ?", arrayOf("$since"))
+        .use { c -> buildList { while (c.moveToNext()) add(json.decodeFromString<Message>(c.getString(0))) } }
 
     /** Links that still have no title. */
     fun withoutPreview(): List<Message> = readableDatabase.rawQuery("""SELECT json FROM message WHERE deleted = 0 AND json LIKE '%"title":""%'""", null)
@@ -71,6 +79,11 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 1) {
 
     fun meta(key: String): Long? = readableDatabase.rawQuery("SELECT value FROM meta WHERE key = ?", arrayOf(key))
         .use { c -> if (c.moveToFirst()) c.getLong(0) else null }
+
+    fun put(key: String, value: Long) = writableDatabase.execSQL("INSERT OR REPLACE INTO meta VALUES (?, ?)", arrayOf<Any>(key, value))
+
+    /** Which reminders have rung doesn't matter anymore when they are too old to ring. */
+    fun forgetRung(before: Long) = writableDatabase.execSQL("DELETE FROM meta WHERE key LIKE 'rung:%' AND value <= ?", arrayOf<Any>(before))
 
     fun outbox(): List<Op> = readableDatabase.rawQuery("SELECT json FROM outbox ORDER BY n", null)
         .use { c -> buildList { while (c.moveToNext()) add(json.decodeFromString<Op>(c.getString(0))) } }

@@ -3,10 +3,12 @@ import { api, ApiError, headers, server, toError, uuid } from "./api";
 import * as db from "./db";
 import type { Prepared } from "./media";
 import { fetchPreview } from "./platform";
+import * as reminders from "./reminders";
 import { store } from "./store.svelte";
 import { onlyLink } from "./text";
 import type { FileInfo, Me, Message, Op, WireMessage } from "./types";
 import { sendFile } from "./upload";
+import { ui } from "./ui.svelte";
 
 /** The server sends a heartbeat every 15 s. Longer silence means the connection is dead. */
 const SILENCE = 25_000;
@@ -46,6 +48,7 @@ export async function start(me: Me) {
   cursor = (await db.getMeta<number>("cursor")) ?? 0;
   pump("text");
   pump("upload");
+  void reminders.load();
   void follow();
 }
 
@@ -53,7 +56,7 @@ async function follow() {
   for (let attempt = 0; running; attempt++) {
     try {
       if (!cursor) await firstLoad();
-      void backfill().then(addOldPreviews);
+      void backfill().then(() => (addOldPreviews(), reminders.renew()));
       stream = new AbortController();
       lastByte = Date.now();
       const res = await fetch(`${server.url}/api/events?since=${cursor}`, {
@@ -78,6 +81,7 @@ async function follow() {
           if (!store.online) {
             store.online = true;
             wake(); // the outbox may be waiting for the server to come back
+            void reminders.renew();
           }
         }
       }
@@ -95,13 +99,16 @@ async function follow() {
   }
 }
 
+const UNREADABLE = "This note can't be decrypted.";
 function open({ data, ...m }: WireMessage): Message {
-  if (!data) return { ...m, body: "", files: [] };
+  let message: Message = { ...m, body: "", files: [] };
   try {
-    return { ...m, ...notes!.open(m.id, data) };
+    if (data) message = { ...m, ...notes!.open(m.id, data) };
   } catch {
-    return { ...m, body: "This note can't be decrypted.", files: [] };
+    message.body = UNREADABLE;
   }
+  reminders.track(message);
+  return message;
 }
 
 function receive(batch: { messages: WireMessage[]; cursor: number; reset: boolean }) {
@@ -146,7 +153,8 @@ async function addPreview(m: Message, url: string) {
     return null;
   });
   // The server ignores it if the note has changed in the meantime. The result arrives through the stream.
-  await api("PATCH", `/api/messages/${m.id}`, { data: mine.seal(m.id, { body: m.body, files: m.files, preview }), seq: m.seq });
+  const data = mine.seal(m.id, { body: m.body, files: m.files, preview, remind_at: m.remind_at });
+  await api("PATCH", `/api/messages/${m.id}`, { data, seq: m.seq, push_at: await reminders.pushAt(future(m.remind_at)) });
 }
 
 /** Links that arrived with the history, or whose page couldn't be reached the last time. */
@@ -228,6 +236,7 @@ export async function stop() {
   wake();
   store.me = null;
   setKey("");
+  reminders.forget();
   store.outbox = [];
   store.reset();
   await db.clear();
@@ -273,6 +282,11 @@ export function edit(id: string, body: string) {
   enqueue({ kind: "edit", id, body, files: [], lane: store.pending(id)?.lane ?? "text" });
 }
 
+/** Null removes the reminder. */
+export function remind(id: string, remind_at: number | null) {
+  enqueue({ kind: "remind", id, body: "", files: [], remind_at, lane: store.pending(id)?.lane ?? "text" });
+}
+
 export function remove(id: string) {
   aborts.get(id)?.abort();
   dequeue(store.outbox.filter((o) => o.id === id));
@@ -310,7 +324,10 @@ async function pump(lane: Op["lane"]) {
         // Anything but a clear refusal by the server is worth repeating. Repeats are harmless.
         const refused = e instanceof ApiError && ([400, 403, 404, 413, 507].includes(e.status) || e.status === 410);
         if (!refused) await pause(backoff(attempt++));
-        else if (op.kind !== "create") dequeue([op]);
+        else if (op.kind !== "create") {
+          dequeue([op]);
+          if (op.kind === "remind") ui.say("The reminder couldn't be saved");
+        }
         else fail(op, e.message);
       } finally {
         aborts.delete(op.id);
@@ -335,14 +352,9 @@ async function deliver(op: Op, signal: AbortSignal) {
     store.messages = store.messages.filter((m) => m.id !== op.id);
     return;
   }
-  let files = op.files;
-  if (op.kind === "edit") {
-    // The files are encrypted together with the text, so they have to be sent again.
-    const m = store.messages.find((m) => m.id === op.id) ?? (await db.getMessage(op.id));
-    if (!m) throw new ApiError(404, "This note no longer exists.");
-    if (m.files.some((f) => !f.key)) throw new Error("The server is still encrypting this note from version 0.1");
-    files = m.files;
-  } else for (const f of files) {
+  if (op.kind !== "create") return change(op);
+  const { files } = op;
+  for (const f of files) {
     const upload = await localFile(f.id);
     if (!upload) throw new ApiError(410, "The app was closed before this file was sent. Please add it again.");
     await sendFile(f, upload, signal, (part) => (store.progress[f.id] = part));
@@ -351,14 +363,39 @@ async function deliver(op: Op, signal: AbortSignal) {
   const earlier = () => op.lane === "upload" && store.outbox.some((o) => o.lane === "text" && o.n < op.n && !o.error);
   for (let i = 0; i < 100 && earlier() && !signal.aborted; i++) await new Promise((r) => setTimeout(r, 100));
   signal.throwIfAborted();
-  const preview = !files.length && onlyLink(op.body) ? { title: "", description: "" } : null;
-  const data = notes!.seal(op.id, { body: op.body, files, preview });
-  const saved = open(
-    op.kind === "edit"
-      ? await api<WireMessage>("PATCH", path, { data })
-      : await api<WireMessage>("PUT", path, { data, files: files.map((f) => f.id) }),
-  );
-  // Merged before the operation leaves the outbox, so the bubble never disappears for a frame.
+  const data = notes!.seal(op.id, { body: op.body, files, preview: preview(op.body, files) });
+  await keep(await api<WireMessage>("PUT", path, { data, files: files.map((f) => f.id) }));
+}
+
+const preview = (body: string, files: FileInfo[]) => (!files.length && onlyLink(body) ? { title: "", description: "" } : null);
+const future = (at?: number | null) => (at && at > Date.now() ? at : null);
+
+/** Shown before the operation leaves the outbox, so the bubble never disappears for a frame. */
+async function keep(m: WireMessage) {
+  const saved = open(m);
   store.merge([saved]);
   await db.saveMessages([saved]);
+  return saved;
+}
+
+/** Everything in a note is encrypted together, so the parts that stay the same have to be sent again. */
+async function change(op: Op) {
+  let m = store.messages.find((m) => m.id === op.id) ?? (await db.getMessage(op.id));
+  if (!m) throw new ApiError(404, "This note no longer exists.");
+  const edited = op.kind === "edit";
+  while (!m.deleted) {
+    if (m.files.some((f) => !f.key)) throw new Error("The server is still encrypting this note from version 0.1");
+    if (!edited && m.body === UNREADABLE) throw new ApiError(400, UNREADABLE); // would replace what is there
+    const { files } = m;
+    const content = edited
+      ? { body: op.body, files, preview: preview(op.body, files), remind_at: m.remind_at }
+      : { body: m.body, files, preview: m.preview, remind_at: op.remind_at };
+    const data = notes!.seal(op.id, content);
+    // A new reminder is sent even if it's due already, because this device may have been offline until now.
+    const push_at = await reminders.pushAt(edited ? future(m.remind_at) : op.remind_at);
+    const now: WireMessage = await api("PATCH", `/api/messages/${op.id}`, { data, seq: m.seq, edited, push_at });
+    m = await keep(now);
+    if (now.data === data) return;
+    // Another device has changed the note in the meantime. Again, with what it says now.
+  }
 }

@@ -108,6 +108,30 @@ export function openLink(e: MouseEvent, url: string) {
 /** Null when the page has no title. Throws when it can't be reached. Browsers don't let a page read other sites. */
 export const fetchPreview: ((url: string) => Promise<Preview | null>) | null = isDesktop ? (url) => invoke("preview", { url }) : null;
 
+/** Shows a reminder. Pressing it opens the note. */
+export async function notify(id: string, text: string) {
+  if (isDesktop) return invoke("notify", { id, text });
+  if ("Notification" in window && Notification.permission === "granted") {
+    const worker = await navigator.serviceWorker?.getRegistration();
+    // Open tabs ring together, and the same tag makes it one notification.
+    if (worker) return worker.showNotification("Reminder", { body: text, tag: id, icon: "/icon-192.png" });
+  }
+  ui.say(`Reminder: ${text}`, 60_000);
+}
+
+/** Has to be called during a click. */
+export const askToNotify = () => void (!isDesktop && "Notification" in window && Notification.permission === "default" && Notification.requestPermission());
+
+/** A reminder was pressed. */
+export function onReminder(open: (id: string) => void) {
+  if (isDesktop) return void (window as any).__TAURI__.event.listen("reminder", (e: { payload: string }) => open(e.payload));
+  navigator.serviceWorker?.addEventListener("message", (e) => e.data?.reminder && open(e.data.reminder));
+  const id = new URLSearchParams(location.search).get("note");
+  if (!id) return;
+  history.replaceState(null, "", "/");
+  open(id);
+}
+
 export async function copy(text: string) {
   try {
     await navigator.clipboard.writeText(text);

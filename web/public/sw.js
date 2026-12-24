@@ -50,14 +50,51 @@ async function store(cache, request, response) {
   await Promise.all(keys.slice(0, Math.max(0, keys.length - MEDIA_LIMIT)).map((k) => cache.delete(k)));
 }
 
-/** The key, size, type and name of a file, stored by the app right before it uses the address. */
-function fileInfo(id) {
+/* ---------- Reminders ---------- */
+
+addEventListener("push", (e) => e.waitUntil(remind(e.data.json())));
+addEventListener("notificationclick", (e) => {
+  e.notification.close();
+  e.waitUntil(openNote(e.notification.tag));
+});
+
+/** The push has the encrypted note in it, unless it's too long. The app stores the key while this is turned on. */
+async function remind({ id, data }) {
+  const note = (await unseal(id, data).catch(() => null)) ?? (await stored("messages", id));
+  // The same rule is in src/lib/reminders.ts.
+  const text = note && (note.preview?.title || note.body || note.files.map((f) => f.name).join(", ")).slice(0, 300);
+  // Browsers take the permission away when a push shows nothing.
+  await registration.showNotification("Reminder", { body: text || "Open Noteheim to see the note", tag: id, icon: "/icon-192.png" });
+}
+
+/** See `Notes` in src/lib/crypto.ts. */
+async function unseal(id, data) {
+  const raw = Uint8Array.from((await stored("meta", "key")).match(/../g), (h) => parseInt(h, 16));
+  const sealed = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
+  const utf8 = (s) => new TextEncoder().encode(s);
+  const root = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+  const key = await crypto.subtle.importKey("raw", await crypto.subtle.sign("HMAC", root, utf8("notes")), "AES-GCM", false, ["decrypt"]);
+  const text = await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.subarray(0, 12), additionalData: utf8(id) }, key, sealed.subarray(12));
+  return JSON.parse(new TextDecoder().decode(text));
+}
+
+async function openNote(id) {
+  const [window] = await clients.matchAll({ type: "window" });
+  if (!window) return clients.openWindow(`/?note=${id}`);
+  window.postMessage({ reminder: id });
+  return window.focus();
+}
+
+/* ---------- Files ---------- */
+
+/** Something the app has stored. */
+function stored(store, key) {
   return new Promise((resolve) => {
     const req = indexedDB.open("noteheim");
     req.onerror = () => resolve();
     req.onupgradeneeded = () => req.transaction.abort(); // there is no database, don't create an empty one
     req.onsuccess = () => {
-      const get = req.result.transaction("meta").objectStore("meta").get(`file:${id}`);
+      const get = req.result.transaction(store).objectStore(store).get(key);
       get.onsuccess = get.onerror = () => (req.result.close(), resolve(get.result));
     };
   });
@@ -68,7 +105,8 @@ const SEALED = FRAME + 16;
 
 /** Downloads from the frame where the wanted part starts, and decrypts one frame after another. */
 async function decrypted(request, id) {
-  const f = await fileInfo(id);
+  // The key, size, type and name, stored right before the app uses the address.
+  const f = await stored("meta", `file:${id}`);
   if (!f) return fetch(request);
   const wanted = /^bytes=(\d*)-(\d*)$/.exec(request.headers.get("range") ?? "");
   let from = 0;

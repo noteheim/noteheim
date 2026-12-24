@@ -12,6 +12,8 @@ class Store {
   /** Fraction uploaded, by file id. */
   progress = $state<Record<string, number>>({});
   online = $state(false);
+  /** The server wakes up this browser for reminders. */
+  push = $state(false);
   /** All of the account's history is on this device. */
   complete = $state(false);
   /** The oldest local message is in the window. */
@@ -22,7 +24,7 @@ class Store {
   /** Server state with this device's unsent changes on top, so the UI never waits for the network. */
   visible = $derived(this.overlay(this.messages));
 
-  private overlay(messages: Message[]) {
+  overlay(messages: Message[]) {
     const known = new Set<string>();
     const list: Message[] = [];
     for (const m of messages) {
@@ -31,13 +33,16 @@ class Store {
       if (!ops) list.push(m);
       else if (!ops.some((o) => o.kind === "delete")) {
         const edit = ops.findLast((o) => o.kind === "edit");
-        list.push(edit ? { ...m, body: edit.body, edited_at: edit.created_at, preview: null } : m);
+        const remind = ops.findLast((o) => o.kind === "remind");
+        list.push({ ...m, ...(edit && { body: edit.body, edited_at: edit.created_at, preview: null }), ...(remind && { remind_at: remind.remind_at }) });
       }
     }
     for (const o of this.outbox) {
       if (o.kind !== "create" || known.has(o.id)) continue;
-      const body = this.ops.get(o.id)!.findLast((x) => x.kind !== "delete")!.body;
-      list.push({ id: o.id, body, created_at: o.created_at, edited_at: null, deleted: false, files: o.files });
+      const ops = this.ops.get(o.id)!;
+      const { body } = ops.findLast((x) => x.kind === "create" || x.kind === "edit")!;
+      const remind_at = ops.findLast((x) => x.kind === "remind")?.remind_at;
+      list.push({ id: o.id, body, created_at: o.created_at, edited_at: null, deleted: false, files: o.files, remind_at });
     }
     return list;
   }

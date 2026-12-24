@@ -1,0 +1,295 @@
+//! Reminders for browsers that are not open (Web Push). The times are only here while somebody has turned this on. The
+//! push carries the note the way the server has it, encrypted with a key only the devices know, and is encrypted once
+//! more for the browser, as RFC 8291 requires.
+use crate::{auth::User, db::now, App, Error, Result};
+use aes_gcm::{aead::Aead, Aes128Gcm, KeyInit, Nonce};
+use axum::{extract::State, http::StatusCode, Json};
+use base64ct::{Base64UrlUnpadded as Base64Url, Encoding};
+use hmac::{Hmac, Mac};
+use ring::{
+    agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256},
+    rand::SystemRandom,
+    signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
+};
+use rusqlite::{params, Connection, OptionalExtension};
+use serde::Deserialize;
+use serde_json::{json, Value};
+use sha2::Sha256;
+use std::{sync::Arc, time::Duration};
+
+/// Every push has the same size, so it says nothing about the note. Longer ones don't arrive in every browser.
+const SIZE: usize = 2820;
+/// Seconds before each attempt. In between, the server may be offline.
+// ponytail: the attempts are in memory, a restart in between loses the push. Store them if that ever matters.
+const ATTEMPTS: [u64; 4] = [0, 60, 600, 3600];
+
+fn signing_key(db: &Connection) -> Result<EcdsaKeyPair> {
+    let rng = SystemRandom::new();
+    let failed = |_| Error::internal("no key for pushes".into());
+    let stored: Option<Vec<u8>> = db.query_row("SELECT push_key FROM server", [], |r| r.get(0))?;
+    let key = match stored {
+        Some(key) => key,
+        None => {
+            let key = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &rng).map_err(failed)?.as_ref().to_vec();
+            db.execute("UPDATE server SET push_key = ?", [&key])?;
+            key
+        }
+    };
+    EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &key, &rng).map_err(|e| Error::internal(e.to_string()))
+}
+
+/// `on` tells the devices whether to send the times of reminders.
+pub async fn status(State(app): State<Arc<App>>, user: User) -> Result<Json<Value>> {
+    app.run(move |db| {
+        let on: bool = db.query_row(
+            "SELECT EXISTS(SELECT 1 FROM session WHERE user_id = ? AND push_endpoint IS NOT NULL)",
+            [user.id],
+            |r| r.get(0),
+        )?;
+        Ok(Json(json!({ "on": on, "key": Base64Url::encode_string(signing_key(db)?.public_key().as_ref()) })))
+    })
+    .await
+}
+
+#[derive(Deserialize)]
+pub struct Subscription {
+    endpoint: String,
+    p256dh: String,
+    auth: String,
+    /// Reminders that were set before this was turned on.
+    reminders: Vec<Reminder>,
+}
+
+#[derive(Deserialize)]
+struct Reminder {
+    id: String,
+    /// The version of the note that has this time in it.
+    seq: i64,
+    at: i64,
+}
+
+/// The server sends requests only to the browser makers, never to an address of somebody's choice.
+fn allowed(endpoint: &str) -> bool {
+    if cfg!(debug_assertions) && endpoint.starts_with("http://127.0.0.1:") {
+        return true; // for tests
+    }
+    let Some(host) = endpoint.strip_prefix("https://").and_then(|e| e.split('/').next()) else { return false };
+    host.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-' || b == b'.')
+        && endpoint.len() < 1000
+        && (["fcm.googleapis.com", "updates.push.services.mozilla.com"].contains(&host)
+            || [".push.apple.com", ".notify.windows.com"].iter().any(|h| host.ends_with(h)))
+}
+
+pub async fn subscribe(State(app): State<Arc<App>>, user: User, Json(s): Json<Subscription>) -> Result<StatusCode> {
+    if !allowed(&s.endpoint) {
+        return Err(Error::bad("This browser's notifications are not supported"));
+    }
+    if Base64Url::decode_vec(&s.p256dh).map_or(0, |k| k.len()) != 65 || Base64Url::decode_vec(&s.auth).map_or(0, |a| a.len()) != 16 {
+        return Err(Error::bad("Invalid subscription"));
+    }
+    app.run(move |db| {
+        let tx = db.transaction()?;
+        // The same browser may have been signed in before.
+        tx.execute("UPDATE session SET push_endpoint = NULL WHERE push_endpoint = ? AND id <> ?", params![s.endpoint, user.session])?;
+        tx.execute(
+            "UPDATE session SET push_endpoint = ?, push_p256dh = ?, push_auth = ? WHERE id = ?",
+            params![s.endpoint, s.p256dh, s.auth, user.session],
+        )?;
+        for r in &s.reminders {
+            tx.execute(
+                "UPDATE message SET push_at = ?1 WHERE id = ?2 AND user_id = ?3 AND seq = ?4 AND ?1 > ?5 AND deleted_at IS NULL",
+                params![r.at, r.id, user.id, r.seq, now()],
+            )?;
+        }
+        Ok(tx.commit()?)
+    })
+    .await?;
+    app.changed.send_replace(());
+    Ok(StatusCode::NO_CONTENT)
+}
+
+pub async fn unsubscribe(State(app): State<Arc<App>>, user: User) -> Result<StatusCode> {
+    app.run(move |db| Ok(db.execute("UPDATE session SET push_endpoint = NULL WHERE id = ?", [user.session])?)).await?;
+    app.changed.send_replace(()); // the times are deleted in due()
+    Ok(StatusCode::NO_CONTENT)
+}
+
+struct Push {
+    session: i64,
+    endpoint: String,
+    p256dh: String,
+    auth: String,
+    text: String,
+}
+
+/// What has to be sent now, and when to look again.
+fn due(db: &mut Connection) -> Result<(Vec<Push>, Option<i64>)> {
+    let tx = db.transaction()?;
+    let now = now();
+    // Nobody wants them anymore: turned off, signed out or expired. Then the server shouldn't know the times either.
+    tx.execute(
+        "UPDATE message SET push_at = NULL WHERE push_at IS NOT NULL AND NOT EXISTS
+         (SELECT 1 FROM session s WHERE s.user_id = message.user_id AND s.push_endpoint IS NOT NULL)",
+        [],
+    )?;
+    let pushes = tx
+        .prepare_cached(
+            "SELECT s.id, s.push_endpoint, s.push_p256dh, s.push_auth, m.id, m.data FROM message m
+             JOIN session s ON s.user_id = m.user_id AND s.push_endpoint IS NOT NULL WHERE m.push_at <= ?",
+        )?
+        .query_map([now], |r| {
+            let (id, data): (String, Option<String>) = (r.get(4)?, r.get(5)?);
+            let mut text = json!({ "id": id, "data": data }).to_string();
+            if text.len() > SIZE {
+                text = json!({ "id": id }).to_string(); // the browser may have the note already
+            }
+            Ok(Push { session: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, text })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    tx.execute("UPDATE message SET push_at = NULL WHERE push_at <= ?", [now])?;
+    let next = tx.query_row("SELECT min(push_at) FROM message WHERE push_at IS NOT NULL", [], |r| r.get(0)).optional()?.flatten();
+    tx.commit()?;
+    Ok((pushes, next))
+}
+
+impl App {
+    pub async fn push_reminders(self: Arc<Self>) {
+        let mut changed = self.changed.subscribe();
+        loop {
+            changed.borrow_and_update();
+            let (pushes, next) = self.run(due).await.unwrap_or_default();
+            for p in pushes {
+                tokio::spawn(self.clone().deliver(p));
+            }
+            // At least once a minute, because the clock may be changed or the computer may have slept.
+            let wait = next.map_or(60_000, |t| (t - now()).clamp(0, 60_000));
+            tokio::select! {
+                _ = changed.changed() => {}
+                _ = tokio::time::sleep(Duration::from_millis(wait as u64)) => {}
+            }
+        }
+    }
+
+    async fn deliver(self: Arc<Self>, p: Push) {
+        let p = Arc::new(p);
+        for wait in ATTEMPTS {
+            tokio::time::sleep(Duration::from_secs(wait)).await;
+            let Ok(key) = self.run(|db| signing_key(db)).await else { return };
+            let push = p.clone();
+            let status = tokio::task::spawn_blocking(move || send(&push, &key)).await.unwrap_or(None);
+            match status {
+                Some(200..=299) => return,
+                Some(404 | 410) => {
+                    // The browser has dropped the subscription.
+                    let gone = p.clone();
+                    let _ = self
+                        .run(move |db| {
+                            Ok(db.execute(
+                                "UPDATE session SET push_endpoint = NULL WHERE id = ? AND push_endpoint = ?",
+                                params![gone.session, gone.endpoint],
+                            )?)
+                        })
+                        .await;
+                    self.changed.send_replace(());
+                    return;
+                }
+                Some(s @ (400..=428 | 430..=499)) => return eprintln!("error: a reminder was refused with status {s}"),
+                _ => {}
+            }
+        }
+        eprintln!("error: a reminder couldn't be sent");
+    }
+}
+
+/// The status, or None if it couldn't be reached.
+fn send(p: &Push, key: &EcdsaKeyPair) -> Option<u16> {
+    let origin = p.endpoint.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
+    let part = |v: Value| Base64Url::encode_string(v.to_string().as_bytes());
+    let claims = json!({ "aud": origin, "exp": now() / 1000 + 12 * 3600, "sub": "https://github.com/riki137/noteheim" });
+    let token = format!("{}.{}", part(json!({ "typ": "JWT", "alg": "ES256" })), part(claims));
+    let signature = Base64Url::encode_string(key.sign(&SystemRandom::new(), token.as_bytes()).ok()?.as_ref());
+    let request = ureq::AgentBuilder::new()
+        .redirects(0)
+        .timeout(Duration::from_secs(20))
+        .build()
+        .post(&p.endpoint)
+        .set("Authorization", &format!("vapid t={token}.{signature}, k={}", Base64Url::encode_string(key.public_key().as_ref())))
+        .set("Content-Encoding", "aes128gcm")
+        .set("Content-Type", "application/octet-stream")
+        .set("TTL", "86400") // a phone that is off gets it within a day
+        .set("Urgency", "high");
+    match request.send_bytes(&encrypt(p)?) {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => Some(r.status()),
+        Err(_) => None,
+    }
+}
+
+fn encrypt(p: &Push) -> Option<Vec<u8>> {
+    let (rng, theirs) = (SystemRandom::new(), Base64Url::decode_vec(&p.p256dh).ok()?);
+    let mut salt = [0; 16];
+    getrandom::fill(&mut salt).ok()?;
+    let mine = EphemeralPrivateKey::generate(&ECDH_P256, &rng).ok()?;
+    let public = mine.compute_public_key().ok()?;
+    let mut text = p.text.clone().into_bytes();
+    text.push(2); // the text ends here, the rest is padding
+    text.resize(SIZE + 1, 0);
+    agree_ephemeral(mine, &UnparsedPublicKey::new(&ECDH_P256, &theirs), |secret| {
+        seal(secret, &theirs, public.as_ref(), &Base64Url::decode_vec(&p.auth).ok()?, &salt, &text)
+    })
+    .ok()?
+}
+
+fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
+    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("any length works");
+    parts.iter().for_each(|p| mac.update(p));
+    mac.finalize().into_bytes().into()
+}
+
+/// RFC 8291. HKDF for up to 32 bytes is two rounds of HMAC.
+fn seal(secret: &[u8], theirs: &[u8], mine: &[u8], auth: &[u8], salt: &[u8; 16], text: &[u8]) -> Option<Vec<u8>> {
+    let shared = hmac(&hmac(auth, &[secret]), &[b"WebPush: info\0", theirs, mine, &[1]]);
+    let root = hmac(salt, &[&shared]);
+    let key = hmac(&root, &[b"Content-Encoding: aes128gcm\0\x01"]);
+    let nonce: [u8; 12] = hmac(&root, &[b"Content-Encoding: nonce\0\x01"])[..12].try_into().ok()?;
+    let mut out = salt.to_vec();
+    out.extend(4096u32.to_be_bytes());
+    out.push(mine.len() as u8);
+    out.extend(mine);
+    out.extend(Aes128Gcm::new_from_slice(&key[..16]).ok()?.encrypt(&Nonce::from(nonce), text).ok()?);
+    Some(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The example from RFC 8291, appendix A.
+    #[test]
+    fn encryption_follows_the_standard() {
+        let b = |s: &str| Base64Url::decode_vec(s).unwrap();
+        let sealed = seal(
+            &b("kyrL1jIIOHEzg3sM2ZWRHDRB62YACZhhSlknJ672kSs"),
+            &b("BCVxsr7N_eNgVRqvHtD0zTZsEc6-VV-JvLexhqUzORcxaOzi6-AYWXvTBHm4bjyPjs7Vd8pZGH6SRpkNtoIAiw4"),
+            &b("BP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A8"),
+            &b("BTBZMqHH6r4Tts7J_aSIgg"),
+            &b("DGv6ra1nlYgDCS1FRnbzlw").try_into().unwrap(),
+            b"When I grow up, I want to be a watermelon\x02",
+        );
+        assert_eq!(
+            Base64Url::encode_string(&sealed.unwrap()),
+            "DGv6ra1nlYgDCS1FRnbzlwAAEABBBP4z9KsN6nGRTbVYI_c7VJSPQTBtkgcy27mlmlMoZIIgDll6e3vCYLocInmYWAmS6TlzAC8wEqKK6PBru3jl7A\
+             _yl95bQpu6cVPTpK4Mqgkf1CXztLVBSt2Ks3oZwbuwXPXLWyouBWLVWGNWQexSgSxsj_Qulcy4a-fN"
+        );
+    }
+
+    #[test]
+    fn only_browser_makers_get_requests() {
+        for ok in ["https://fcm.googleapis.com/fcm/send/a", "https://web.push.apple.com/a", "https://wns2-am3p.notify.windows.com/w/?token=a"] {
+            assert!(allowed(ok), "{ok}");
+        }
+        for bad in ["https://192.168.1.1/", "http://fcm.googleapis.com/", "https://fcm.googleapis.com.evil.example/", "https://a@fcm.googleapis.com/",
+            "https://evil.example\\@web.push.apple.com/", "https://fcm.googleapis.com:22/", "https://evilpush.apple.com/", "file:///etc/passwd"] {
+            assert!(!allowed(bad), "{bad}");
+        }
+    }
+}

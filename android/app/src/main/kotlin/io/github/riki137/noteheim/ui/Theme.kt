@@ -80,6 +80,7 @@ object Icons {
     val calendar = icon("M4 6h16v14H4zM4 10.5h16M8.5 3.5V8M15.5 3.5V8")
     val check = icon("m5 12.5 4.5 4.5L19 7.5")
     val clock = icon("M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M12 7v5l3 2")
+    val bell = icon("M6 16.5V11a6 6 0 0 1 12 0v5.5l1.5 1.5h-15zM10 20.5h4")
     val alert = icon("M12 8v5M12 16.5v.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18")
     val copy = icon("M9 9h11v11H9zM15 9V4H4v11h5")
     val edit = icon("M4 20l1-4L16.5 4.5l3 3L8 19z")

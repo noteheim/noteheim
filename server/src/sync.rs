@@ -105,8 +105,13 @@ fn owner(tx: &Transaction, id: &str) -> Result<Option<i64>> {
 #[derive(Deserialize)]
 pub struct Edit {
     data: String,
-    /// Set when a device adds a link preview to this version of the note. It's not an edit, and a newer version wins.
+    /// The version that was changed. If there is a newer one, nothing happens and the device gets that one.
     seq: Option<i64>,
+    /// The text has changed, and not only the link preview or the reminder. Without `seq` it always counts as an edit.
+    #[serde(default)]
+    edited: bool,
+    /// When to wake browsers up for the reminder. Only sent if one of them asked for it, see push.rs.
+    push_at: Option<i64>,
 }
 
 pub async fn edit(
@@ -126,9 +131,9 @@ pub async fn edit(
             }
             let seq = next_seq(&tx, user.id)?;
             let changed = tx.execute(
-                "UPDATE message SET data = ?1, body = '', edited_at = iif(?2 IS NULL, ?3, edited_at), seq = ?4
+                "UPDATE message SET data = ?1, body = '', edited_at = iif(?2 IS NULL OR ?6, ?3, edited_at), seq = ?4, push_at = ?7
                  WHERE id = ?5 AND deleted_at IS NULL AND (?2 IS NULL OR seq = ?2)",
-                params![e.data, e.seq, now(), seq, id],
+                params![e.data, e.seq, now(), seq, id, e.edited, e.push_at],
             )?;
             let json = one(&tx, &id)?;
             if changed == 1 {
@@ -173,7 +178,7 @@ pub async fn delete(State(app): State<Arc<App>>, user: User, Path(id): Path<Stri
             .collect::<rusqlite::Result<Vec<_>>>()?;
         let seq = next_seq(&tx, user.id)?;
         tx.execute(
-            "UPDATE message SET body = '', data = NULL, deleted_at = ?, seq = ? WHERE id = ?",
+            "UPDATE message SET body = '', data = NULL, push_at = NULL, deleted_at = ?, seq = ? WHERE id = ?",
             params![now(), seq, id],
         )?;
         tx.commit()?;

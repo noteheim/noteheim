@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import { isVisual } from "../lib/media";
-  import { copy } from "../lib/platform";
+  import { getMessage } from "../lib/db";
+  import { copy, onReminder } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/sync";
   import { matcher, matches } from "../lib/text";
@@ -12,6 +13,7 @@
   import Icon from "./Icon.svelte";
   import Menu from "./Menu.svelte";
   import WindowControls from "./WindowControls.svelte";
+  import Remind from "./Remind.svelte";
 
   let { signedOut }: { signedOut: () => void } = $props();
 
@@ -173,6 +175,25 @@
     flashing = window.setTimeout(() => (ui.highlight = ""), 1700);
   }
 
+  onMount(() => onReminder((id) => (ui.reveal = id)));
+  // Runs again with every change until the note is here. The app may have been opened by a reminder from another device.
+  $effect(() => {
+    const id = ui.reveal;
+    const here = store.visible.find((m) => m.id === id);
+    if (id) void untrack(() => reveal(id, here));
+  });
+  async function reveal(id: string, here?: Message) {
+    const m = here ?? (await getMessage(id));
+    if (!m || m.deleted || ui.reveal !== id) return;
+    ui.reveal = "";
+    ui.settings = false;
+    ui.viewing = null;
+    closeSearch();
+    if (!(await reach(m.created_at))) return;
+    document.getElementById(`m-${id}`)?.scrollIntoView({ block: "center" });
+    flash(id);
+  }
+
   async function goToDay(value: string) {
     const time = new Date(`${value}T00:00`).getTime();
     if (!value || Number.isNaN(time)) return;
@@ -317,6 +338,7 @@
 
 <Composer />
 {#if ui.menu}<Menu {...ui.menu} />{/if}
+{#if ui.reminding}<Remind message={ui.reminding} />{/if}
 {#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}
 {#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share file={ui.sharing} />{/await}{/if}
 {#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}

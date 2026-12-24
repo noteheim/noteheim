@@ -1,6 +1,9 @@
 package io.github.riki137.noteheim.ui
 
+import android.Manifest
+import android.app.Activity
 import android.app.DatePickerDialog
+import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -250,6 +253,22 @@ fun Main(ui: Ui) {
         }
     }
 
+    // Pressed in a notification. Runs again with every change until the note is here.
+    LaunchedEffect(ui.reveal, stored) {
+        val m = Repo.find(ui.reveal) ?: return@LaunchedEffect
+        ui.reveal = ""
+        ui.settings = false
+        ui.viewing = null
+        closeSearch()
+        listing = false
+        jumping = scope.launch { jump(m) }
+    }
+    // Also for reminders from other devices. Android itself stops asking after the second no.
+    val reminders = remember(messages) { messages.any { (it.remind_at ?: 0) > System.currentTimeMillis() } }
+    LaunchedEffect(reminders) {
+        if (reminders && android.os.Build.VERSION.SDK_INT >= 33) (context as? Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+    }
+
     BackHandler(searching) { closeSearch() }
     BackHandler(ui.editing != null) { ui.edit(null) }
     BackHandler(ui.selected.isNotEmpty()) { ui.selected = emptySet() }
@@ -372,9 +391,37 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })
         Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
+        Item(Icons.bell, if (planned(m) != null) "Change reminder" else "Remind me", choose { remind(context, m) })
         Item(Icons.select, "Select", choose { ui.toggle(m.id) })
         Item(Icons.trash, "Delete", choose { delete(listOf(m.id)) }, danger = true)
     }
+}
+
+private fun planned(m: Message) = m.remind_at?.takeIf { it > System.currentTimeMillis() }
+
+/** Asks for the day, then for the time. */
+private fun remind(context: Context, m: Message) {
+    val c = Calendar.getInstance()
+    planned(m)?.let { c.timeInMillis = it } ?: c.run {
+        add(Calendar.MINUTE, 90) // the next full hour that is at least half an hour away
+        set(Calendar.MINUTE, 0)
+    }
+    c.set(Calendar.SECOND, 0)
+    c.set(Calendar.MILLISECOND, 0)
+    val time = {
+        TimePickerDialog(context, { _, hour, minute ->
+            c.set(Calendar.HOUR_OF_DAY, hour)
+            c.set(Calendar.MINUTE, minute)
+            if (c.timeInMillis > System.currentTimeMillis()) Repo.remind(m.id, c.timeInMillis) else say(context, "That time has already passed")
+        }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), DateFormat.is24HourFormat(context)).show()
+    }
+    DatePickerDialog(context, { _, year, month, day ->
+        c.set(year, month, day)
+        time()
+    }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).apply {
+        datePicker.minDate = System.currentTimeMillis()
+        if (planned(m) != null) setButton(DatePickerDialog.BUTTON_NEUTRAL, "Remove") { _, _ -> Repo.remind(m.id, null) }
+    }.show()
 }
 
 fun copy(context: Context, text: String) {

@@ -40,6 +40,9 @@ class Ui : ViewModel() {
     var settings by mutableStateOf(false)
     var highlight by mutableStateOf("")
 
+    /** The id of a note to scroll to, as soon as it is here. */
+    var reveal by mutableStateOf("")
+
     private var aside = ""
     private var restored = false
     val ready get() = if (editing != null) text.text.isNotBlank() || editing!!.files.isNotEmpty() else preparing == 0 && (text.text.isNotBlank() || staged.isNotEmpty())

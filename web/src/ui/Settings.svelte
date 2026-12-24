@@ -2,8 +2,9 @@
   import { renderSVG } from "uqr";
   import { untrack } from "svelte";
   import { addPerson, changePassword as change, createPairCode } from "../lib/account";
-  import { api, ApiError, server, setServer } from "../lib/api";
+  import { api, ApiError, isDesktop, server, setServer } from "../lib/api";
   import { isTouch } from "../lib/platform";
+  import { canPush, setPush } from "../lib/reminders";
   import { listShares, revokeShare, type Share } from "../lib/share";
   import { store } from "../lib/store.svelte";
   import { stop } from "../lib/sync";
@@ -256,8 +257,15 @@
         {@render row("links", "Files you shared, and revoking them")}
         {#if store.me?.is_admin}{@render row("people", "Who can use this server")}{/if}
         {@render row("password", "Signs out your other devices")}
+        {#if !isDesktop}
+          <button class="row" role="switch" aria-checked={store.push} onclick={() => run(() => setPush(!store.push))} disabled={busy || !canPush}>
+            <span>Reminders when Noteheim is closed<small>{canPush ? "Wakes up this device. The server will know the times of your reminders" : "Needs HTTPS, and on an iPhone the app on the Home Screen"}</small></span>
+            <span class="state">{store.push ? "On" : "Off"}</span>
+          </button>
+        {/if}
         <button class="row danger" onclick={signOut} disabled={busy}>Sign out</button>
       </nav>
+      {@render problem()}
     {/if}
   </div>
 </dialog>
@@ -278,6 +286,7 @@
   nav { margin: 8px -20px 0; }
   .row { width: 100%; min-height: 60px; padding: 8px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border-top: 1px solid var(--line); }
   .row :global(svg) { flex: none; color: var(--quiet); }
+  .state { flex: none; color: var(--quiet); }
   .row:focus-visible { outline-offset: -2px; }
   p { margin: 0; font-size: 15px; color: var(--quiet); overflow-wrap: anywhere; }
   p.danger { scroll-margin-bottom: 16px; color: var(--danger); }
