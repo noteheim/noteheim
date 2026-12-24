@@ -55,7 +55,7 @@
   ontouchstart={(e) => (start = e.touches.length === 1 ? e.touches[0] : undefined)}
   {ontouchend}
 >
-  <div class="bar">
+  <div class="bar" data-tauri-drag-region="deep">
     <span>{f.name}</span>
     <button class="icon-button" aria-label="Save file" onclick={() => save(f)}><Icon name="download" /></button>
     <button class="icon-button" aria-label="Close" onclick={() => (ui.viewing = null)}><Icon name="close" /></button>

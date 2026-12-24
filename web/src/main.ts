@@ -1,10 +1,19 @@
 import { mount } from "svelte";
 import "./app.css";
+import "./shell.css";
 import { isDesktop } from "./lib/api";
+import { shell } from "./lib/platform";
 import { store } from "./lib/store.svelte";
 import App from "./ui/App.svelte";
 
 store.boot();
+if (shell) {
+  const root = document.documentElement.classList;
+  root.add(shell);
+  // Like the system's own bars, the one of a window in the background is dimmed.
+  addEventListener("focus", () => root.remove("backdrop"));
+  addEventListener("blur", () => root.add("backdrop"));
+}
 mount(App, { target: document.getElementById("app")! });
 performance.mark("first-render");
 // Two frames later the first one has been painted.

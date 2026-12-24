@@ -2257,7 +2257,10 @@ version = "0.1.0"
 dependencies = [
  "aes-gcm",
  "arboard",
+ "gtk",
  "html-escape",
+ "objc2",
+ "objc2-app-kit",
  "percent-encoding",
  "png 0.17.16",
  "serde",

@@ -1,6 +1,8 @@
 <script lang="ts">
   import { claim, signIn, status, type SignedIn } from "../lib/account";
   import { ApiError, isDesktop, server, setServer, withScheme } from "../lib/api";
+  import { shell } from "../lib/platform";
+  import WindowControls from "./WindowControls.svelte";
 
   let { done }: { done: (s: SignedIn) => void } = $props();
 
@@ -52,6 +54,11 @@
   if (!isDesktop && !code) void run(check);
 </script>
 
+{#if shell}
+  <header class="titlebar" data-tauri-drag-region="deep">
+    <div class="column"><WindowControls side="left" /><WindowControls side="right" /></div>
+  </header>
+{/if}
 <main>
   <form onsubmit={submit}>
     <img src="/icon.svg" alt="" width="72" height="72" />
@@ -79,6 +86,8 @@
 </main>
 
 <style>
+  .titlebar { flex: none; }
+  .titlebar .column { display: flex; }
   main { flex: 1; display: grid; place-items: center; overflow: auto; padding: 24px; background: var(--bar); }
   form { width: min(100%, 340px); display: flex; flex-direction: column; gap: 16px; }
   h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
