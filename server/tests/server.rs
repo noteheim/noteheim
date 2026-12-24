@@ -382,3 +382,44 @@ fn an_interrupted_upload_resumes() {
     part.into_reader().read_to_end(&mut got).unwrap();
     assert_eq!(got, data[100..200]);
 }
+
+#[test]
+fn a_public_link_works_until_it_is_revoked() {
+    let mut server = Server::start();
+    let me = server.client("/api/setup", "me");
+    me.call("POST", "/api/users", json!({ "name": "eve", "auth": auth("password1") }));
+    let eve = server.client("/api/login", "eve");
+    let file = me.upload(b"0123456789");
+    let (share, note) = (format!("/api/files/{file}/share"), format!("/api/messages/{}", uuid()));
+    let create = |c: &Client| c.call("PUT", &share, json!({ "data": "sealed" }));
+    assert_eq!(create(&me).0, 404, "not in a note yet");
+    me.call("PUT", &note, json!({ "data": "x", "files": [file] }));
+
+    let token = |v: Value| v["token"].as_str().unwrap().to_string();
+    let first = token(create(&me).1);
+    assert_eq!(token(create(&me).1), first, "one link for a file");
+    let get = |path: String| ureq::get(&format!("{}/api/shares/{path}", me.base)).call(); // signed out
+    let gone = |t: &str| [t.to_string(), format!("{t}/file")].map(|p| matches!(get(p), Err(ureq::Error::Status(404, _)))) == [true; 2];
+    assert_eq!(get(first.clone()).unwrap().into_json::<Value>().unwrap(), json!({ "data": "sealed" }));
+    let res = get(format!("{first}/file")).unwrap();
+    assert_eq!((res.header("cache-control"), res.header("content-type")), (Some("no-store"), Some("application/octet-stream")));
+    assert_eq!(res.into_string().unwrap(), "0123456789");
+    assert!(gone("x") && gone(&file));
+
+    // Nobody else sees the link, makes one or revokes it.
+    assert_eq!((create(&eve).0, eve.call("DELETE", &share, Value::Null).0), (404, 404));
+    assert_eq!(eve.call("GET", "/api/shares", Value::Null).1, json!([]));
+    assert!(ureq::get(&format!("{}/api/shares", me.base)).call().is_err());
+    let mine = me.call("GET", "/api/shares", Value::Null).1;
+    assert_eq!((&mine[0]["token"], &mine[0]["file_id"], mine.as_array().unwrap().len()), (&json!(first), &json!(file), 1));
+
+    server.crash_and_restart();
+    assert!(get(first.clone()).is_ok());
+    assert_eq!(me.call("DELETE", &share, Value::Null).0, 204);
+    assert!(gone(&first));
+    // Sharing again doesn't bring the old link back. Deleting the note ends the new one too.
+    let second = token(create(&me).1);
+    assert!(second != first && gone(&first) && get(second.clone()).is_ok());
+    assert_eq!(me.call("DELETE", &note, Value::Null).0, 204);
+    assert!(gone(&second));
+}

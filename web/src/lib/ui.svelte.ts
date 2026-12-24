@@ -6,6 +6,8 @@ class Ui {
   selected = $state.raw<Set<string>>(new Set());
   menu = $state.raw<{ message: Message; file?: FileInfo; x: number; y: number } | null>(null);
   viewing = $state.raw<FileInfo | null>(null);
+  /** The file whose public link is open. */
+  sharing = $state.raw<FileInfo | null>(null);
   settings = $state(false);
   toast = $state("");
   highlight = $state("");

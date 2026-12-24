@@ -35,6 +35,8 @@ class Ui : ViewModel() {
     var selected by mutableStateOf<Set<String>>(emptySet())
     var menu by mutableStateOf<Pair<Message, FileInfo?>?>(null)
     var viewing by mutableStateOf<FileInfo?>(null)
+    /** The file whose public link is open. */
+    var sharing by mutableStateOf<FileInfo?>(null)
     var settings by mutableStateOf(false)
     var highlight by mutableStateOf("")
 

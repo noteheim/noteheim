@@ -305,6 +305,9 @@ object Repo {
         return withContext(Dispatchers.IO) { db.search(q, mine) }
     }
 
+    /** Null when the note isn't on this phone yet. */
+    suspend fun file(message: String, id: String): FileInfo? = withContext(Dispatchers.IO) { db.get(message)?.files?.find { it.id == id } }
+
     private fun expired(e: ApiException): Boolean {
         if (e.status != 401) return false
         // Local data stays until someone signs in, so unsent messages survive an expired session.

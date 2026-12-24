@@ -6,15 +6,22 @@ import { shell } from "./lib/platform";
 import { store } from "./lib/store.svelte";
 import App from "./ui/App.svelte";
 
-store.boot();
-if (shell) {
-  const root = document.documentElement.classList;
-  root.add(shell);
-  // Like the system's own bars, the one of a window in the background is dimmed.
-  addEventListener("focus", () => root.remove("backdrop"));
-  addEventListener("blur", () => root.add("backdrop"));
+const target = document.getElementById("app")!;
+/** A public link. Nothing of the app starts there, it is for people who don't use it. */
+const shared = isDesktop ? null : /^\/s\/(\w+)$/.exec(location.pathname);
+if (shared) {
+  void import("./ui/Shared.svelte").then(({ default: Shared }) => mount(Shared, { target, props: { token: shared[1] } }));
+} else {
+  store.boot();
+  if (shell) {
+    const root = document.documentElement.classList;
+    root.add(shell);
+    // Like the system's own bars, the one of a window in the background is dimmed.
+    addEventListener("focus", () => root.remove("backdrop"));
+    addEventListener("blur", () => root.add("backdrop"));
+  }
+  mount(App, { target });
 }
-mount(App, { target: document.getElementById("app")! });
 performance.mark("first-render");
 // Two frames later the first one has been painted.
 if (isDesktop) requestAnimationFrame(() => requestAnimationFrame(() => (window as any).__TAURI__.core.invoke("ready")));
@@ -31,7 +38,7 @@ if (view && CSS.supports("-webkit-touch-callout", "none")) {
   view.addEventListener("scroll", fit);
 }
 
-if (import.meta.env.PROD && !isDesktop && "serviceWorker" in navigator) {
+if (import.meta.env.PROD && !isDesktop && !shared && "serviceWorker" in navigator) {
   void navigator.serviceWorker.register("/sw.js").then((reg) => {
     // A new version takes over while the app is in the background, never under your hands.
     document.addEventListener("visibilitychange", () => {

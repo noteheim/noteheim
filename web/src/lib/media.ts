@@ -105,8 +105,8 @@ async function download(url: string) {
   return res;
 }
 export const loadThumb = async (f: FileInfo) => openThumb(f.key, await (await download(thumbUrl(f.id))).blob());
-export const loadFile = async (f: FileInfo, progress?: (part: number) => void) =>
-  openFile(f.key, f.size, f.mime, (await download(fileUrl(f.id))).body!, progress);
+export const loadFile = async (f: FileInfo, progress?: (part: number) => void, url = fileUrl(f.id)) =>
+  openFile(f.key, f.size, f.mime, (await download(url)).body!, progress);
 
 const blurs = new Map<string, string>();
 /** The tiny blurred preview that fills the space until the picture arrives. */

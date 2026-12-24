@@ -86,6 +86,7 @@ object Icons {
     val trash = icon("M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13")
     val download = icon("M12 4v11M7 11l5 5 5-5M5 20h14")
     val select = icon("M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M8 12.5l3 3 5-6")
+    val link = icon("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1")
     val file = icon("M6 3h8l4 4v14H6zM14 3v4h4")
     val share = icon("M12 15V4M8 8l4-4 4 4M6 12v8h12v-8")
     val photo = icon("M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5v.01")

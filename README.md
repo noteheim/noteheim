@@ -81,7 +81,8 @@ The encryption is also post-quantum. Quantum computers are expected to break pub
 
 ### What it doesn't protect
 
-- The server still sees account and device names, when notes were written, and how many notes and files there are and how big.
+- The server still sees account and device names, when notes were written, and how many notes and files there are and how big. It also sees which files have a public link and when someone opens it.
+- Whoever has a public link can read that one file, so send it only to people who should have it.
 - The web app comes from the server, so someone who controls the server (or the network, if you don't use HTTPS) could change it to steal your password. The Android and desktop apps don't have this problem.
 - Whoever has the server's data can try to guess the password on their own computer, so choose a long one.
 - A password set in `compose.yaml` or with `noteheim passwd` was typed on the server. Change it in Settings after you sign in. The same goes for a password someone else chose for you.
@@ -94,6 +95,7 @@ The encryption is also post-quantum. Quantum computers are expected to break pub
 - Search, edit and delete notes, also offline. The search runs on your device. `Inline code` and code blocks work too.
 - A note with nothing but a link shows the page's title and description. [The server never sees the link](#does-it-open-the-links-i-save).
 - Share to Noteheim from any Android app.
+- Send a file to someone without an account with a [public link](#can-i-share-a-file-with-someone-else), and revoke it when you want.
 - Sign in on your phone by scanning a QR code, the encryption key comes with it.
 - Add more people to the same server, each has their own notes and their own key.
 
@@ -158,6 +160,14 @@ The server never sees the link. The website sees the IP address of your device, 
 ### Does it work offline?
 
 Yes, you can read the notes saved on the device and write new ones. Search works too. In a browser or on an iPhone this needs HTTPS.
+
+### Can I share a file with someone else?
+
+Yes. Choose "Public link" in the menu of a photo, video or any other file and send the link. It opens in a browser, without an account. The key to the file is in the link after the `#`, which browsers never send, so the server still can't read the file.
+
+To revoke it, use the same menu, or Settings, Public links, where you see all of them. The link stops working right away, but a copy that someone already saved stays with them. Deleting the note revokes its links too.
+
+The link has the address your app uses for the server. If that only works in your home network or over a VPN, so does the link.
 
 ### Does it sync in the background?
 
