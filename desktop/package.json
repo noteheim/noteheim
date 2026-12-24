@@ -1,0 +1,14 @@
+{
+  "name": "noteheim-desktop",
+  "private": true,
+  "license": "GPL-3.0-only",
+  "scripts": {
+    "dev": "tauri dev",
+    "build": "tauri build",
+    "icons": "tauri icon ../assets/icon.svg && rm -r icons/android icons/ios",
+    "icons:mac": "mkdir -p target/icon && actool \"$(realpath ../assets/Icon.icon)\" --compile \"$PWD/target/icon\" --app-icon Icon --include-all-app-icons --platform macosx --target-device mac --minimum-deployment-target 26.0 --output-partial-info-plist \"$PWD/target/icon/info.plist\" && cp target/icon/Assets.car icons/"
+  },
+  "devDependencies": {
+    "@tauri-apps/cli": "^2.13.1"
+  }
+}

@@ -1,0 +1,16 @@
+services:
+  noteheim:
+    image: ghcr.io/riki137/noteheim:latest
+    container_name: noteheim
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    volumes:
+      - data:/data
+    # Optional: create the first account here instead of on the welcome screen.
+    # environment:
+    #   NOTEHEIM_USER: me
+    #   NOTEHEIM_PASSWORD: at-least-8-characters
+
+volumes:
+  data:

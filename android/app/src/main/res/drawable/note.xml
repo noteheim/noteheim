@@ -1,0 +1,8 @@
+<!-- assets/icon.svg, with the text lines cut out so it also works in one colour. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="108dp" android:height="108dp" android:viewportWidth="512" android:viewportHeight="512">
+    <group android:translateX="102" android:translateY="102" android:scaleX="0.6" android:scaleY="0.6">
+        <path android:fillColor="#1C2326" android:pathData="M116.5 284.3A19 19 0 0 1 91.5 255.7L287.5 83.7A19 19 0 0 1 312.5 112.3z" />
+        <path android:fillColor="#1C2326" android:pathData="M420.5 255.7A19 19 0 0 1 395.5 284.3L199.5 112.3A19 19 0 0 1 224.5 83.7z" />
+        <path android:fillColor="#1C2326" android:fillType="evenOdd" android:pathData="M246 192q10-9 20 0l88 77q10 9 10 22v47a42 42 0 0 1-42 42H222l-46 40c-10 9-28 3-28-13V291q0-13 10-22zM200 286a10 10 0 0 0 0 20h112a10 10 0 0 0 0-20zM200 326a10 10 0 0 0 0 20h64a10 10 0 0 0 0-20z" />
+    </group>
+</vector>

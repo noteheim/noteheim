@@ -1,0 +1,17 @@
+target/
+node_modules/
+dist/
+data/
+.DS_Store
+*.jks
+local.properties
+.gradle/
+android/**/build/
+desktop/gen/
+test-results/
+desktop/flatpak/*.deb
+desktop/flatpak/*.flatpak
+desktop/flatpak/build/
+desktop/flatpak/repo/
+.flatpak-builder/
+.kotlin/
