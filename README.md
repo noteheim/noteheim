@@ -135,8 +135,6 @@ To update it:
 docker compose pull && docker compose up -d
 ```
 
-When updating from 0.1, update the server first and then the apps. Every device asks for the password once, because it locks the encryption key. The old notes are then encrypted by themselves. Backups from before the update are not encrypted, so delete them once you don't need them.
-
 To back it up, stop it and copy the whole `/data` volume. It has the database (`noteheim.db`) and all the files. The notes and files in it are encrypted.
 
 To reset a forgotten password:
