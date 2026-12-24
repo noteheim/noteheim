@@ -1,0 +1,207 @@
+/* The desktop app on macOS and Linux looks like the other apps there. Browsers and Windows never have these classes. */
+
+:root:is(.macos, .linux) {
+  --corner: 0px;
+  user-select: none;
+  -webkit-user-select: none;
+
+  & :is(button, summary, label, input[type="checkbox"], .calendar input) { cursor: default; }
+  & article .bubble { user-select: text; -webkit-user-select: text; }
+  & article.selecting .bubble { user-select: none; -webkit-user-select: none; }
+  & :is(#app > header, footer) { background: var(--canvas); }
+  & #app > header .column { max-width: none; }
+  & .window-controls { display: flex; flex: none; }
+  & .results { border-radius: 0; }
+  & dialog:focus-visible { outline: 0; }
+  & dialog .page p, & dialog label, & dialog dd, & .description, & .editing, & .menu button, & .toast, & main label { font-size: inherit; }
+
+  /* Even in a small window, Settings are a dialog in it and not a page of their own. */
+  & dialog[aria-labelledby="settings-title"] {
+    width: min(100% - 32px, 460px); height: fit-content; max-height: calc(100dvh - 2 * var(--top)); margin: var(--top) auto auto;
+    & header { padding-top: 8px; }
+    & .page { flex-basis: auto; padding-bottom: 8px; }
+    & nav { margin: 8px 0 12px; border-radius: 12px; overflow: hidden; background: var(--card); }
+    & nav .row:first-child { border-top: 0; }
+  }
+}
+
+/* ---------- macOS ---------- */
+
+:root.macos {
+  --canvas: light-dark(#ffffff, #1e1e1e);
+  --staff: light-dark(#f4f4f5, #252525);
+  --bar: light-dark(#f6f6f6, #2b2b2b);
+  --card: light-dark(#ececec, #383838);
+  --field: light-dark(rgb(0 0 0 / 0.06), rgb(255 255 255 / 0.09));
+  --note: light-dark(#fff3c9, #37373a);
+  --note-code: light-dark(#f3dfa0, #29292b);
+  --ink: light-dark(rgb(0 0 0 / 0.85), rgb(255 255 255 / 0.88));
+  --quiet: light-dark(rgb(0 0 0 / 0.56), rgb(255 255 255 / 0.58));
+  --quiet-on-note: light-dark(#7a6420, rgb(255 255 255 / 0.6));
+  --danger: light-dark(#d70015, #ff6961);
+  --line: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
+  font: 13px/1.4 -apple-system, sans-serif;
+
+  & :focus-visible { outline: 3px solid color-mix(in srgb, var(--marigold) 60%, transparent); outline-offset: 0; }
+  & .icon-button { width: 32px; height: 32px; }
+  & .icon-button svg { width: 18px; height: 18px; stroke-width: 2; }
+  & :is(.primary, .secondary) { min-height: 28px; padding: 0 14px; border-radius: 14px; font-weight: 500; }
+  & .field { height: 28px; padding: 0 9px; border-radius: 8px; }
+  & :is(.stamp, .count, .size, .site, .badge, .problem, small, dt, time, h2) { font-size: 11px; }
+  & :is(code, pre) { font-size: 12px; }
+
+  /* The system's own buttons are in the first 78 px. */
+  & #app > header .column { min-height: 52px; padding: 0 10px 0 88px; gap: 4px; }
+  &.fullscreen #app > header .column { padding-left: 10px; }
+  & #app > header { border-bottom: 1px solid var(--line); }
+  & #app > header.titlebar { border: 0; }
+  & #app > header h1 { padding: 0; font-size: 15px; font-weight: 600; gap: 8px; }
+  & #app > header h1 img { display: none; }
+  & #app > header h1 small { font-size: 11px; }
+  & #app > header .field { height: 32px; padding: 0 12px; border-radius: 16px; }
+  &.backdrop #app > header :is(h1, .icon-button) { opacity: 0.5; }
+
+  & .bubble, & .bare .album { border-radius: 16px 16px 4px 16px; }
+  & .big .text { font-size: 44px; }
+  & .stage h2 span { background: none; color: var(--quiet); font-weight: 600; }
+
+  & footer .row { align-items: flex-end; margin: 4px 12px 12px; padding: 3px; border-radius: 20px; background: var(--field); }
+  & footer textarea { min-height: 32px; padding: 7px 4px; line-height: 18px; }
+  & footer textarea:focus-visible { outline: 0; }
+  & footer .send { width: 32px; height: 32px; }
+  & footer .send svg { width: 17px; height: 17px; }
+
+  & .menu {
+    min-width: 170px; padding: 5px; border-radius: 13px; background: light-dark(rgb(246 246 246 / 0.82), rgb(44 44 46 / 0.8));
+    -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8);
+    box-shadow: inset 0 0 0 0.5px light-dark(transparent, rgb(255 255 255 / 0.25)), 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 8px 28px rgb(0 0 0 / 0.25);
+    & button { min-height: 24px; padding: 0 9px; gap: 7px; border-radius: 8px; }
+    & svg { width: 15px; height: 15px; }
+    & button:is(:hover, :focus-visible) { background: var(--marigold); color: var(--on-marigold); }
+  }
+
+  & dialog:not([aria-label]) { border-radius: 24px; box-shadow: inset 0 0 0 0.5px light-dark(transparent, rgb(255 255 255 / 0.25)), 0 0 0 0.5px rgb(0 0 0 / 0.25), 0 18px 60px rgb(0 0 0 / 0.35); }
+  & dialog::backdrop { background: rgb(0 0 0 / 0.2); }
+  & dialog h1 { font-size: 15px; }
+  & dialog h2 { font-size: 13px; }
+  & dialog .row { min-height: 44px; padding: 6px 12px; }
+  & dialog[role="alertdialog"] {
+    width: min(100% - 32px, 260px); padding: 18px 16px 16px;
+    & p { font-weight: 600; }
+    & button { flex: 1; }
+  }
+  & dialog .bar { min-height: 52px; padding-left: 88px; }
+  &.fullscreen dialog .bar { padding-left: 16px; }
+
+  & main { background: var(--canvas); }
+  & main form { width: min(100%, 260px); gap: 12px; }
+  & main h1 { font-size: 22px; font-weight: 700; }
+  & .toast { border-radius: 18px; padding: 8px 14px; }
+}
+
+/* ---------- Linux, the values are from the stylesheet of libadwaita 1.10 ---------- */
+
+:root.linux {
+  --corner: 15px;
+  --canvas: light-dark(#fafafb, #222226);
+  --staff: light-dark(#f2f2f4, #28282c);
+  --bar: light-dark(#ffffff, #36363a);
+  --dialog: light-dark(#fafafb, #36363a);
+  --card: light-dark(#ffffff, rgb(255 255 255 / 0.08));
+  --field: color-mix(in srgb, currentColor 10%, transparent);
+  --hover: color-mix(in srgb, currentColor 7%, transparent);
+  --note: light-dark(#fff3c9, #39393d);
+  --note-code: light-dark(#f3dfa0, #2a2a2e);
+  --ink: light-dark(rgb(0 0 6 / 0.8), #ffffff);
+  --quiet: light-dark(rgb(0 0 6 / 0.6), rgb(255 255 255 / 0.6));
+  --quiet-on-note: light-dark(#7a6420, rgb(255 255 255 / 0.6));
+  --danger: light-dark(#c30000, #ff938c);
+  --line: light-dark(rgb(0 0 6 / 0.07), rgb(0 0 6 / 0.36));
+  --ease: 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
+  font: 11pt/1.4 "Adwaita Sans", system-ui, Cantarell, sans-serif;
+
+  &.square { --corner: 0px; }
+  /* The window is transparent, GTK draws the shadow around these corners. */
+  & body { background: none; }
+  & #app { background: var(--canvas); clip-path: inset(0 round var(--corner)); }
+  & #app::after { content: ""; position: absolute; inset: 0; z-index: 40; border-radius: var(--corner); box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07); pointer-events: none; }
+  &.square #app::after { display: none; }
+  & dialog::backdrop { border-radius: var(--corner); background: light-dark(rgb(0 0 6 / 0.25), rgb(0 0 6 / 0.5)); }
+  & dialog[aria-label] { border-radius: var(--corner); }
+
+  & :focus-visible { outline: 2px solid color-mix(in srgb, var(--link) 50%, transparent); outline-offset: -2px; }
+  & .icon-button { width: 34px; height: 34px; border-radius: 9px; color: inherit; transition: background var(--ease); }
+  & .icon-button svg { width: 16px; height: 16px; stroke-width: 2.6; }
+  & .icon-button:hover { background: var(--hover); color: inherit; }
+  & .icon-button:active { background: color-mix(in srgb, currentColor 16%, transparent); }
+  & :is(.primary, .secondary) { min-height: 34px; padding: 0 17px; border-radius: 9px; font-weight: 700; transition: background var(--ease); }
+  & .secondary:hover { background: color-mix(in srgb, currentColor 15%, transparent); }
+  & .secondary:active { background: color-mix(in srgb, currentColor 30%, transparent); }
+  & .primary:hover { background: color-mix(in srgb, var(--on-marigold) 10%, var(--marigold)); }
+  & .field { height: 34px; padding: 0 9px; border-radius: 9px; }
+  & :is(.stamp, .count, .size, .site, .badge, .problem, small, dt, time, .stage h2) { font-size: 9pt; }
+  & :is(code, pre) { font: 11pt/1.4 "Adwaita Mono", ui-monospace, monospace; }
+
+  & .window-controls { gap: 3px; }
+  & .window-controls button { display: grid; place-items: center; width: 34px; height: 34px; border-radius: 9px; }
+  & :is(.window-controls button, dialog header [aria-label="Close"]) {
+    background: none;
+    & svg { box-sizing: content-box; width: 16px; height: 16px; padding: 4px; border-radius: 50%; stroke-width: 2.6; background: color-mix(in srgb, currentColor 10%, transparent); transition: background var(--ease); }
+    &:hover svg { background: color-mix(in srgb, currentColor 15%, transparent); }
+    &:active svg { background: color-mix(in srgb, currentColor 30%, transparent); }
+  }
+
+  & #app > header { box-shadow: 0 1px var(--line); }
+  & #app > header.titlebar { box-shadow: none; }
+  & #app > header .column { position: relative; min-height: 46px; padding: 6px 7px; gap: 6px; justify-content: flex-end; }
+  & #app > header .left { margin-right: auto; }
+  /* In the middle of the window, however many buttons are on each side. */
+  & #app > header h1 {
+    position: absolute; inset: 0 128px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
+    font-size: inherit; font-weight: 700; line-height: 1.2; white-space: nowrap; pointer-events: none;
+    & img { display: none; }
+    & small { font-size: 9pt; }
+  }
+  &.backdrop #app > header .column > * { opacity: 0.5; transition: opacity 200ms ease-out; }
+
+  & .bubble, & .bare .album { border-radius: 12px 12px 4px 12px; }
+  & .stage h2 span { background: none; color: var(--quiet); font-weight: 700; }
+  & .jump { width: 34px; height: 34px; border-radius: 50%; }
+
+  & footer { box-shadow: 0 -1px var(--line); }
+  & footer .row { gap: 6px; padding: 6px; }
+  & footer textarea { min-height: 34px; padding: 7px 9px; line-height: 20px; border-radius: 9px; background: var(--field); }
+  & footer textarea:focus-visible { outline: 2px solid color-mix(in srgb, var(--link) 50%, transparent); }
+  & footer .send { width: 34px; height: 34px; }
+  & footer .send svg { width: 16px; height: 16px; stroke-width: 2.4; }
+  & footer .send:disabled { background: var(--field); opacity: 0.5; }
+
+  & .menu, & .picker { border-radius: 15px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.05), 0 1px 5px 1px rgb(0 0 0 / 0.09), 0 2px 14px 3px rgb(0 0 0 / 0.05); }
+  & .menu {
+    min-width: 120px; padding: 6px;
+    & button { min-height: 32px; padding: 0 12px; border-radius: 9px; }
+    & svg { display: none; }
+  }
+
+  & dialog:not([aria-label]) { border-radius: 15px; background: var(--dialog); box-shadow: 0 0 14px 5px rgb(0 0 0 / 0.15), 0 0 5px 2px rgb(0 0 0 / 0.1), 0 0 0 1px rgb(0 0 0 / 0.05); }
+  & dialog header { padding: 6px 7px; }
+  /* In the middle, with as much room on the left as the close button takes. */
+  & dialog h1 { margin: 0 0 0 34px; font-size: inherit; font-weight: 700; text-align: center; }
+  & dialog header .icon-button + h1 { margin-left: 0; }
+  & dialog h2 { font-size: inherit; font-weight: 700; }
+  & dialog .row { min-height: 50px; padding: 6px 12px; }
+  & dialog nav { box-shadow: 0 0 0 1px rgb(0 0 6 / 0.03), 0 1px 3px 1px rgb(0 0 6 / 0.07), 0 2px 6px 2px rgb(0 0 6 / 0.03); }
+  & dialog[role="alertdialog"] {
+    padding: 32px 24px 24px; border-radius: 18px;
+    & form { gap: 12px; }
+    & p { margin-bottom: 9px; text-align: center; }
+    & button { flex: 1; min-height: 44px; padding: 10px 20px; border-radius: 12px; }
+    & .danger { background: color-mix(in srgb, currentColor 15%, transparent); }
+  }
+  & dialog .bar { min-height: 46px; padding-right: 7px; }
+
+  & main { background: var(--canvas); }
+  & main h1 { font-size: 20pt; font-weight: 800; }
+  & main .primary, & main .secondary { min-height: 44px; border-radius: 9999px; }
+  & .toast { border-radius: 150px; padding: 11px 18px; background: #505053; box-shadow: 0 1px 3px 1px rgb(0 0 6 / 0.07), 0 2px 6px 2px rgb(0 0 6 / 0.03); }
+}

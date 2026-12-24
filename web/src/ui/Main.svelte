@@ -11,6 +11,7 @@
   import Composer from "./Composer.svelte";
   import Icon from "./Icon.svelte";
   import Menu from "./Menu.svelte";
+  import WindowControls from "./WindowControls.svelte";
 
   let { signedOut }: { signedOut: () => void } = $props();
 
@@ -237,8 +238,9 @@
 
 <svelte:window {onkeydown} />
 
-<header>
+<header data-tauri-drag-region="deep">
   <div class="column">
+    <WindowControls side="left" />
     {#if ui.selected.size}
       <button class="icon-button" aria-label="Cancel selection" onclick={() => (ui.selected = new Set())}><Icon name="close" /></button>
       <h1>{ui.selected.size} selected</h1>
@@ -268,6 +270,7 @@
       <button class="icon-button" aria-label="Search" onclick={() => (searching = true)}><Icon name="search" /></button>
       <button class="icon-button" aria-label="Settings" onclick={() => (ui.settings = true)}><Icon name="settings" /></button>
     {/if}
+    <WindowControls side="right" />
   </div>
 </header>
 

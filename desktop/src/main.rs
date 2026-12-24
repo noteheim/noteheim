@@ -1,6 +1,8 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
 mod preview;
+#[cfg(any(target_os = "macos", target_os = "linux"))]
+mod shell;
 
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use std::{
@@ -312,10 +314,14 @@ fn main() {
             std::process::exit(0); // never holds up the installer
         });
     }
+    let mut remembered = StateFlags::all() - StateFlags::VISIBLE;
+    if cfg!(target_os = "linux") {
+        remembered -= StateFlags::SIZE | StateFlags::POSITION; // shell.rs does it
+    }
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_opener::init())
-        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(StateFlags::all() - StateFlags::VISIBLE).build())
+        .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(remembered).build())
         .manage(Dropped::default())
         .manage(started)
         .invoke_handler(tauri::generate_handler![save_file, open_file, open_link, preview, read_file, clipboard_image, ready])
@@ -334,9 +340,11 @@ fn main() {
                 .inner_size(480.0, 760.0)
                 .min_inner_size(320.0, 400.0)
                 .prevent_overflow() // a 768 px high laptop would hide the text field under the taskbar
-                .center()
-                .visible(!warm && !hidden)
+                // On Linux it gets its frame first, which GTK can't replace on a window that was already shown.
+                .visible(!warm && !hidden && !cfg!(target_os = "linux"))
                 .on_page_load(move |window, page| {
+                    #[cfg(any(target_os = "macos", target_os = "linux"))]
+                    shell::refresh(&window);
                     if warm && page.event() == PageLoadEvent::Finished {
                         window.app_handle().exit(0);
                     }
@@ -344,7 +352,21 @@ fn main() {
             // Everywhere but Linux the page receives dropped files itself, exactly as in a browser.
             #[cfg(not(target_os = "linux"))]
             let window = window.disable_drag_drop_handler();
-            window.build()?;
+            #[cfg(target_os = "macos")]
+            let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
+            #[cfg(not(target_os = "linux"))]
+            let window = window.center();
+            #[cfg(target_os = "linux")]
+            let window = window.transparent(true).initialization_script(shell::buttons_script());
+            let _window = window.build()?;
+            #[cfg(any(target_os = "macos", target_os = "linux"))]
+            if let Err(e) = shell::dress(&_window) {
+                eprintln!("The window keeps its plain frame: {e}");
+            }
+            #[cfg(target_os = "linux")]
+            if !warm && !hidden {
+                _window.show()?;
+            }
             #[cfg(feature = "tray")]
             if !warm {
                 tray(app)?;
@@ -358,6 +380,18 @@ fn main() {
         .on_window_event(|window, event| match event {
             tauri::WindowEvent::DragDrop(tauri::DragDropEvent::Drop { paths, .. }) => {
                 window.state::<Dropped>().0.lock().unwrap().extend(paths.iter().cloned());
+            }
+            #[cfg(target_os = "macos")]
+            tauri::WindowEvent::Resized(_) => {
+                if let Some(window) = window.get_webview_window("main") {
+                    shell::refresh(&window);
+                }
+            }
+            #[cfg(target_os = "linux")]
+            tauri::WindowEvent::CloseRequested { .. } => {
+                if let Some(window) = window.get_webview_window("main") {
+                    shell::remember(&window);
+                }
             }
             // Stays in the Dock or the tray when its window closes, so opening it again is instant.
             #[cfg(any(target_os = "macos", feature = "tray"))]

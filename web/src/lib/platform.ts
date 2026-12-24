@@ -8,6 +8,9 @@ import type { FileInfo, Preview } from "./types";
 /** The few things a browser tab and the desktop app do differently. */
 const invoke = (command: string, args?: object): Promise<any> => (window as any).__TAURI__.core.invoke(command, args);
 
+/** Whose look the desktop app takes on, see shell.css. */
+export const shell = !isDesktop ? "" : /Mac/.test(navigator.userAgent) ? "macos" : /Linux/.test(navigator.userAgent) ? "linux" : "";
+
 export const isTouch = matchMedia("(pointer: coarse)").matches;
 
 /** Types a viewer can open. Everything else is only saved, so a click never starts a program. */
