@@ -167,7 +167,7 @@
       <h1>Noteheim</h1>
       <p>Sign in on this device?</p>
       {#if android}
-        <a class="primary" href="intent://pair?server={encodeURIComponent(location.origin)}&code={pairing}#Intent;scheme=noteheim;package=io.github.riki137.noteheim;end">Open the Android app</a>
+        <a class="primary" href="intent://pair?server={encodeURIComponent(location.origin)}&code={pairing}#Intent;scheme=noteheim;package=com.noteheim.app;end">Open the Android app</a>
         <button class="secondary" type="button" onclick={pair} disabled={busy}>Use it in this browser</button>
       {:else}
         <button class="primary" type="button" onclick={pair} disabled={busy}>Sign in</button>

@@ -4,7 +4,7 @@ plugins {
 }
 
 android {
-    namespace = "io.github.riki137.noteheim.baselineprofile"
+    namespace = "com.noteheim.app.baselineprofile"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
     defaultConfig {
         minSdk = 29

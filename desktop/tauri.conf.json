@@ -2,7 +2,7 @@
   "$schema": "https://schema.tauri.app/config/2",
   "productName": "Noteheim",
   "version": "../web/package.json",
-  "identifier": "io.github.riki137.noteheim",
+  "identifier": "com.noteheim.desktop",
   "build": {
     "frontendDist": "../web/dist",
     "beforeBuildCommand": "npm --prefix ../web run build"
@@ -20,7 +20,7 @@
     "category": "Productivity",
     "license": "GPL-3.0-only",
     "licenseFile": "../LICENSE",
-    "publisher": "riki137",
+    "publisher": "PoppyCake s. r. o.",
     "homepage": "https://github.com/riki137/noteheim",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/Assets.car", "icons/icon.ico"],
     "windows": { "nsis": { "installMode": "currentUser", "installerHooks": "installer.nsh" } },

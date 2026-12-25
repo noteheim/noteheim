@@ -14,11 +14,11 @@ val version = Regex(""""version": "(\d+)\.(\d+)\.(\d+)"""").find(providers.fileC
 val (major, minor, patch) = version.destructured
 
 android {
-    namespace = "io.github.riki137.noteheim"
+    namespace = "com.noteheim.app"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
-        applicationId = "io.github.riki137.noteheim"
+        applicationId = "com.noteheim.app"
         minSdk = 29
         targetSdk = 36
         versionCode = major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
