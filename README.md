@@ -12,7 +12,7 @@
 
 <p align="center">
   <a href="https://app.noteheim.com">Create free account</a> ·
-  <a href="#download-the-apps">Download the apps</a> ·
+  <a href="https://noteheim.com/download">Download the apps</a> ·
   <a href="#your-server-cant-read-your-notes">Encryption</a> ·
   <a href="#install-the-server-with-docker">Self-hosting</a> ·
   <a href="#questions">Questions</a>
@@ -43,31 +43,16 @@ The encryption is the same in the cloud and on your own server. The apps and the
 ## Download the apps
 
 <p align="center">
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim.apk"><img src="https://img.shields.io/badge/Android-.apk-F6B21B?style=for-the-badge&logo=android&logoColor=F6B21B&labelColor=1C2326" width="244" alt="Download Noteheim for Android, .apk"></a>&nbsp;
-  <a href="#iphone"><img src="https://img.shields.io/badge/iPhone-web_app-F6B21B?style=for-the-badge&logo=apple&logoColor=F6B21B&labelColor=1C2326" width="274" alt="Noteheim for iPhone, install the web app"></a><br>
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim_x64-setup.exe"><img src="https://img.shields.io/badge/Windows-.exe-F6B21B?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI0Y2QjIxQiI%2BPHBhdGggZD0iTTAgMGgxMXYxMUgwek0xMyAwaDExdjExSDEzek0wIDEzaDExdjExSDB6TTEzIDEzaDExdjExSDEzeiIvPjwvc3ZnPg%3D%3D&labelColor=1C2326" width="249" alt="Download Noteheim for Windows, .exe"></a>&nbsp;
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim_universal.dmg"><img src="https://img.shields.io/badge/macOS-.dmg-F6B21B?style=for-the-badge&logo=apple&logoColor=F6B21B&labelColor=1C2326" width="226" alt="Download Noteheim for macOS, .dmg"></a>
+  <a href="https://noteheim.com/download"><img src="https://img.shields.io/badge/Android-.apk-F6B21B?style=for-the-badge&logo=android&logoColor=F6B21B&labelColor=1C2326" alt="Noteheim for Android"></a>&nbsp;
+  <a href="https://noteheim.com/download"><img src="https://img.shields.io/badge/iPhone-web_app-F6B21B?style=for-the-badge&logo=apple&logoColor=F6B21B&labelColor=1C2326" alt="Noteheim for iPhone"></a>&nbsp;
+  <a href="https://noteheim.com/download"><img src="https://img.shields.io/badge/Windows-.exe-F6B21B?style=for-the-badge&logo=data:image/svg%2bxml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAyNCAyNCIgZmlsbD0iI0Y2QjIxQiI%2BPHBhdGggZD0iTTAgMGgxMXYxMUgwek0xMyAwaDExdjExSDEzek0wIDEzaDExdjExSDB6TTEzIDEzaDExdjExSDEzeiIvPjwvc3ZnPg%3D%3D&labelColor=1C2326" alt="Noteheim for Windows"></a>&nbsp;
+  <a href="https://noteheim.com/download"><img src="https://img.shields.io/badge/macOS-.dmg-F6B21B?style=for-the-badge&logo=apple&logoColor=F6B21B&labelColor=1C2326" alt="Noteheim for macOS"></a>&nbsp;
+  <a href="https://noteheim.com/download"><img src="https://img.shields.io/badge/Linux-.deb_.rpm_.flatpak-F6B21B?style=for-the-badge&logo=linux&logoColor=F6B21B&labelColor=1C2326" alt="Noteheim for Linux"></a>
 </p>
 
-<p align="center">
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim_amd64.deb"><img src="https://img.shields.io/badge/Debian,_Ubuntu-.deb_amd64-F6B21B?style=for-the-badge&logo=debian&logoColor=F6B21B&labelColor=1C2326" alt="Download Noteheim for Debian and Ubuntu, .deb for amd64"></a>&nbsp;
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim_arm64.deb"><img src="https://img.shields.io/badge/Debian,_Ubuntu-.deb_arm64-F6B21B?style=for-the-badge&logo=debian&logoColor=F6B21B&labelColor=1C2326" alt="Download Noteheim for Debian and Ubuntu, .deb for arm64"></a><br>
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim.x86_64.rpm"><img src="https://img.shields.io/badge/Fedora-.rpm_x86__64-F6B21B?style=for-the-badge&logo=fedora&logoColor=F6B21B&labelColor=1C2326" alt="Download Noteheim for Fedora, .rpm for x86_64"></a>&nbsp;
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim.aarch64.rpm"><img src="https://img.shields.io/badge/Fedora-.rpm_aarch64-F6B21B?style=for-the-badge&logo=fedora&logoColor=F6B21B&labelColor=1C2326" alt="Download Noteheim for Fedora, .rpm for aarch64"></a><br>
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim_x86_64.flatpak"><img src="https://img.shields.io/badge/Other_Linux-.flatpak_x86__64-F6B21B?style=for-the-badge&logo=flatpak&logoColor=F6B21B&labelColor=1C2326" alt="Download Noteheim for other Linux distributions, .flatpak for x86_64"></a>&nbsp;
-  <a href="https://github.com/noteheim/noteheim/releases/latest/download/Noteheim_aarch64.flatpak"><img src="https://img.shields.io/badge/Other_Linux-.flatpak_aarch64-F6B21B?style=for-the-badge&logo=flatpak&logoColor=F6B21B&labelColor=1C2326" alt="Download Noteheim for other Linux distributions, .flatpak for aarch64"></a>
-</p>
-
-The buttons download the latest version, on iPhone you [install it from Safari](#iphone). Then press "Create free account", or "Use my own server" if you [have one](#install-the-server-with-docker).
-
-- Windows: the app isn't signed, so SmartScreen asks. Click "More info", then "Run anyway".
-- macOS 13.3+: the app isn't notarized, so the first start is blocked. Allow it in System Settings, Privacy & Security, "Open Anyway".
-
-Android has to be 10 or newer. Anywhere else, open [app.noteheim.com](https://app.noteheim.com) or your server in a browser.
+All of them are at [noteheim.com/download](https://noteheim.com/download). After installing, press "Create free account", or "Use my own server" if you [have one](#install-the-server-with-docker).
 
 To sign in on a phone, open Settings, Devices on the computer, press "Show code" and scan it with the phone's camera.
-
-The apps don't update themselves yet, all versions are in [Releases](https://github.com/noteheim/noteheim/releases).
 
 ### iPhone
 
