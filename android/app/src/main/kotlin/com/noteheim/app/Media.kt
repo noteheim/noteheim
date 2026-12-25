@@ -177,8 +177,13 @@ suspend fun openFile(context: Context, f: FileInfo): Boolean {
             partial.delete()
         }
     }
+    return view(context, file, f.mime)
+}
+
+/** False if nothing can open it. */
+fun view(context: Context, file: File, mime: String): Boolean {
     val uri = FileProvider.getUriForFile(context, "${context.packageName}.files", file)
-    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, f.mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    val view = Intent(Intent.ACTION_VIEW).setDataAndType(uri, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
     return try {
         context.startActivity(view)
         true

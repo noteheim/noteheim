@@ -151,6 +151,7 @@ object Repo {
 
     /** The app came to the front. Never trusts a connection from before: the phone may have slept or moved. */
     fun start() {
+        scope.launch { Updates.check(context) }
         if (local) {
             complete.value = true
             Lane.entries.forEach(::pump)

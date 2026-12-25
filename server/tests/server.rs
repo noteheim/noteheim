@@ -29,24 +29,35 @@ struct Server {
     child: Child,
     dir: PathBuf,
     port: u16,
+    env: Vec<(&'static str, String)>,
 }
 
 impl Server {
     fn start() -> Self {
+        Self::start_with(vec![])
+    }
+    fn start_with(env: Vec<(&'static str, String)>) -> Self {
         let port = TcpListener::bind("127.0.0.1:0").unwrap().local_addr().unwrap().port();
         let dir = std::env::temp_dir().join(format!("noteheim-test-{}-{port}", std::process::id()));
-        let child = Self::spawn(&dir, port);
-        Self { child, dir, port }
+        let child = Self::spawn(&dir, port, &env);
+        Self { child, dir, port, env }
     }
-    fn spawn(dir: &PathBuf, port: u16) -> Child {
-        let child = Command::new(env!("CARGO_BIN_EXE_noteheim"))
+    /// Doesn't wait until it's listening.
+    fn launch(dir: &PathBuf, port: u16, env: &[(&'static str, String)]) -> Child {
+        Command::new(env!("CARGO_BIN_EXE_noteheim"))
+            .envs(env.iter().cloned())
             .env("NOTEHEIM_DATA", dir)
             .env("NOTEHEIM_PORT", port.to_string())
             .stdout(Stdio::null())
             .spawn()
-            .unwrap();
+            .unwrap()
+    }
+    fn spawn(dir: &PathBuf, port: u16, env: &[(&'static str, String)]) -> Child {
+        let child = Self::launch(dir, port, env);
         let t = Instant::now();
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        // An answer, because a connection alone can end in the listener that has picked the port: a process that another
+        // test is just starting keeps it open for a moment.
+        while ureq::get(&format!("http://127.0.0.1:{port}/api/status")).call().is_err() {
             assert!(t.elapsed() < Duration::from_secs(10), "server did not start");
             sleep(Duration::from_millis(10));
         }
@@ -55,7 +66,7 @@ impl Server {
     fn crash_and_restart(&mut self) {
         self.child.kill().unwrap(); // SIGKILL
         self.child.wait().unwrap();
-        self.child = Self::spawn(&self.dir, self.port);
+        self.child = Self::spawn(&self.dir, self.port, &self.env);
     }
     fn client(&self, path: &str, name: &str) -> Client {
         let base = format!("http://127.0.0.1:{}", self.port);
@@ -624,5 +635,126 @@ fn reminders_wake_up_browsers_that_asked_for_it() {
         let (method, path) = off.split_once(' ').unwrap();
         assert_eq!(web.call(method, path, Value::Null).0, 204);
         assert!(forgotten());
+    }
+}
+
+/// What app.noteheim.com and GitHub answer, and what they were asked.
+struct Releases {
+    env: Vec<(&'static str, String)>,
+    asked: Arc<Mutex<Vec<String>>>,
+}
+
+/// Offers `program` as version 0.9.0. The signature is the one of `signed`.
+fn releases(program: &str, signed: &str) -> Releases {
+    use base64ct::{Base64, Encoding};
+    use ring::signature::{Ed25519KeyPair, KeyPair};
+    // The format of minisign, once more in base64, as Tauri has it.
+    let key = Ed25519KeyPair::from_seed_unchecked(&[7; 32]).unwrap();
+    let line = |secret: &[u8]| Base64::encode_string(&[b"Ed12345678", secret].concat());
+    let signature = key.sign(signed.as_bytes());
+    let whole = key.sign(&[signature.as_ref(), b"test"].concat());
+    let signature = format!("untrusted comment: x\n{}\ntrusted comment: test\n{}\n", line(signature.as_ref()), Base64::encode_string(whole.as_ref()));
+    let key = format!("untrusted comment: x\n{}\n", line(key.public_key().as_ref()));
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}", listener.local_addr().unwrap());
+    let offer = json!({ "version": "0.9.0", "url": format!("{url}/file"), "signature": Base64::encode_string(signature.as_bytes()) }).to_string();
+    let env = vec![("NOTEHEIM_UPDATE_URL", format!("{url}/update")), ("NOTEHEIM_UPDATE_KEY", Base64::encode_string(key.as_bytes()))];
+    let (asked, program) = (Arc::new(Mutex::new(vec![])), program.to_string());
+    let list = asked.clone();
+    spawn(move || {
+        for tcp in listener.incoming().map_while(Result::ok) {
+            let request: Vec<_> = BufReader::new(&tcp).lines().map_while(Result::ok).take_while(|l| !l.is_empty()).collect();
+            let body = if request[0].contains("/file") { &program } else { &offer };
+            list.lock().unwrap().push(request.join("\n"));
+            let _ = write!(&tcp, "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}", body.len());
+        }
+    });
+    Releases { env, asked }
+}
+
+fn eventually(what: &str, mut f: impl FnMut() -> bool) {
+    let t = Instant::now();
+    while !f() {
+        assert!(t.elapsed() < Duration::from_secs(10), "{what}");
+        sleep(Duration::from_millis(20));
+    }
+}
+
+#[test]
+fn updates_itself_and_keeps_everything() {
+    // Stands in for the new version: leaves a trace, then does the same as the old one.
+    let program = format!("#!/bin/sh\necho ran >> \"$NOTEHEIM_DATA/ran\"\nexec '{}' \"$@\"\n", env!("CARGO_BIN_EXE_noteheim"));
+    let releases = releases(&program, &program);
+    let mut server = Server::start_with(releases.env.clone());
+    let pid = server.child.id();
+    let ran = |dir: &PathBuf| std::fs::read_to_string(dir.join("ran")).map_or(0, |s| s.lines().count());
+    eventually("the new version didn't start", || ran(&server.dir) == 1);
+    eventually("the new version doesn't listen", || TcpStream::connect(("127.0.0.1", server.port)).is_ok());
+    assert!(server.child.try_wait().unwrap().is_none(), "Docker would see that the server has stopped");
+    assert_eq!(server.child.id(), pid);
+    let me = server.client("/api/setup", "me");
+    me.send("oat milk");
+
+    // Only what is needed, and always the same id.
+    let first = releases.asked.lock().unwrap()[0].clone();
+    assert!(first.starts_with(&format!("GET /update/server-{}/{} ", std::env::consts::ARCH, env!("CARGO_PKG_VERSION"))), "{first}");
+    let id = std::fs::read_to_string(server.dir.join("update/id")).unwrap();
+    assert!(id.len() == 36 && first.contains(&id));
+    assert!(releases.asked.lock().unwrap().iter().filter(|r| r.contains("/update/")).all(|r| r.contains(&id)));
+
+    // After a restart it goes on as the new version, without downloading it again.
+    server.crash_and_restart();
+    assert_eq!(ran(&server.dir), 2);
+    assert_eq!(me.list("").len(), 1);
+    assert_eq!(releases.asked.lock().unwrap().iter().filter(|r| r.contains("/file")).count(), 1);
+
+    // The commands for people do too.
+    let out = Command::new(env!("CARGO_BIN_EXE_noteheim")).args(["erase", "me"]).env("NOTEHEIM_DATA", &server.dir).envs(server.env.clone())
+        .stdin(Stdio::null()).output().unwrap();
+    assert!(String::from_utf8_lossy(&out.stderr).contains("Nothing was deleted"));
+    assert_eq!(ran(&server.dir), 3);
+}
+
+#[test]
+fn a_changed_update_is_never_run() {
+    let releases = releases("#!/bin/sh\ntouch \"$NOTEHEIM_DATA/ran\"\n", "#!/bin/sh\n");
+    let mut server = Server::start_with(releases.env.clone());
+    let asked = || releases.asked.lock().unwrap().iter().any(|r| r.contains("/file"));
+    eventually("nothing was downloaded", || asked() && !server.dir.join("update/noteheim-0.9.0").exists());
+    sleep(Duration::from_millis(300));
+    server.client("/api/setup", "me").send("still here");
+    server.crash_and_restart();
+    server.client("/api/login", "me").send("still here");
+    assert!(!server.dir.join("ran").exists());
+}
+
+#[test]
+fn goes_back_when_an_update_does_not_start() {
+    let program = "#!/bin/sh\necho ran >> \"$NOTEHEIM_DATA/ran\"\nexit 1\n";
+    let releases = releases(program, program);
+    let mut server = Server::start();
+    server.child.kill().unwrap();
+    server.env = releases.env.clone();
+    // Docker starts it again every time. The broken version may be gone before anybody can connect.
+    for _ in 0..4 {
+        eventually("the broken version didn't stop", || server.child.try_wait().unwrap().is_some());
+        server.child = Server::launch(&server.dir, server.port, &server.env);
+    }
+    eventually("the previous version doesn't go on", || TcpStream::connect(("127.0.0.1", server.port)).is_ok());
+    sleep(Duration::from_millis(300)); // it has asked again, and leaves the broken one alone
+    server.client("/api/setup", "me").send("still here");
+    assert_eq!(std::fs::read_to_string(server.dir.join("ran")).unwrap().lines().count(), 3);
+}
+
+#[test]
+fn asks_nobody_when_updates_are_off() {
+    for off in ["off", "false", "OFF"] {
+        let mut releases = releases("", "");
+        releases.env.push(("NOTEHEIM_UPDATES", off.into()));
+        let server = Server::start_with(releases.env.clone());
+        sleep(Duration::from_millis(300));
+        assert!(releases.asked.lock().unwrap().is_empty());
+        assert!(!server.dir.join("update").exists());
     }
 }

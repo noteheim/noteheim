@@ -38,7 +38,7 @@ Choose on the first screen of the app:
 | Your own server | [Docker](#install-the-server-with-docker), a Raspberry Pi is more than enough | free |
 | Only on one device | [nothing](#can-i-use-it-without-an-account) | free |
 
-The encryption is the same in the cloud and on your own server. The apps and the server for self-hosting are open source, with no telemetry. On your own server you get every feature.
+The encryption is the same in the cloud and on your own server. The apps and the server for self-hosting are open source. On your own server you get every feature.
 
 ## Download the apps
 
@@ -67,7 +67,9 @@ Android has to be 10 or newer. Anywhere else, open [app.noteheim.com](https://ap
 
 To sign in on a phone, open Settings, Devices on the computer, press "Show code" and scan it with the phone's camera.
 
-The apps don't update themselves yet, all versions are in [Releases](https://github.com/noteheim/noteheim/releases).
+When there is a new version, the desktop and Android apps show an "Update" button. On Linux the app also updates together with your system, because the `.deb`, `.rpm` and `.flatpak` add our repository. The Flatpak updates only that way. All versions are in [Releases](https://github.com/noteheim/noteheim/releases).
+
+Update checks send anonymous stats. To stop them, turn off update checks: "Check for updates" in Settings, or the environment variable `NOTEHEIM_UPDATES=off` on a computer.
 
 ### iPhone
 
@@ -143,7 +145,9 @@ With Cloudflare Tunnel, point the hostname to `http://localhost:8080`. Files ove
 
 ## Update and back up the server
 
-To update it:
+The server checks for a new version once a day and installs it by itself. The new version is in `/data/update`, so it's still there after a restart. Only versions signed with the release key are started, and one that doesn't start is skipped.
+
+Update checks send anonymous stats. To stop them, turn off update checks with `NOTEHEIM_UPDATES: "off"` in `compose.yaml`. Then you update it yourself:
 
 ```sh
 docker compose pull && docker compose up -d

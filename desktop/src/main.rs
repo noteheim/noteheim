@@ -3,6 +3,7 @@
 mod preview;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod shell;
+mod update;
 
 use aes_gcm::{aead::Aead, Aes256Gcm, KeyInit, Nonce};
 use std::{
@@ -406,10 +407,12 @@ fn main() {
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_opener::init())
+        .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(remembered).build())
         .manage(Dropped::default())
         .manage(started)
-        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, read_file, clipboard_image, ready, notify])
+        .manage(update::Found::default())
+        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, read_file, clipboard_image, ready, notify, update::updates, update::set_updates, update::check_update, update::install_update])
         .register_asynchronous_uri_scheme_protocol("stream", |_, request, responder| {
             std::thread::spawn(move || {
                 let failed = |_| HttpResponse::builder().status(400).body(Vec::new()).expect("a valid response");

@@ -1,6 +1,6 @@
 [package]
 name = "noteheim"
-version = "0.1.0"
+version = "0.2.0"
 edition = "2021"
 license = "GPL-3.0-only"
 description = "Tiny self-hosted server for notes to yourself"
@@ -15,6 +15,7 @@ futures-util = { version = "0.3", default-features = false }
 getrandom = "0.3"
 hmac = "0.12"
 hyper-util = { version = "0.1", features = ["http1", "server-auto", "service", "tokio"] }
+minisign-verify = "0.3.2"
 ring = "0.17"
 rusqlite = { version = "0.41", features = ["bundled"] }
 rust-embed = "8"

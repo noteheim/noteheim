@@ -5,7 +5,7 @@
   import { api, ApiError, isDesktop, server, setServer } from "../lib/api";
   import { getAccount, getPlans, manage, nextPlan, setFull, type Account, type Plans } from "../lib/cloud";
   import { formatSize, formatSpace } from "../lib/media";
-  import { isTouch } from "../lib/platform";
+  import { isTouch, setUpdates, updates } from "../lib/platform";
   import { canPush, setPush } from "../lib/reminders";
   import { listShares, revokeShare, type Share } from "../lib/share";
   import { store } from "../lib/store.svelte";
@@ -163,6 +163,18 @@
     signedOut();
   }
 
+  let checking = $state<boolean | null>(null);
+  if (isDesktop) void updates().then((on) => (checking = on));
+  async function switchUpdates() {
+    const on = !checking;
+    try {
+      await setUpdates(on);
+      checking = on;
+    } catch {
+      ui.say("The setting couldn't be saved.");
+    }
+  }
+
   function open(d: HTMLDialogElement) {
     dialog = d;
     d.showModal();
@@ -175,6 +187,15 @@
 
 {#snippet row(to: Page, detail: string)}
   <button class="row" onclick={() => go(to)}><span>{titles[to]}<small>{detail}</small></span><Icon name="next" size={20} /></button>
+{/snippet}
+
+{#snippet updateRow()}
+  {#if isDesktop}
+    <button class="row" role="switch" aria-checked={checking ?? false} onclick={switchUpdates} disabled={checking === null}>
+      <span>Check for updates<small>{checking === null ? "Turned off on this computer" : "Update checks send anonymous stats"}</small></span>
+      <span class="state">{checking ? "On" : "Off"}</span>
+    </button>
+  {/if}
 {/snippet}
 
 {#snippet problem()}
@@ -321,7 +342,10 @@
         <p>If you {isDesktop ? "lose it" : "clear its data or lose the device"}, they are gone. With an account they are also on your other devices, encrypted so that only you can read them.</p>
         <button class="primary" onclick={setUpSync}>Set up sync</button>
       </section>
-      <nav><button class="row danger" onclick={deleteAll} disabled={busy}>Delete all notes on this device</button></nav>
+      <nav>
+        {@render updateRow()}
+        <button class="row danger" onclick={deleteAll} disabled={busy}>Delete all notes on this device</button>
+      </nav>
     {:else}
       <p class="me">Signed in to <span class="address">{at.host}</span> as <span class="address">{store.me?.name}</span></p>
       <nav>
@@ -336,6 +360,7 @@
             <span class="state">{store.push ? "On" : "Off"}</span>
           </button>
         {/if}
+        {@render updateRow()}
         <button class="row danger" onclick={signOut} disabled={busy}>Sign out</button>
       </nav>
       {@render problem()}

@@ -11,10 +11,11 @@ services:
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # Optional: create the first account here instead of on the welcome screen.
+    # Optional: create the first account here instead of on the welcome screen, or turn off update checks.
     # environment:
     #   NOTEHEIM_USER: me
     #   NOTEHEIM_PASSWORD: at-least-8-characters
+    #   NOTEHEIM_UPDATES: "off" # no update checks, you update the server yourself
 
 volumes:
   data:

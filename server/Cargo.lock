@@ -790,6 +790,12 @@ dependencies = [
 ]
 
 [[package]]
+name = "minisign-verify"
+version = "0.3.2"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "beec7eed7f5c4e28fcd0d431e33deda1cc005573e05cf652d00039e7a8877075"
+
+[[package]]
 name = "mio"
 version = "1.2.6"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -802,7 +808,7 @@ dependencies = [
 
 [[package]]
 name = "noteheim"
-version = "0.1.0"
+version = "0.2.0"
 dependencies = [
  "aes-gcm",
  "argon2",
@@ -813,6 +819,7 @@ dependencies = [
  "getrandom 0.3.4",
  "hmac",
  "hyper-util",
+ "minisign-verify",
  "ring",
  "rusqlite",
  "rust-embed",
