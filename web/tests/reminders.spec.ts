@@ -1,7 +1,7 @@
 import { expect, type Page } from "@playwright/test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { test } from "./server";
+import { CLOUD, test } from "./server";
 
 const HOUR = 3600_000;
 const bell = (p: Page) => p.getByTitle("Reminder", { exact: true });
@@ -91,6 +91,7 @@ test("a reminder missed while the app was closed rings when it's opened, also wi
 
 test("the server wakes up a closed browser once that is turned on", async ({ server, browser, browserName }) => {
   test.skip(browserName !== "chromium", "only Chromium lets a test deliver a push");
+  test.skip(!!CLOUD, "the cloud sends only to the browsers' own services");
   const pushes: Buffer[] = [];
   const service = createServer((req, res) => {
     const parts: Buffer[] = [];

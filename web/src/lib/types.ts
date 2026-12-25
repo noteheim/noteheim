@@ -59,6 +59,10 @@ export interface Op {
   moved?: true;
   /** Set when the server refused it for good. The user decides what happens next. */
   error?: string;
+  /** The account's space is full, and the file that didn't fit needs this many bytes. */
+  need?: number;
+  /** One of the files is too large for the plan. */
+  big?: boolean;
 }
 
 export interface Me {
@@ -67,7 +71,10 @@ export interface Me {
   name: string;
   is_admin: boolean;
   thread_id: number;
+  /** Only in the cloud. */
+  plan?: PlanName;
 }
+export type PlanName = "free" | "plus" | "power";
 
 /** Whoever uses the desktop app without a server. This device has the only copy of the notes. */
 export const NOBODY: Me = { id: 0, name: "", is_admin: false, thread_id: 0 };

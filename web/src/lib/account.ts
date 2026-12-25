@@ -33,29 +33,44 @@ export interface Status {
   id?: string;
   needs_setup: boolean;
   dates?: boolean;
+  cloud?: boolean;
 }
 
 export async function status() {
   const s = await api<Status>("GET", "/api/status");
   if (s.app !== "noteheim") throw new ApiError(0, "There is no Noteheim server at this address.");
   if (!s.id) throw new ApiError(0, "This server is too old for this app. Update the server first.");
+  if (!!s.cloud !== !!server.cloud) setServer({ ...server, cloud: s.cloud });
   if (store.local && !s.dates) throw new ApiError(0, "This server is too old to keep the dates of your notes. Update the server first.");
   return s;
 }
 const passwordKeys = async (name: string, password: string) => fromPassword((await status()).id!, name, password);
 
 const accept = (s: Session) => {
-  if (s.token) setServer({ url: server.url, token: s.token, media_key: s.media_key! });
+  if (s.token) setServer({ ...server, token: s.token, media_key: s.media_key! });
 };
 
-export async function signIn(name: string, password: string, setup: boolean): Promise<SignedIn> {
+interface More {
+  /** The one from the e-mail, for a new account in the cloud. */
+  code?: string;
+  /** The device to sign out, because there are too many. */
+  replace?: number;
+  /** Erases the notes, which no device can read anymore. */
+  empty?: boolean;
+}
+
+export async function signIn(name: string, password: string, setup: boolean, { code, replace, empty }: More = {}): Promise<SignedIn> {
   const { auth, wrap } = await passwordKeys(name, password);
   const path = setup ? "/api/setup" : "/api/login";
-  const body = { name, auth, device: deviceName(), native: isDesktop };
+  const body = { name, auth, device: deviceName(), native: isDesktop, code, replace };
   let s = await api<Session>("POST", path, body);
   if (s.legacy) s = await api<Session>("POST", path, { ...body, legacy: await legacyHash(password, s.legacy) });
   accept(s);
   try {
+    if (empty) {
+      await api("POST", "/api/empty", { auth });
+      s.key = null;
+    }
     return { me: s.user, key: await accountKey(s, wrap) };
   } catch (e) {
     // Without the key this device must not stay signed in.
@@ -72,7 +87,7 @@ async function accountKey(s: Session, wrap: Uint8Array) {
   }
   const mine = store.me?.id === s.user.id ? key : "";
   if (s.key && !(mine && (await fits(mine))))
-    throw new ApiError(0, "The password was reset on the server, but your notes are still locked with the old one. Sign in first on a device where you used Noteheim before, then here.");
+    throw new ApiError(0, "The password was reset on the server, but your notes are still locked with the old one. Sign in first on a device where you used Noteheim before, then here.", { locked: true });
   const k = s.key ? mine : newKey(); // never one from an account on another server
   await api("PUT", "/api/key", { key: wrapKey(wrap, k), replaces: s.key, old_notes_key: s.key ? null : oldNotesKey(k) });
   return k;
@@ -96,10 +111,11 @@ export async function createPairCode() {
   return `${code}.${secret}`;
 }
 
-export async function claim(pairCode: string): Promise<SignedIn> {
+export async function claim(pairCode: string, replace?: number): Promise<SignedIn> {
   const [code, secret] = pairCode.split(".");
   if (!/^[0-9a-f]{64}$/.test(secret)) throw new ApiError(0, "This code is not complete. Create a new one in Settings.");
-  const s = await api<Session>("POST", "/api/pair/claim", { code, device: deviceName(), native: isDesktop });
+  await status(); // says whether it's the cloud
+  const s = await api<Session>("POST", "/api/pair/claim", { code, device: deviceName(), native: isDesktop, replace });
   accept(s);
   return { me: s.user, key: unwrapKey(hexToBytes(secret), s.key!) };
 }
@@ -109,6 +125,16 @@ export async function changePassword(old: string, fresh: string) {
   const [before, after] = [await passwordKeys(name, old), await passwordKeys(name, fresh)];
   await api("POST", "/api/password", { old: before.auth, new: after.auth, key: wrapKey(after.wrap, key) });
 }
+
+/* ---------- Only in the cloud ---------- */
+
+type CodeKind = "signup" | "reset";
+/** The answer is the same whether or not the address has an account. The e-mail says it. */
+export const sendCode = (kind: CodeKind, email: string, human: string) => api("POST", `/api/${kind}`, { email: email.trim(), human });
+export const tryCode = (kind: CodeKind, email: string, code: string) => api("POST", "/api/code", { kind, email: email.trim(), code });
+export const resetPassword = async (email: string, code: string, password: string) =>
+  api("POST", "/api/reset", { email: email.trim(), code, auth: (await passwordKeys(email, password)).auth });
+export const deleteAccount = async (password: string) => api("DELETE", "/api/account", { auth: (await passwordKeys(store.me!.name, password)).auth });
 
 /** The person's first device creates their key, so the admin never has it. */
 export async function addPerson(name: string, password: string) {

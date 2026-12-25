@@ -94,6 +94,9 @@ object Icons {
     val camera = icon("M4 8h3l2-3h6l2 3h3v11H4zM12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7")
     val play = icon("M8 5v14l11-7z", filled = true)
 
+    val home = icon("M3 13 13.5 4M21 13 10.5 4M6 10.5V20h12v-9.5")
+    val retry = icon("M19 12a7 7 0 1 1-2-5M19 4v4h-4")
+
     private fun icon(path: String, filled: Boolean = false) = lazy(LazyThreadSafetyMode.NONE) {
         val brush = SolidColor(Color.Black)
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)

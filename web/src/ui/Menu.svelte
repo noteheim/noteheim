@@ -18,12 +18,13 @@
     const list: [IconName, string, () => unknown, boolean?][] = [];
     if (m.body) list.push(["copy", link === m.body ? "Copy link" : "Copy text", async () => (await copy(m.body), ui.say("Copied"))]);
     if (link && link !== m.body) list.push(["copy", "Copy link", async () => (await copy(link), ui.say("Copied"))]);
-    if (sent && target) {
+    const there = sent && target && !store.removed.has(target.id);
+    if (there) {
       if (isVisual(target) && !isVideo(target) && navigator.clipboard && "ClipboardItem" in window)
         list.push(["copy", "Copy image", () => copyImage(target).then(() => ui.say("Copied"), () => ui.say("This image can't be copied. Save it instead."))]);
       if (canOpen(target) && !isVisual(target)) list.push(["file", "Open", () => open(target)]);
       list.push(["download", "Save file", () => save(target)]);
-      if (!store.local) list.push(["link", "Public link", () => (ui.sharing = target)]);
+      if (!store.local) list.push(["link", "Public link", () => (store.me?.plan === "free" ? (ui.plans = "links") : (ui.sharing = target))]);
     }
     if (sent && m.files.length > 1) list.push(["download", `Save all ${m.files.length} files`, async () => {
       for (const f of m.files) (await save(f), await new Promise((r) => setTimeout(r, 300))); // browsers drop downloads started together

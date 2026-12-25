@@ -1,7 +1,8 @@
 import { notes, setKey } from "./account";
-import { api, ApiError, headers, server, toError, uuid } from "./api";
+import { api, ApiError, headers, refusal, server, toError, uuid } from "./api";
 import * as db from "./db";
 import type { Prepared } from "./media";
+import { warn } from "./limits";
 import { fetchPreview } from "./platform";
 import * as reminders from "./reminders";
 import { store } from "./store.svelte";
@@ -10,8 +11,10 @@ import type { FileInfo, Me, Message, Op, WireMessage } from "./types";
 import { sendFile } from "./upload";
 import { ui } from "./ui.svelte";
 
-/** The server sends a heartbeat every 15 s. Longer silence means the connection is dead. */
+/** The server sends a heartbeat every 15 s, the cloud answers one of ours every minute. Longer silence means the connection is dead. */
 const SILENCE = 25_000;
+const CLOUD_SILENCE = 90_000;
+const PING = 60_000;
 /** Bigger files are uploaded from the original instead of being copied into browser storage first. */
 const COPY_LIMIT = 200 * 1024 * 1024;
 
@@ -35,6 +38,8 @@ const pause = (ms: number) =>
     waiting.add(done);
   });
 const wake = () => [...waiting].forEach((w) => w());
+/** The cloud says when it goes on after too much of something. */
+const until = (e: unknown) => (e instanceof ApiError && e.status === 429 && e.extra.until ? Math.min(Math.max(1000, e.extra.until - Date.now()), 2 ** 31 - 1) : null);
 const backoff = (attempt: number) => Math.min(30_000, 500 * 2 ** attempt) * (0.75 + Math.random() / 2);
 
 /* ---------- Receiving ---------- */
@@ -56,41 +61,35 @@ export async function start(me: Me) {
   void follow();
 }
 
+interface Batch {
+  messages: WireMessage[];
+  cursor: number;
+  reset: boolean;
+  /** Only from the cloud, which waits until it's asked for the rest. */
+  more?: boolean;
+}
+
 async function follow() {
   for (let attempt = 0; running; attempt++) {
+    let rest: number | null = null;
     try {
       if (!cursor) await firstLoad();
       void backfill().then(() => (addOldPreviews(), reminders.renew()));
       stream = new AbortController();
       lastByte = Date.now();
-      const res = await fetch(`${server.url}/api/events?since=${cursor}`, {
-        headers: headers(),
-        signal: stream.signal,
-        cache: "no-store",
-      });
-      if (!res.ok) throw await toError(res);
-      const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
-      let buffer = "";
-      for (;;) {
-        const { value, done } = await reader.read();
-        if (done) break;
-        lastByte = Date.now();
-        buffer += value;
-        const events = buffer.split("\n\n");
-        buffer = events.pop()!;
-        for (const e of events) {
-          if (!e.startsWith("data: ")) continue;
-          receive(JSON.parse(e.slice(6)));
-          attempt = 0;
-          if (!store.online) {
-            store.online = true;
-            wake(); // the outbox may be waiting for the server to come back
-            void reminders.renew();
-          }
+      await (server.cloud ? overSocket : overStream)(stream.signal, (batch) => {
+        receive(batch);
+        attempt = 0;
+        if (!store.online) {
+          store.online = true;
+          wake(); // the outbox may be waiting for the server to come back
+          void reminders.renew();
         }
-      }
+      });
     } catch (e) {
       if (signedOut(e)) return;
+      rest = until(e);
+      if (e instanceof ApiError && e.status === 403 && !attempt) ui.say(e.message, 12_000); // suspended
     }
     if (!running) return;
     // Reconnecting on purpose (app resumed) is immediate and doesn't flash "Connecting".
@@ -99,8 +98,64 @@ async function follow() {
       continue;
     }
     store.online = false;
-    await pause(backoff(attempt));
+    await pause(rest ?? backoff(attempt));
   }
+}
+
+/** Both end or throw when the connection does. */
+async function overStream(signal: AbortSignal, got: (batch: Batch) => void) {
+  const res = await fetch(`${server.url}/api/events?since=${cursor}`, { headers: headers(), signal, cache: "no-store" });
+  if (!res.ok) throw await toError(res);
+  const reader = res.body!.pipeThrough(new TextDecoderStream()).getReader();
+  let buffer = "";
+  for (;;) {
+    const { value, done } = await reader.read();
+    if (done) return;
+    lastByte = Date.now();
+    buffer += value;
+    const events = buffer.split("\n\n");
+    buffer = events.pop()!;
+    for (const e of events) if (e.startsWith("data: ")) got(JSON.parse(e.slice(6)));
+  }
+}
+
+/** In the cloud nothing runs between two changes, and only a WebSocket can stay open meanwhile. */
+async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
+  const url = `${(server.url || location.origin).replace(/^http/, "ws")}/api/events?since=${cursor}`;
+  // It can't send headers. The desktop app has no cookie, so its token goes where the protocols are.
+  const ws = new WebSocket(url, server.token ? ["noteheim", server.token] : []);
+  const ping = setInterval(() => ws.readyState === ws.OPEN && ws.send("ping"), PING);
+  let opened = false;
+  try {
+    await new Promise<void>((resolve, reject) => {
+      signal.addEventListener("abort", () => resolve());
+      ws.onopen = () => (opened = true);
+      ws.onmessage = ({ data }) => {
+        lastByte = Date.now();
+        if (signal.aborted || data === "pong") return;
+        try {
+          const m = JSON.parse(data);
+          if (m.messages) got(m);
+          if (m.more) ws.send("more");
+          if (m.limit) warn(m.limit.kind, m.limit.left, m.limit.until);
+          if (m.removed) store.markRemoved(m.removed);
+          if (m.plan) store.me = { ...store.me!, plan: m.plan };
+          if (m.removed || m.plan) retryBig();
+        } catch (e) {
+          reject(e);
+        }
+      };
+      ws.onclose = ({ code, reason }) => {
+        if (code < 4400) return resolve();
+        reject(refusal(code - 4000, reason.startsWith("{") ? reason : JSON.stringify({ error: reason })));
+      };
+    });
+  } finally {
+    clearInterval(ping);
+    ws.close();
+  }
+  // Browsers don't say why a connection was refused, for example by Cloudflare before it reached the server.
+  if (!opened && !signal.aborted) await api("GET", "/api/me");
 }
 
 const UNREADABLE = "This note can't be decrypted.";
@@ -115,7 +170,7 @@ function open({ data, ...m }: WireMessage): Message {
   return message;
 }
 
-function receive(batch: { messages: WireMessage[]; cursor: number; reset: boolean }) {
+function receive(batch: Batch) {
   if (batch.reset) {
     // The server's database is older than ours (restored from a backup). Unsent changes are kept.
     cursor = 0;
@@ -221,11 +276,12 @@ document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     hiddenAt = Date.now();
     store.writeSnapshot();
-  } else if (Date.now() - hiddenAt > 1000) resume();
+    // Every new connection counts in the cloud, and the old one says it if it was closed meanwhile.
+  } else if (Date.now() - hiddenAt > (server.cloud ? PING : 1000)) resume();
 });
 addEventListener("pageshow", (e) => e.persisted && resume());
 addEventListener("online", resume);
-setInterval(() => running && Date.now() - lastByte > SILENCE && stream?.abort("silence"), 5000);
+setInterval(() => running && Date.now() - lastByte > (server.cloud ? CLOUD_SILENCE : SILENCE) && stream?.abort("silence"), 5000);
 
 /** Called when the server no longer knows this device. */
 let onSignedOut = () => {};
@@ -303,12 +359,15 @@ export function remove(id: string) {
   enqueue({ kind: "delete", id, body: "", files: [], lane: "text" });
 }
 
-export function retry(id: string) {
-  store.outbox = store.outbox.map((o) => (o.id === id ? { ...o, error: undefined } : o));
-  for (const o of store.outbox) if (o.id === id) void db.putOp(o);
+export function retry(...ids: string[]) {
+  store.outbox = store.outbox.map((o) => (ids.includes(o.id) ? { ...o, error: undefined, need: undefined, big: undefined } : o));
+  for (const o of store.outbox) if (ids.includes(o.id)) void db.putOp(o);
   pump("text");
   pump("upload");
 }
+
+/** There is a new plan or more space. */
+export const retryBig = () => retry(...store.outbox.filter((o) => o.need || o.big).map((o) => o.id));
 
 /** The original of a file that is not on the server yet. */
 export const localFile = (id: string) => uploads.get(id) ?? db.getUpload(id);
@@ -332,12 +391,12 @@ async function pump(lane: Op["lane"]) {
         if (signedOut(e)) return;
         // Anything but a clear refusal by the server is worth repeating. Repeats are harmless.
         const refused = e instanceof ApiError && ([400, 403, 404, 413, 507].includes(e.status) || e.status === 410);
-        if (!refused) await pause(backoff(attempt++));
+        if (!refused) await pause(until(e) ?? backoff(attempt++));
         else if (op.kind !== "create") {
           dequeue([op]);
           if (op.kind === "remind") ui.say("The reminder couldn't be saved");
         }
-        else fail(op, e.message);
+        else fail(op, e);
       } finally {
         aborts.delete(op.id);
       }
@@ -347,8 +406,9 @@ async function pump(lane: Op["lane"]) {
   }
 }
 
-function fail(op: Op, error: string) {
-  const failed = { ...op, error };
+function fail(op: Op, { message, extra }: ApiError) {
+  const failed: Op = { ...op, error: message, ...(extra.full && { need: extra.need }), ...(extra.big && { big: true }) };
+  if (extra.full && !document.hidden && !document.querySelector("dialog[open]")) ui.full = true;
   store.outbox = store.outbox.map((o) => (o.n === op.n ? failed : o));
   void db.putOp(failed);
 }
@@ -443,6 +503,22 @@ async function settle(op: Op) {
   reminders.track(m);
   addPreviews([m]);
 }
+
+/**
+ * Without a server nothing tells the other tabs of a browser about a change, only the snapshot that every change writes.
+ * When one of them gets an account or deletes everything, the others start again. They would keep writing notes that are never sent.
+ */
+addEventListener("storage", async (e) => {
+  if (e.key !== "snapshot") return;
+  const [mine, theirs] = [store.me?.id, (JSON.parse(e.newValue ?? "null") as { me: Me } | null)?.me.id];
+  if (mine !== 0 && theirs !== 0) return;
+  if (mine !== theirs) {
+    store.me = null; // otherwise this tab writes its own snapshot over the new one while it closes
+    return location.reload();
+  }
+  await store.load();
+  void reminders.load();
+});
 
 /**
  * This device got a server. All its notes go back to the outbox, which sends them. If the app is closed before the

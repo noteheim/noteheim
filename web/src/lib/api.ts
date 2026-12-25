@@ -1,10 +1,19 @@
+import { warn, type Kind } from "./limits";
+
 /** In the desktop app the UI is local and the server is elsewhere; on the web both share an origin. */
 export const isDesktop = "__TAURI__" in window;
+
+/** The hosted service. Another address is only for development. */
+export const CLOUD: string = import.meta.env.VITE_CLOUD ?? "https://app.noteheim.com";
+/** The website, where the scripts of others run: the check for robots and the payments. */
+export const SITE: string = import.meta.env.VITE_SITE ?? "https://noteheim.com";
 
 interface Server {
   url: string;
   token: string;
   media_key: string;
+  /** It is the hosted service, which sends live changes over a WebSocket and has plans. */
+  cloud?: boolean;
 }
 
 /** Someone who types a bare address means https, except where a certificate is unlikely: on their own network. */
@@ -22,10 +31,28 @@ export function setServer(s: Server) {
   localStorage.setItem("server", JSON.stringify(s));
 }
 
+/** What the cloud says about a refusal besides the text. */
+export interface Refusal {
+  error?: string;
+  /** Fair use: what there was too much of, and when it goes on. */
+  kind?: Kind;
+  until?: number;
+  /** The space is full, and the file needs this many bytes. */
+  full?: boolean;
+  need?: number;
+  /** The file is too large for the plan. */
+  big?: boolean;
+  /** Too many devices. One of them has to be signed out first. */
+  devices?: { id: number; device: string; last_seen: number }[];
+  /** No device with the key has signed in since the password was reset. */
+  locked?: boolean;
+}
+
 export class ApiError extends Error {
   constructor(
     public status: number,
     message: string,
+    public extra: Refusal = {},
   ) {
     super(message);
   }
@@ -48,10 +75,19 @@ export async function api<T = any>(method: string, path: string, body?: unknown)
   return res.status === 204 || res.status === 201 ? (undefined as T) : res.json();
 }
 
-export async function toError(res: Response) {
-  const message = await res.json().then((b) => b.error, () => null);
+export const toError = async (res: Response) => refusal(res.status, await res.text().catch(() => ""));
+
+export function refusal(status: number, text: string) {
+  let body: Refusal | null = null;
+  try {
+    body = JSON.parse(text);
+  } catch {
+    // Cloudflare's own page: the service has used up its day, which ends at midnight in UTC.
+    if (server.cloud && status === 429 && text.includes("1027")) body = { kind: "service", until: Math.ceil(Date.now() / 86400_000) * 86400_000 };
+  }
+  if (body?.kind && body.until) warn(body.kind, 0, body.until);
   // A proxy in front of a stopped server answers with its own error page. That is "unreachable", not a refusal.
-  return new ApiError(res.status, message ?? `The server answered with error ${res.status}`);
+  return new ApiError(status, body?.error ?? `The server answered with error ${status}`, body ?? {});
 }
 
 /** Addresses of encrypted files. The names are not in them, because the server doesn't know them. */

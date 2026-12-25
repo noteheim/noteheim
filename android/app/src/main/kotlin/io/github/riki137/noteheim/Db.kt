@@ -82,6 +82,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
 
     fun put(key: String, value: Long) = writableDatabase.execSQL("INSERT OR REPLACE INTO meta VALUES (?, ?)", arrayOf<Any>(key, value))
 
+    /** Files the cloud has deleted to make space. */
+    fun removed(): Set<String> = readableDatabase.rawQuery("SELECT substr(key, 9) FROM meta WHERE key LIKE 'removed:%'", null)
+        .use { c -> buildSet { while (c.moveToNext()) add(c.getString(0)) } }
+
     /** Which reminders have rung doesn't matter anymore when they are too old to ring. */
     fun forgetRung(before: Long) = writableDatabase.execSQL("DELETE FROM meta WHERE key LIKE 'rung:%' AND value <= ?", arrayOf<Any>(before))
 

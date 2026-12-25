@@ -1,7 +1,6 @@
 import { expect, type Browser, type Page } from "@playwright/test";
-import { networkInterfaces } from "node:os";
 import { renderSVG } from "uqr";
-import { test, type Server } from "./server";
+import { CLOUD, test, type Server } from "./server";
 
 const note = (p: Page) => p.getByLabel("Note", { exact: true });
 const bubbles = (p: Page) => p.locator("article");
@@ -70,8 +69,7 @@ async function desktop(server: Server, browser: Browser, preview: (url: string) 
     (window as any).__TAURI__ = { core: { invoke }, event: { listen: async () => {} } };
   });
   await app.goto(server.url);
-  await app.getByLabel("Server address").fill(server.url);
-  await app.getByRole("button", { name: "Continue" }).click();
+  await server.connect(app);
   await server.signIn(app);
   await note(app).waitFor();
   return app;
@@ -320,8 +318,12 @@ test("search goes to a date", async ({ server, browser }) => {
   const page = await server.device(browser);
   await page.getByRole("button", { name: "Search" }).click();
   const today = await page.evaluate(() => new Date().toLocaleDateString("sv"));
-  await page.getByLabel("Go to a date").fill(today);
-  await expect(page.getByText("message 0.")).toBeInViewport();
+  // The older ones may still be on their way.
+  await expect(async () => {
+    await page.getByLabel("Go to a date").fill("");
+    await page.getByLabel("Go to a date").fill(today);
+    await expect(page.getByText("message 0.")).toBeInViewport({ timeout: 500 });
+  }).toPass();
   await page.getByLabel("Go to a date").fill("2001-01-01");
   await expect(page.getByText("message 0.")).toBeInViewport();
 });
@@ -388,7 +390,7 @@ test("a code from Settings signs in another device once", async ({ server, brows
   await expect(local.getByRole("button", { name: "Show code" })).toHaveCount(0);
 
   // A phone can't open localhost, so there is only a code at an address on the network.
-  server.host = Object.values(networkInterfaces()).flat().find((i) => i!.family === "IPv4" && !i!.internal)!.address;
+  server.onNetwork();
   const page = await server.device(browser);
   await page.getByRole("button", { name: "Settings" }).click();
   await page.getByRole("button", { name: /^Devices/ }).click();
@@ -421,20 +423,23 @@ test("people, passwords and devices are managed in Settings @phone", async ({ se
   };
   await page.getByRole("button", { name: "Settings" }).click();
 
-  await page.getByRole("button", { name: "People" }).click();
-  await page.getByRole("button", { name: "Add person" }).click();
-  await page.getByLabel("Name").fill("Jana");
-  await page.getByLabel("Password, at least").fill("password2");
-  await page.getByRole("button", { name: "Add person" }).click();
-  await said("Added Jana");
-  await page.getByRole("button", { name: "Remove Jana" }).click();
-  await ask.getByRole("button", { name: "Cancel" }).click();
-  await expect(page.getByText("Jana", { exact: true })).toBeVisible();
-  await page.getByRole("button", { name: "Remove Jana" }).click();
-  await ask.getByRole("button", { name: "Remove" }).click();
-  await expect(page.getByText("Jana", { exact: true })).toHaveCount(0);
+  await expect(page.getByRole("button", { name: "People" })).toHaveCount(CLOUD ? 0 : 1);
+  if (!CLOUD) {
+    await page.getByRole("button", { name: "People" }).click();
+    await page.getByRole("button", { name: "Add person" }).click();
+    await page.getByLabel("Name").fill("Jana");
+    await page.getByLabel("Password, at least").fill("password2");
+    await page.getByRole("button", { name: "Add person" }).click();
+    await said("Added Jana");
+    await page.getByRole("button", { name: "Remove Jana" }).click();
+    await ask.getByRole("button", { name: "Cancel" }).click();
+    await expect(page.getByText("Jana", { exact: true })).toBeVisible();
+    await page.getByRole("button", { name: "Remove Jana" }).click();
+    await ask.getByRole("button", { name: "Remove" }).click();
+    await expect(page.getByText("Jana", { exact: true })).toHaveCount(0);
+    await page.getByRole("button", { name: "Back" }).click();
+  }
 
-  await page.getByRole("button", { name: "Back" }).click();
   await page.getByRole("button", { name: "Change password" }).click();
   await page.getByLabel("Current password").fill("wrong");
   await page.getByLabel("New password").fill("password3");

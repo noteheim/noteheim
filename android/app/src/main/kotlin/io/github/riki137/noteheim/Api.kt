@@ -9,8 +9,6 @@ import kotlinx.coroutines.withContext
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
-import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -21,10 +19,30 @@ import okhttp3.Response
 import java.util.concurrent.TimeUnit
 
 /** The server refused. Anything else that goes wrong (IOException) means it couldn't be reached. */
-class ApiException(val status: Int, message: String) : Exception(message)
+class ApiException(val status: Int, message: String, val extra: Refusal = Refusal()) : Exception(message) {
+    /** The cloud says when it goes on after too much of something. */
+    val rest get() = if (status == 429 && extra.until > 0) maxOf(1000, extra.until - System.currentTimeMillis()) else null
+}
+
+private const val DAY = 24 * 3600_000L
+
+fun refusal(status: Int, text: String, cloud: Boolean, now: Long = System.currentTimeMillis()): ApiException {
+    val body = runCatching { json.decodeFromString<Refusal>(text) }.getOrNull()
+        // Cloudflare's own page: the service has used up its day, which ends at midnight in UTC.
+        ?: if (cloud && status == 429 && "1027" in text) Refusal(kind = "service", until = (now / DAY + 1) * DAY) else Refusal()
+    // A proxy in front of a stopped server answers with its own error page. That is "unreachable", not a refusal.
+    return ApiException(status, body.error ?: "The server answered with error $status", body)
+}
 
 @Serializable
-data class Session(val url: String = "", val token: String = "", val key: String = "", val me: Me? = null) {
+data class Session(
+    val url: String = "",
+    val token: String = "",
+    val key: String = "",
+    val me: Me? = null,
+    /** It is the hosted service, which sends live changes over a WebSocket and has plans. */
+    val cloud: Boolean = false,
+) {
     val notes by lazy { Notes(key) }
 }
 
@@ -47,13 +65,23 @@ class Api(private val prefs: SharedPreferences) {
             val s = session
             val token = trial.ifEmpty { s.token }
             val ours = token.isNotEmpty() && chain.request().url.toString().startsWith("${s.url}/")
-            chain.proceed(if (ours) chain.request().newBuilder().header("Authorization", "Bearer $token").build() else chain.request())
+            val response = chain.proceed(if (ours) chain.request().newBuilder().header("Authorization", "Bearer $token").build() else chain.request())
+            // Here, because pictures and players don't say why they get nothing.
+            if (ours && s.cloud) {
+                val path = response.request.url.encodedPath
+                if (response.code == 410 && path.startsWith("/files/")) Repo.markRemoved(listOf(path.substringAfterLast('/')))
+                if (response.code == 429) refusal(429, response.peekBody(10_000).string(), true).extra.run { if (kind != null) Repo.warn(Limit(kind, 0, until)) }
+            }
+            response
         }
         .addInterceptor(decrypt)
         .build()
 
     /** The server sends a heartbeat every 15 s. Longer silence means the connection is dead. */
     val streaming: OkHttpClient = http.newBuilder().readTimeout(25, TimeUnit.SECONDS).build()
+
+    /** In the cloud the phone asks. These pings are answered without waking anything up, and don't count. */
+    val sockets: OkHttpClient = http.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(30, TimeUnit.SECONDS).build()
 
     fun url(path: String) = session.url + path
     fun thumb(f: FileInfo) = url("/thumbs/${f.id}#${f.key}")
@@ -85,8 +113,7 @@ fun obj(vararg fields: Pair<String, Any?>) = JsonObject(
 
 fun Response.checked(): Response {
     if (isSuccessful) return this
-    val message = runCatching { json.parseToJsonElement(body.string()).jsonObject.getValue("error").jsonPrimitive.content }.getOrNull()
-    throw ApiException(code, message ?: "The server answered with error $code")
+    throw refusal(code, body.string(), Repo.api.session.cloud)
 }
 
 /** Executes the call off the main thread, and hangs up when the coroutine is cancelled. */

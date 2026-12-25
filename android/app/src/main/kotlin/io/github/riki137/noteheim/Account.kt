@@ -12,27 +12,32 @@ suspend fun status(): Status {
     val s = Repo.api.call<Status>("GET", "/api/status")
     if (s.app != "noteheim") throw ApiException(0, "There is no Noteheim server at this address.")
     if (s.id == null) throw ApiException(0, "This server is too old for this app. Update the server first.")
+    if (s.cloud != Repo.api.session.cloud) Repo.api.session = Repo.api.session.copy(cloud = s.cloud)
     if (Repo.local && !s.dates) throw ApiException(0, "This server is too old to keep the dates of your notes. Update the server first.")
     return s
 }
 
 private suspend fun passwordKeys(name: String, password: String) = fromPassword(status().id!!, name, password)
 
-suspend fun signIn(name: String, password: String, setup: Boolean) {
+/** [code] is from the e-mail, [replace] is a device to sign out because there are too many, [empty] erases notes that no device can read anymore. */
+suspend fun signIn(name: String, password: String, setup: Boolean, code: String? = null, replace: Long? = null, empty: Boolean = false) {
     val keys = passwordKeys(name, password)
     val path = if (setup) "/api/setup" else "/api/login"
     suspend fun login(legacy: String?) =
-        Repo.api.call<Login>("POST", path, obj("name" to name.trim(), "auth" to keys.auth, "legacy" to legacy, "device" to device, "native" to true))
+        Repo.api.call<Login>("POST", path, obj("name" to name.trim(), "auth" to keys.auth, "legacy" to legacy, "device" to device, "native" to true, "code" to code, "replace" to replace))
     var login = login(null)
     if (login.legacy != null) login = login(legacyHash(password, login.legacy))
-    accept(login) { mine -> accountKey(login, keys.wrap, mine) }
+    accept(login) { mine ->
+        if (empty) Repo.api.call<Unit>("POST", "/api/empty", obj("auth" to keys.auth))
+        accountKey(if (empty) login.copy(key = null) else login, keys.wrap, mine)
+    }
 }
 
-suspend fun claim(pairCode: String) {
+suspend fun claim(pairCode: String, replace: Long? = null) {
     val secret = pairCode.substringAfter('.', "")
     if (!Regex("[0-9a-f]{64}").matches(secret)) throw ApiException(0, "This code is not complete. Create a new one in Settings.")
-    if (Repo.local) status()
-    val login = Repo.api.call<Login>("POST", "/api/pair/claim", obj("code" to pairCode.substringBefore('.'), "device" to device, "native" to true))
+    status() // says whether it's the cloud
+    val login = Repo.api.call<Login>("POST", "/api/pair/claim", obj("code" to pairCode.substringBefore('.'), "device" to device, "native" to true, "replace" to replace))
     accept(login) { unwrapKey(secret.hexToByteArray(), login.key!!) ?: throw ApiException(0, "This code doesn't work. Create a new one in Settings.") }
 }
 
@@ -42,7 +47,7 @@ private suspend fun accept(login: Login, key: suspend (String) -> String) {
     val same = Repo.me.value?.id == login.user!!.id
     api.trial = login.token
     val session = try {
-        Session(api.session.url, login.token, key(if (same) api.session.key else ""), login.user)
+        Session(api.session.url, login.token, key(if (same) api.session.key else ""), login.user, api.session.cloud)
     } catch (e: Exception) {
         // Without the key this phone must not stay signed in.
         withContext(NonCancellable) { runCatching { api.call<Unit>("POST", "/api/logout") } }
@@ -57,7 +62,7 @@ private suspend fun accountKey(login: Login, wrap: ByteArray, mine: String): Str
     login.key?.let { unwrapKey(wrap, it) }?.let { return it }
     // There is no key yet, or the password was reset on the server, which can't do anything about the key.
     if (login.key != null && (mine.isEmpty() || !fits(mine))) {
-        throw ApiException(0, "The password was reset on the server, but your notes are still locked with the old one. Sign in first on a device where you used Noteheim before, then here.")
+        throw ApiException(0, "The password was reset on the server, but your notes are still locked with the old one. Sign in first on a device where you used Noteheim before, then here.", Refusal(locked = true))
     }
     val key = if (login.key != null) mine else newKey() // never one from an account on another server
     Repo.api.call<Unit>(
@@ -86,6 +91,20 @@ suspend fun changePassword(old: String, fresh: String) {
     val after = passwordKeys(name, fresh)
     Repo.api.call<Unit>("POST", "/api/password", obj("old" to before.auth, "new" to after.auth, "key" to wrapKey(after.wrap, Repo.api.session.key)))
 }
+
+/* Only in the cloud. */
+
+enum class CodeKind { signup, reset }
+
+/** The answer is the same whether or not the address has an account. The e-mail says it. */
+suspend fun sendCode(kind: CodeKind, email: String, human: String) = Repo.api.call<Unit>("POST", "/api/$kind", obj("email" to email.trim(), "human" to human))
+
+suspend fun tryCode(kind: CodeKind, email: String, code: String) = Repo.api.call<Unit>("POST", "/api/code", obj("kind" to kind, "email" to email.trim(), "code" to code))
+
+suspend fun resetPassword(email: String, code: String, password: String) =
+    Repo.api.call<Unit>("POST", "/api/reset", obj("email" to email.trim(), "code" to code, "auth" to passwordKeys(email, password).auth))
+
+suspend fun deleteAccount(password: String) = Repo.api.call<Unit>("DELETE", "/api/account", obj("auth" to passwordKeys(Repo.me.value!!.name, password).auth))
 
 /** The person's first device creates their key, so the admin never has it. */
 suspend fun addPerson(name: String, password: String) =

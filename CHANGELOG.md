@@ -3,7 +3,10 @@
 ## [Unreleased]
 
 ### Added
-- the desktop and Android apps work without a server. Press "Start without a server" on the first screen, and when you want your notes on more devices, use "Set up sync" in Settings. Everything you have written moves to your account with its original date. The server has to be updated first
+- Noteheim Cloud - an account at app.noteheim.com for people without their own server, 1 GB is free. "Create free account" is on the first screen of the apps, "Use my own server" is below it
+- when the space in the cloud is full, new files wait on the device until you choose what to do. Settings, Plan shows how much is left
+- "Forgot password" and "Delete account" for accounts in the cloud
+- the desktop and Android apps and app.noteheim.com work without an account. Press "Use without an account" on the first screen, and when you want your notes on more devices, use "Set up sync" in Settings. Everything you have written moves to your account with its original date. Your own server has to be updated first
 - public links to files. Anyone with the link can open the file without an account, until you revoke it in the file's menu or in Settings. The key is only in the link, so the server still can't read the file
 - reminders - set a time on any note with "Remind me" in its menu. The time is encrypted like the rest of the note
 - the Android app rings even when it's closed, the Windows and macOS apps while they run hidden
@@ -24,6 +27,7 @@ Updating the server and the apps is recommended.
 
 ### Fixed
 - the desktop and web app could show an empty page when a note was still waiting to be sent and another device had already written on a later day
+- on Android, taps on an empty part of Settings reached the notes behind it
 
 ## [0.1.0] - 2026-12-24
 

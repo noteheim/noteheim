@@ -201,4 +201,38 @@ class LogicTest {
         assertTrue(snippet(long, "iban").endsWith("the iban is here"))
         assertEquals("short iban", snippet(message("a", 1, "short iban"), "iban"))
     }
+
+    @Test
+    fun refusalsSayWhatToDo() {
+        val full = refusal(507, """{"error":"Your space is full","full":true,"need":70}""", true)
+        assertEquals("Your space is full" to 70L, full.message to full.extra.need)
+        // Cloudflare's own page when the service has used up its day, which ends at midnight in UTC.
+        val busy = refusal(429, "<title>Error 1027</title>", true, now = 90_000_000)
+        assertEquals("service" to 172_800_000L, busy.extra.kind to busy.extra.until)
+        // Your own server has no such day.
+        assertEquals(null, refusal(429, "<title>Error 1027</title>", false).extra.kind)
+        assertEquals("The server answered with error 502", refusal(502, "<html>", true).message)
+    }
+
+    @Test
+    fun limitsAreSaidInTheRightPeriod() {
+        assertEquals("You're on a roll today! About 100 more notes will sync, the rest after 2:00.", limitText("changes", 100, "2:00", false, 0))
+        assertEquals("Enough uploads for one month. The remaining 3 files go out by themselves after 1 May.", limitText("uploads", 0, "1 May", true, 3))
+        assertEquals("Enough uploads for one day. The rest goes out by itself after 2:00.", limitText("uploads", 0, "2:00", false, 1))
+    }
+
+    @Test
+    fun monthsAreShort() {
+        fun at(year: Int, month: Int) = java.util.GregorianCalendar(year, month - 1, 15).timeInMillis
+        assertEquals("March 2025", months(at(2025, 3), at(2025, 3)))
+        assertEquals("March to May 2025", months(at(2025, 3), at(2025, 5)))
+        assertEquals("November 2024 to May 2025", months(at(2024, 11), at(2025, 5)))
+    }
+
+    @Test
+    fun onlyFilesThatDidNotFitAreWaiting() {
+        val files = listOf(FileInfo("sent", "a", "text/plain", 10), FileInfo("big", "b", "text/plain", 5000), FileInfo("next", "c", "text/plain", 20))
+        val stuck = op(1, Kind.Create, "n").copy(files = files, need = sealedSize(5000))
+        assertEquals(listOf("big", "next"), waitingFiles(listOf(stuck, op(2, Kind.Create, "m"))).map { it.id })
+    }
 }

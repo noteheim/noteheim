@@ -4,6 +4,8 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.text.format.DateFormat
+import android.text.format.DateUtils
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -20,8 +22,10 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
@@ -33,6 +37,9 @@ import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
 import okio.BufferedSink
 import okio.buffer
 import okio.source
@@ -40,6 +47,7 @@ import java.io.File
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.FutureTask
+import java.util.concurrent.atomic.AtomicBoolean
 import kotlin.math.min
 import kotlin.random.Random
 
@@ -72,12 +80,21 @@ object Repo {
 
     /** Fraction done, by file id, for uploads and for files being fetched to open. */
     val progress = MutableStateFlow<Map<String, Float>>(emptyMap())
+
+    /** Files the cloud has deleted to make space. Their notes are still here. */
+    val removed = MutableStateFlow<Set<String>>(emptySet())
+
+    /** The cloud has no space for a file, and the person should decide. */
+    val full = MutableStateFlow(false)
+
+    /** Something to tell that is too long for a toast. */
+    val notice = MutableStateFlow("")
     val signedOut = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private var cursor = 0L
     private var atStart = false
 
-    private class Loaded(val messages: List<Message>, val outbox: List<Op>, val cursor: Long, val complete: Boolean)
+    private class Loaded(val messages: List<Message>, val outbox: List<Op>, val cursor: Long, val complete: Boolean, val removed: Set<String>)
 
     private lateinit var loading: FutureTask<Loaded>
 
@@ -91,7 +108,7 @@ object Repo {
             val outbox = db.outbox().map { op ->
                 if (op.files.all { it.key.isNotEmpty() }) op else op.copy(files = op.files.map(FileInfo::withKey)).also(db::put)
             }
-            Loaded(db.before(Long.MAX_VALUE, PAGE), outbox, db.meta("cursor") ?: 0, db.meta("complete") == 1L)
+            Loaded(db.before(Long.MAX_VALUE, PAGE), outbox, db.meta("cursor") ?: 0, db.meta("complete") == 1L, db.removed())
         }
         Thread(loading, "load").apply { priority = Thread.MAX_PRIORITY }.start()
     }
@@ -105,6 +122,7 @@ object Repo {
         outbox.value = l.outbox
         cursor = l.cursor
         complete.value = l.complete
+        removed.value = l.removed
         atStart = l.messages.size < PAGE
     }
 
@@ -175,6 +193,7 @@ object Repo {
     private suspend fun follow() {
         var attempt = 0
         while (true) {
+            var rest: Long? = null
             try {
                 if (cursor == 0L) firstLoad()
                 val backfill = scope.launch { backfill() }
@@ -188,29 +207,97 @@ object Repo {
                 }
             } catch (e: ApiException) {
                 if (expired(e)) return
+                rest = e.rest
+                if (e.status == 403 && attempt == 0) notice.value = e.message!! // suspended
             } catch (_: IOException) {
             }
             online.value = false
-            pause(backoff(attempt++))
+            pause(rest ?: backoff(attempt++))
         }
     }
 
     /** Receives changes for as long as `more` wants them. */
     private suspend fun listen(more: (Batch) -> Boolean) {
+        /** Stored before it is shown, in one transaction with the cursor. */
+        fun got(batch: Batch): Boolean {
+            val messages = open(batch.messages.orEmpty())
+            if (!batch.reset && messages.isNotEmpty()) db.save(messages, "cursor" to batch.cursor)
+            scope.launch { receive(batch, messages) }
+            return more(batch)
+        }
+        if (api.session.cloud) return overSocket(::got)
         val request = Request.Builder().url(api.url("/api/events?since=$cursor")).build()
         api.streaming.newCall(request).run { response ->
             val source = response.checked().body.source()
             while (true) {
                 val line = source.readUtf8Line() ?: break
                 if (!line.startsWith("data: ")) continue
-                val batch = json.decodeFromString<Batch>(line.substring(6))
-                // Stored before it is shown, in one transaction with the cursor.
-                val messages = open(batch.messages)
-                if (!batch.reset && messages.isNotEmpty()) db.save(messages, "cursor" to batch.cursor)
-                scope.launch { receive(batch, messages) }
-                if (!more(batch)) break
+                if (!got(json.decodeFromString<Batch>(line.substring(6)))) break
             }
         }
+    }
+
+    /** In the cloud nothing runs between two changes, and only a WebSocket can stay open meanwhile. */
+    private suspend fun overSocket(got: (Batch) -> Boolean) {
+        val texts = Channel<String>(Channel.UNLIMITED)
+        val opened = AtomicBoolean()
+        val socket = api.sockets.newWebSocket(
+            Request.Builder().url(api.url("/api/events?since=$cursor")).build(),
+            object : WebSocketListener() {
+                override fun onOpen(webSocket: WebSocket, response: Response) = opened.set(true)
+                override fun onMessage(webSocket: WebSocket, text: String) {
+                    texts.trySend(text)
+                }
+
+                override fun onClosing(webSocket: WebSocket, code: Int, reason: String) {
+                    webSocket.close(1000, null)
+                    texts.close(if (code < 4400) null else refusal(code - 4000, if (reason.startsWith("{")) reason else "${obj("error" to reason)}", true))
+                }
+
+                override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+                    texts.close(t as? IOException ?: IOException(t))
+                }
+            },
+        )
+        try {
+            for (text in texts) {
+                val m = json.decodeFromString<Batch>(text)
+                if (m.messages != null && !withContext(Dispatchers.IO) { got(m) }) return
+                if (m.more) socket.send("more")
+                m.limit?.let(::warn)
+                m.removed?.let(::markRemoved)
+                m.plan?.let { plan ->
+                    me.value = me.value?.copy(plan = plan)
+                    api.session = api.session.copy(me = me.value)
+                }
+                if (m.removed != null || m.plan != null) retryBig()
+            }
+        } catch (e: IOException) {
+            // It doesn't say why the connection was refused, but any other request does.
+            if (!opened.get()) api.call<Unit>("GET", "/api/me")
+            throw e
+        } finally {
+            socket.close(1000, null)
+        }
+    }
+
+    fun markRemoved(files: List<String>) {
+        removed.update { it + files }
+        scope.launch(disk) { for (f in files) db.put("removed:$f", 1) }
+    }
+
+    /** Says it once a day, not for every note that has to wait, and only while somebody is looking. */
+    fun warn(l: Limit) = scope.launch {
+        if (following == null) return@launch
+        val now = System.currentTimeMillis()
+        val prefs = context.getSharedPreferences("said", Context.MODE_PRIVATE)
+        val key = "${l.kind} ${if (l.left > 0) "soon" else "now"}"
+        val today = DateFormat.getDateFormat(context).format(now)
+        if (prefs.getString(key, null) == today) return@launch
+        prefs.edit().putString(key, today).apply()
+        val month = l.until - now > 24 * 3600_000
+        val then = if (month) DateUtils.formatDateTime(context, l.until, DateUtils.FORMAT_SHOW_DATE or DateUtils.FORMAT_NO_YEAR) else DateFormat.getTimeFormat(context).format(l.until)
+        notice.value = limitText(l.kind, l.left, then, month, outbox.value.sumOf { it.files.size })
     }
 
     /** For [SyncWorker]: one look at what has changed while the app was closed. */
@@ -218,7 +305,7 @@ object Repo {
         ready()
         if (!signedIn || following != null || cursor == 0L) return
         try {
-            listen { it.messages.size == BATCH }
+            listen { if (api.session.cloud) it.more else it.messages.orEmpty().size == BATCH }
         } catch (_: IOException) {
         } catch (_: ApiException) {
         }
@@ -235,6 +322,7 @@ object Repo {
             this.messages.value = emptyList()
             complete.value = false
             atStart = false
+            removed.value = emptySet()
             withContext(disk) { db.clear(outboxToo = false) }
             return
         }
@@ -382,7 +470,7 @@ object Repo {
     private suspend fun signOut() {
         if (!local) runCatching { api.call<Unit>("POST", "/api/logout") }.onFailure { if (it is CancellationException) throw it }
         forget()
-        api.session = Session(url = api.session.url)
+        api.session = Session(url = api.session.url, cloud = api.session.cloud)
     }
 
     /** Outlives the screen it is called from. */
@@ -395,6 +483,9 @@ object Repo {
         messages.value = emptyList()
         outbox.value = emptyList()
         progress.value = emptyMap()
+        removed.value = emptySet()
+        full.value = false
+        notice.value = ""
         cursor = 0
         complete.value = false
         atStart = false
@@ -485,9 +576,12 @@ object Repo {
         ring()
     }
 
-    fun retry(id: String) {
-        outbox.update { all -> all.map { if (it.id == id) it.copy(error = null) else it } }
-        val ops = outbox.value.filter { it.id == id }
+    /** There is a new plan or more space. */
+    fun retryBig() = retry(*outbox.value.filter { it.need > 0 || it.big }.map { it.id }.toTypedArray())
+
+    fun retry(vararg ids: String) {
+        outbox.update { all -> all.map { if (it.id in ids) it.copy(error = null, need = 0, big = false) else it } }
+        val ops = outbox.value.filter { it.id in ids }
         scope.launch(disk) { ops.forEach(db::put) }
         Lane.entries.forEach(::pump)
     }
@@ -526,13 +620,18 @@ object Repo {
                         }
                         e is ApiException && expired(e) -> return@launch
                         // Anything but a clear refusal by the server is worth repeating. Repeats are harmless.
-                        e !is ApiException || e.status !in listOf(400, 403, 404, 410, 413, 507) -> pause(backoff(attempt++))
+                        e !is ApiException || e.status !in listOf(400, 403, 404, 410, 413, 507) -> {
+                            val rest = (e as? ApiException)?.rest
+                            resting.update { if (rest == null) it - lane else it + (lane to System.currentTimeMillis() + rest) }
+                            pause(rest ?: backoff(attempt++))
+                        }
                         op.kind != Kind.Create -> {
                             dequeue(listOf(op))
                             if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
                         }
                         else -> {
-                            val failed = op.copy(error = e.message)
+                            val failed = op.copy(error = e.message, need = if (e.extra.full) e.extra.need else 0, big = e.extra.big)
+                            if (e.extra.full && following != null) full.value = true
                             outbox.update { all -> all.map { if (it.n == op.n) failed else it } }
                             withContext(disk) { db.put(failed) }
                         }
@@ -683,12 +782,19 @@ object Repo {
         }
     }
 
-    /** For [SendWorker]: sends what is left after the app was closed. */
-    suspend fun drain() {
+    /** Lanes that wait because of fair use, and until when. */
+    private val resting = MutableStateFlow<Map<Lane, Long>>(emptyMap())
+
+    /** For [SendWorker]: sends what is left after the app was closed. False when the rest has to wait for another day. */
+    suspend fun drain(): Boolean {
         ready()
-        if (!signedIn) return
+        if (!signedIn) return true
         Lane.entries.forEach(::pump)
-        outbox.first { all -> all.none { it.error == null } }
+        return combine(outbox, resting) { all, resting ->
+            val now = System.currentTimeMillis()
+            val left = all.filter { it.error == null }
+            if (left.isEmpty()) true else if (left.all { (resting[it.lane] ?: 0) > now }) false else null
+        }.first { it != null }!!
     }
 }
 
@@ -716,8 +822,8 @@ private class Part(val info: FileInfo, val file: File, val first: Long, val leng
 /** Finishes sending when the app is closed right after writing something. Not background sync: it runs once and only if needed. */
 class SendWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.Main) {
-        Repo.drain()
-        Result.success()
+        // Asks again later and later, up to every five hours.
+        if (Repo.drain()) Result.success() else Result.retry()
     }
 
     companion object {

@@ -1,9 +1,8 @@
 import { expect, type Page } from "@playwright/test";
 import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import { test } from "./server";
+import { CLOUD, test } from "./server";
 
 const note = (p: Page) => p.getByLabel("Note", { exact: true });
 const bubbles = (p: Page) => p.locator("article");
@@ -39,7 +38,7 @@ test("the server never has anything readable", async ({ server, browser }) => {
   await expect(page.locator(".results li")).toHaveCount(1);
 
   const key = await page.evaluate(() => localStorage.getItem("key")!);
-  const seen = server.disk().toString("latin1") + requests.join("\n");
+  const seen = (CLOUD ? "" : server.disk().toString("latin1")) + requests.join("\n");
   expect(requests.length).toBeGreaterThan(3);
   for (const s of ["secret", "password1", key]) expect(seen).not.toContain(s);
 });
@@ -125,7 +124,7 @@ test("sound and video play from any point without downloading everything", async
 });
 
 test("everything works on a plain http:// address too", async ({ server, browser }) => {
-  server.host = Object.values(networkInterfaces()).flat().find((i) => i!.family === "IPv4" && !i!.internal)!.address;
+  server.onNetwork();
   const [a, b] = [await server.device(browser), await server.device(browser)];
   expect(await a.evaluate(() => [typeof crypto.subtle, "serviceWorker" in navigator])).toEqual(["undefined", false]);
   await attach(a, "page.html", "text/html", Buffer.from("<script>opener.x=1</script>hi"));
@@ -157,6 +156,7 @@ test("an opened page can't reach the notes", async ({ server, browser, browserNa
 });
 
 test("a public link opens one file without an account until it is revoked @phone", async ({ server, browser }) => {
+  await server.pay();
   const page = await server.device(browser);
   const requests: string[] = [];
   page.context().on("request", (r) => requests.push(r.url() + (r.postData() ?? "")));
@@ -183,7 +183,7 @@ test("a public link opens one file without an account until it is revoked @phone
   expect(readFileSync(await download.path(), "utf8")).toBe("<b>secret-content</b>");
   expect(await visitor.evaluate(() => [localStorage.length, document.cookie])).toEqual([0, ""]);
   // The key is only in the link.
-  const seen = server.disk().toString("latin1") + requests.map((r) => r.split("#")[0]).join("\n");
+  const seen = (CLOUD ? "" : server.disk().toString("latin1")) + requests.map((r) => r.split("#")[0]).join("\n");
   for (const s of ["secret", link.split("#")[1]]) expect(seen).not.toContain(s);
 
   await visitor.goto("about:blank");
@@ -216,7 +216,7 @@ test("a public link opens one file without an account until it is revoked @phone
 });
 
 test("a shared picture is shown right away, also on a plain http:// address", async ({ server, browser }) => {
-  server.host = Object.values(networkInterfaces()).flat().find((i) => i!.family === "IPv4" && !i!.internal)!.address;
+  server.onNetwork();
   const page = await server.device(browser);
   await attach(page, "icon.png", "image/png", readFileSync(join(import.meta.dirname, "../public/icon-180.png")));
   await write(page, "");

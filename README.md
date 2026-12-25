@@ -1,6 +1,6 @@
-<p align="center"><img src="assets/hero.webp" width="100%" alt="Noteheim, a self-hosted and end-to-end encrypted notes app. The same chat with notes, photos and files is open on a laptop and on an Android phone"></p>
+<p align="center"><img src="assets/hero.webp" width="100%" alt="Noteheim, an end-to-end encrypted notes app. The same chat with notes, photos and files is open on a laptop and on an Android phone"></p>
 
-<h1 align="center">Self-hosted, end-to-end encrypted notes that work like a chat with yourself</h1>
+<h1 align="center">End-to-end encrypted notes that work like a chat with yourself</h1>
 
 <p align="center">
   <a href="https://github.com/riki137/noteheim/releases/latest"><img src="https://img.shields.io/github/v/release/riki137/noteheim?label=release&color=F6B21B&labelColor=1C2326" alt="Latest release"></a>&nbsp;
@@ -11,23 +11,34 @@
 </p>
 
 <p align="center">
+  <a href="https://app.noteheim.com">Create free account</a> ·
   <a href="#download-the-apps">Download the apps</a> ·
   <a href="#your-server-cant-read-your-notes">Encryption</a> ·
-  <a href="#install-the-server-with-docker">Install</a> ·
+  <a href="#install-the-server-with-docker">Self-hosting</a> ·
   <a href="#questions">Questions</a>
 </p>
 
-Noteheim is for the things you'd otherwise send to yourself: a link, a photo, a shopping list, a PDF you need on the other computer. Write a note on one device and it shows up on the others. In between, nobody can read it, not even your own server.
+Noteheim is for the things you'd otherwise send to yourself: a link, a photo, a shopping list, a PDF you need on the other computer. Write a note on one device and it shows up on the others. In between, nobody can read it, not even the server.
 
 - **Your notes never leave your device unencrypted.** Text, photos, files and even their names are locked before they're sent. The server stores and passes on data it can't open. The encryption is post-quantum, so a future quantum computer shouldn't open it either.
 - **Reminds you.** Put a time on any note, also encrypted, and your devices ring.
-- **Uses about 3 MB of RAM on your server.** It's a single Rust binary with SQLite.
 - **Native Android app, no HTML inside.** Written in Kotlin, with your notes on screen in 0.3 s.
 - **Extremely fast desktop apps, open in under 0.5 s.** For Windows, macOS and Linux, up to 7 MB each and no Electron.
+- **Runs on your own server too.** A single Rust binary with SQLite that uses about 3 MB of RAM.
 
-If you use Saved Messages in Telegram as a notebook, this is the same idea on your own server. Telegram can read what you save there, because Saved Messages aren't end-to-end encrypted. Here only your devices can. It's a separate app, it doesn't connect to Telegram and you don't need an account there.
+If you use Saved Messages in Telegram as a notebook, this is the same idea with encryption. Telegram can read what you save there, because Saved Messages aren't end-to-end encrypted. Here only your devices can. It's a separate app, it doesn't connect to Telegram and you don't need an account there.
 
-The server runs in Docker, a Raspberry Pi is more than enough. On an iPhone it runs in the browser. All of it is free and open source, with no telemetry.
+## Where your notes are
+
+Choose on the first screen of the app:
+
+| | What you need | Price |
+|---|---|---|
+| Noteheim Cloud | an e-mail address | 1 GB is free, [20 GB for €10 a year](https://noteheim.com/#plans) |
+| Your own server | [Docker](#install-the-server-with-docker), a Raspberry Pi is more than enough | free |
+| Only on one device | [nothing](#can-i-use-it-without-an-account) | free |
+
+The encryption is the same in the cloud and on your own server. The apps and the server for self-hosting are open source, with no telemetry. On your own server you get every feature.
 
 ## Download the apps
 
@@ -47,12 +58,12 @@ The server runs in Docker, a Raspberry Pi is more than enough. On an iPhone it r
   <a href="https://github.com/riki137/noteheim/releases/latest/download/Noteheim_aarch64.flatpak"><img src="https://img.shields.io/badge/Other_Linux-.flatpak_aarch64-F6B21B?style=for-the-badge&logo=flatpak&logoColor=F6B21B&labelColor=1C2326" alt="Download Noteheim for other Linux distributions, .flatpak for aarch64"></a>
 </p>
 
-The buttons download the latest version, on iPhone you [install it from Safari](#iphone). The apps work on their own, for more than one device [set up the server](#install-the-server-with-docker).
+The buttons download the latest version, on iPhone you [install it from Safari](#iphone). Then press "Create free account", or "Use my own server" if you [have one](#install-the-server-with-docker).
 
 - Windows: the app isn't signed, so SmartScreen asks. Click "More info", then "Run anyway".
 - macOS 13.3+: the app isn't notarized, so the first start is blocked. Allow it in System Settings, Privacy & Security, "Open Anyway".
 
-Android has to be 10 or newer. Anywhere else, open your server in a browser.
+Android has to be 10 or newer. Anywhere else, open [app.noteheim.com](https://app.noteheim.com) or your server in a browser.
 
 To sign in on a phone, open Settings, Devices on the computer, press "Show code" and scan it with the phone's camera.
 
@@ -60,11 +71,11 @@ The apps don't update themselves yet, all versions are in [Releases](https://git
 
 ### iPhone
 
-Noteheim runs on iPhone as a web app, with its own icon on the Home Screen. It works offline too. Open your server in Safari, tap Share, then Add to Home Screen. The server needs [HTTPS](#set-up-https) for it.
+Noteheim runs on iPhone as a web app, with its own icon on the Home Screen. It works offline too. Open [app.noteheim.com](https://app.noteheim.com) or your server in Safari, tap Share, then Add to Home Screen. Your own server needs [HTTPS](#set-up-https) for it.
 
 ## Your server can't read your notes
 
-Self-hosting usually means that whoever gets into the server gets everything. Here they get this:
+Whoever gets into a server usually gets everything. Here they get this, in Noteheim Cloud and on your own server:
 
 | | On your devices | On the server |
 |---|---|---|
@@ -72,7 +83,7 @@ Self-hosting usually means that whoever gets into the server gets everything. He
 | A file | Boarding pass CRL.pdf | `a25d8497-37fb-4d76-b741-b04a47742b17`, encrypted inside |
 | The key to it all | kept, so you don't type the password again | only a copy locked with your password |
 
-So a stolen disk, a leaked backup or a copy of your rented VPS doesn't give away your notes.
+So a stolen disk, a leaked backup or a copy of your rented VPS doesn't give away your notes. We can't read what is in Noteheim Cloud either.
 
 You don't have to set anything up. Encryption is always on, there is no switch for it and no extra passphrase to remember. Search still goes through all your notes, and a new phone gets the key from a QR code.
 
@@ -82,9 +93,9 @@ The encryption is also post-quantum. Quantum computers are expected to break pub
 
 ### What it doesn't protect
 
-- The server still sees account and device names, when notes were written, and how many notes and files there are and how big. It also sees which files have a public link and when someone opens it.
+- The server still sees account and device names, when notes were written, and how many notes and files there are and how big. It also sees which files have a public link and when someone opens it. Noteheim Cloud knows your e-mail address too, all of it is in the [privacy policy](https://noteheim.com/privacy).
 - Whoever has a public link can read that one file, so send it only to people who should have it.
-- The web app comes from the server, so someone who controls the server (or the network, if you don't use HTTPS) could change it to steal your password. The Android and desktop apps don't have this problem.
+- The web app comes from the server, so someone who controls the server (or the network, if you don't use HTTPS) could change it to steal your password. This is true for app.noteheim.com as well. The Android and desktop apps don't have this problem.
 - Whoever has the server's data can try to guess the password on their own computer, so choose a long one.
 - A password set in `compose.yaml` or with `noteheim passwd` was typed on the server. Change it in Settings after you sign in. The same goes for a password someone else chose for you.
 - If you forget the password and have no signed-in device left, the notes are gone. Nobody can recover them, that's the point.
@@ -98,7 +109,7 @@ The encryption is also post-quantum. Quantum computers are expected to break pub
 - Share to Noteheim from any Android app.
 - Send a file to someone without an account with a [public link](#can-i-share-a-file-with-someone-else), and revoke it when you want.
 - Sign in on your phone by scanning a QR code, the encryption key comes with it.
-- Add more people to the same server, each has their own notes and their own key.
+- Add more people to your own server, each has their own notes and their own key.
 
 ## Install the server with Docker
 
@@ -158,11 +169,21 @@ Only when a note is a single link. The desktop or Android app opens the page, re
 
 The server never sees the link. The website sees the IP address of your device, the same as when you open the page yourself. The apps never do this with addresses in your home network.
 
-### Can I use it without a server?
+### Can I use it without an account?
 
-Yes, in the desktop and Android apps. Press "Start without a server" on the first screen. Your notes are then only on that one device, so if you lose it, they are gone.
+Yes. Press "Use without an account" on the first screen of the desktop and Android apps or at [app.noteheim.com](https://app.noteheim.com). Your notes are then only on that one device, so if you lose it, they are gone. In a browser they are also gone when you clear its data, and Safari does that by itself after a week without opening Noteheim, unless you use it from the Home Screen or the Dock.
 
-When you have a server, open Settings and press "Set up sync". All your notes and files move to your account and keep their dates, also if the account already has some notes.
+When you want them on more devices, open Settings and press "Set up sync". It works with Noteheim Cloud and with your own server. All your notes and files move to your account and keep their dates, also if the account already has some notes. From a browser they can move only to Noteheim Cloud.
+
+### What happens when my space in Noteheim Cloud is full?
+
+You can still write notes and nothing is deleted without asking. A new file that doesn't fit waits on your device until you choose: delete the oldest files, delete them always, or get a bigger plan. Notes with deleted files stay, with small previews of the pictures.
+
+If a paid plan ends and you have more than 1 GB, you have 30 days to download it. Then the oldest files are deleted until the rest fits.
+
+### I forgot the password, what now?
+
+In Noteheim Cloud, press "Forgot password" and set a new one with a code from the e-mail. On your own server, [reset it there](#update-and-back-up-the-server). In both cases you have to sign in first on a device where you already used Noteheim, because only your devices have the key. Without one, the notes are gone.
 
 ### Does it work offline?
 
@@ -174,7 +195,7 @@ Yes. Choose "Public link" in the menu of a photo, video or any other file and se
 
 To revoke it, use the same menu, or Settings, Public links, where you see all of them. The link stops working right away, but a copy that someone already saved stays with them. Deleting the note revokes its links too.
 
-The link has the address your app uses for the server. If that only works in your home network or over a VPN, so does the link.
+In Noteheim Cloud, public links are part of the paid plans. On your own server they're free, but the link has the address your app uses for the server. If that only works in your home network or over a VPN, so does the link.
 
 ### Does it sync in the background?
 

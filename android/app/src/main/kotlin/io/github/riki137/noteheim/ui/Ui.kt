@@ -41,6 +41,9 @@ class Ui : ViewModel() {
     /** The file whose public link is open. */
     var sharing by mutableStateOf<FileInfo?>(null)
     var settings by mutableStateOf(false)
+
+    /** The plans are open, and why: "links" if someone on the free one wanted a public link. */
+    var plans by mutableStateOf<String?>(null)
     var highlight by mutableStateOf("")
 
     /** The id of a note to scroll to, as soon as it is here. */

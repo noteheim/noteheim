@@ -77,6 +77,8 @@ import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
@@ -151,6 +153,7 @@ fun Main(ui: Ui) {
             ui.viewing = f
             return
         }
+        if (f.id in Repo.removed.value) return
         scope.launch {
             try {
                 if (!openFile(context, f)) say(context, "No app on this phone can open it")
@@ -325,6 +328,7 @@ fun Main(ui: Ui) {
                     containerColor = c.bar, contentColor = c.ink,
                 ) { Icon(Icons.down.value, "Go to the newest message") }
             }
+            Notice(Modifier.align(Alignment.BottomCenter))
             if (covered) Matches(found, index, query.text.toString(), complete, ::pick)
         }
         Composer(ui) { scope.launch { list.scrollToItem(0) } }
@@ -336,7 +340,10 @@ fun Main(ui: Ui) {
         Viewer(gallery.ifEmpty { listOf(first) }, first) { ui.viewing = null }
     }
     ui.sharing?.let { ShareDialog(it) { ui.sharing = null } }
-    if (ui.settings) Settings(ui::clear, { ui.connecting = true }) { ui.settings = false }
+    val full by Repo.full.collectAsState()
+    if (full) FullDialog { Repo.full.value = false }
+    ui.plans?.let { PlansDialog(it) { ui.plans = null } }
+    if (ui.settings) Settings(ui, ui::clear, { ui.connecting = true }) { ui.settings = false }
 }
 
 @Composable
@@ -344,6 +351,7 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
     val context = LocalContext.current
     val outbox by Repo.outbox.collectAsState()
     val progress by Repo.progress.collectAsState()
+    val removed by Repo.removed.collectAsState()
     // A create decides how the bubble looks. An edit under way shows the clock too.
     val ops = remember(outbox) { outbox.filter { it.kind != Kind.Delete }.associateBy { it.id } }
     LazyColumn(
@@ -360,9 +368,10 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
                     press = { f -> if (ui.selected.isEmpty()) ui.menu = m to f else ui.toggle(m.id) },
                     openFile = { f -> if (op == null) open(f) },
                     saveFile = { save(context, it) },
+                    plans = { ui.plans = "" },
                 )
                 CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "") {
-                    Bubble(m, op, progress, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight, actions)
+                    Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight, actions)
                 }
                 if (ui.menu?.first?.id == m.id) {
                     Box(Modifier.align(Alignment.End).padding(end = 16.dp)) { Menu(ui, m, ui.menu?.second, op == null, open, delete) }
@@ -384,10 +393,10 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
         val link = remember(m.body) { Regex("""https?://[^\s<>"]+""").find(m.body)?.value?.let(::trimLink) }
         if (m.body.isNotEmpty()) Item(Icons.copy, if (link == m.body) "Copy link" else "Copy text", choose { copy(context, m.body) })
         if (link != null && link != m.body) Item(Icons.copy, "Copy link", choose { copy(context, link) })
-        if (sent && target != null) {
+        if (sent && target != null && target.id !in Repo.removed.value) {
             Item(Icons.file, "Open", choose { open(target) })
             Item(Icons.download, "Save file", choose { save(context, target) })
-            if (!Repo.local) Item(Icons.link, "Public link", choose { ui.sharing = target })
+            if (!Repo.local) Item(Icons.link, "Public link", choose { if (Repo.me.value?.plan == "free") ui.plans = "links" else ui.sharing = target })
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })
         Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
@@ -432,6 +441,23 @@ fun copy(context: Context, text: String) {
 
 @Composable
 private fun Title(text: String, modifier: Modifier) = Text(text, modifier, LocalPalette.current.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
+
+/** What Repo.notice says. It leaves by itself, or when it's touched. */
+@Composable
+private fun Notice(modifier: Modifier) {
+    val text by Repo.notice.collectAsState()
+    if (text.isEmpty()) return
+    LaunchedEffect(text) {
+        delay(12_000)
+        Repo.notice.value = ""
+    }
+    Text(
+        text,
+        modifier.padding(12.dp).widthIn(max = 480.dp).background(Color(0xF03C4A50), RoundedCornerShape(12.dp)).clickable(onClickLabel = "Close") { Repo.notice.value = "" }
+            .semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 16.dp, vertical = 12.dp),
+        Color.White, fontSize = 15.sp, lineHeight = 21.sp,
+    )
+}
 
 /** Only worth mentioning when it takes a while. */
 @Composable

@@ -8,6 +8,10 @@ class Ui {
   viewing = $state.raw<FileInfo | null>(null);
   /** The file whose public link is open. */
   sharing = $state.raw<FileInfo | null>(null);
+  /** The table of plans is open, "links" when somebody wanted a public link. */
+  plans = $state.raw<"" | "links" | null>(null);
+  /** The question what to do when the account's space is full. */
+  full = $state(false);
   settings = $state(false);
   reminding = $state.raw<Message | null>(null);
   /** The id of a note to scroll to, as soon as it is here. */

@@ -343,6 +343,8 @@
 {#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}
 {#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share file={ui.sharing} />{/await}{/if}
 {#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}
+{#if ui.full}{#await import("./Full.svelte") then { default: Full }}<Full />{/await}{/if}
+{#if ui.plans !== null}{#await import("./Plans.svelte") then { default: Plans }}<Plans />{/await}{/if}
 
 <style>
   .column { width: 100%; max-width: 760px; margin: 0 auto; }

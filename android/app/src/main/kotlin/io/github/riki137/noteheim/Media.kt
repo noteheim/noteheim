@@ -36,6 +36,7 @@ import okio.sink
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.text.DecimalFormat
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.max
@@ -232,6 +233,9 @@ fun formatSize(bytes: Long): String {
     }
     return if (n < 10 && i > 0) String.format(Locale.getDefault(), "%.1f %s", n, units[i]) else "${n.roundToInt()} ${units[i]}"
 }
+
+/** "1 GB", and not "1.0 GB" like a file that happens to be that big. */
+fun formatSpace(bytes: Long) = "${DecimalFormat("0.#").format(bytes / 1024.0 / 1024 / 1024)} GB"
 
 fun formatDuration(seconds: Double): String {
     val s = seconds.roundToInt()

@@ -28,6 +28,7 @@
     file: "M6 3h8l4 4v14H6zM14 3v4h4",
     play: "M8 5v14l11-7z",
     more: "M12 6v.01M12 12v.01M12 18v.01",
+    home: "M3 13 13.500 4M21 13 10.500 4M6 10.500V20h12v-9.500",
     retry: "M19 12a7 7 0 1 1-2-5M19 4v4h-4",
   };
   export type IconName = keyof typeof paths;

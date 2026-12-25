@@ -3,6 +3,7 @@ package io.github.riki137.noteheim.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
@@ -18,6 +19,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -30,6 +32,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.activity.compose.LocalActivity
@@ -52,13 +55,14 @@ import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 fun Viewer(files: List<FileInfo>, first: FileInfo, close: () -> Unit) {
     val context = LocalContext.current
     val pager = rememberPagerState(files.indexOf(first).coerceAtLeast(0)) { files.size }
+    val removed by Repo.removed.collectAsState()
     var bar by remember { mutableStateOf(true) }
     BackHandler(onBack = close)
     LightBars()
     Box(Modifier.fillMaxSize().background(Color(0xFF0B0E0F))) {
         HorizontalPager(pager, key = { files[it].id }, beyondViewportPageCount = 1) { i ->
             val f = files[i]
-            if (f.isVideo) Video(f, playing = pager.settledPage == i, first = f.id == first.id) { bar = it } else Photo(f) { bar = !bar }
+            if (f.isVideo && f.id !in removed) Video(f, playing = pager.settledPage == i, first = f.id == first.id) { bar = it } else Photo(f, f.id in removed) { bar = !bar }
         }
         val f = files.getOrNull(pager.currentPage)
         if (bar && f != null) {
@@ -68,8 +72,11 @@ fun Viewer(files: List<FileInfo>, first: FileInfo, close: () -> Unit) {
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 IconButton(close) { Icon(Icons.back.value, "Close", tint = Color.White) }
-                Text(f.name, Modifier.weight(1f).padding(horizontal = 6.dp), Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                IconButton({ save(context, f) }) { Icon(Icons.download.value, "Save file", tint = Color.White) }
+                Column(Modifier.weight(1f).padding(horizontal = 6.dp)) {
+                    Text(f.name, color = Color.White, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    if (f.id in removed) Text("Removed to make space, this is only its preview", color = Color.White.copy(alpha = .75f), fontSize = 13.sp)
+                }
+                if (f.id !in removed) IconButton({ save(context, f) }) { Icon(Icons.download.value, "Save file", tint = Color.White) }
             }
         }
     }
@@ -81,11 +88,11 @@ fun save(context: android.content.Context, f: FileInfo) {
 }
 
 @Composable
-private fun Photo(f: FileInfo, tap: () -> Unit) {
+private fun Photo(f: FileInfo, removed: Boolean, tap: () -> Unit) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
     // Not every phone can show every format. The thumbnail always works.
-    if (failed) return AsyncImage(thumbSource(f), f.name, Modifier.fillMaxSize())
+    if (failed || removed) return AsyncImage(thumbSource(f), f.name, Modifier.fillMaxSize())
     ZoomableAsyncImage(
         ImageRequest.Builder(context).data(fileSource(f))
             .placeholderMemoryCacheKey(if (f.has_thumb) Repo.api.thumb(f) else null)

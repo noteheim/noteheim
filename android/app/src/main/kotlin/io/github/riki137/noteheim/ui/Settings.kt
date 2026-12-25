@@ -13,6 +13,7 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawingPadding
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.relocation.BringIntoViewRequester
 import androidx.compose.foundation.relocation.bringIntoViewRequester
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -31,10 +33,13 @@ import androidx.compose.material3.Checkbox
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -47,7 +52,9 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -59,27 +66,39 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import io.github.riki137.noteheim.Account
 import io.github.riki137.noteheim.Device
 import io.github.riki137.noteheim.Me
+import io.github.riki137.noteheim.Plans
 import io.github.riki137.noteheim.Repo
 import io.github.riki137.noteheim.Share
 import io.github.riki137.noteheim.addPerson as add
 import io.github.riki137.noteheim.changePassword as change
 import io.github.riki137.noteheim.createPairCode
+import io.github.riki137.noteheim.deleteAccount
+import io.github.riki137.noteheim.formatSize
+import io.github.riki137.noteheim.formatSpace
+import io.github.riki137.noteheim.getAccount
+import io.github.riki137.noteheim.getPlans
 import io.github.riki137.noteheim.listShares
+import io.github.riki137.noteheim.manage
 import io.github.riki137.noteheim.revokeShare
+import io.github.riki137.noteheim.setFull
 import io.nayuki.qrcodegen.QrCode
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
+import java.text.DateFormat
 
-private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), People("People"), Person("Add person"), Password("Change password") }
+private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), People("People"), Person("Add person"), Password("Change password"), Plan("Plan"), Leave("Delete account") }
 
 @Composable
-fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
+fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
     val c = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val uri = LocalUriHandler.current
     val me = Repo.me.value ?: return
     val server = Repo.api.session.url
     var page by remember { mutableStateOf(Page.Menu) }
@@ -94,6 +113,11 @@ fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
     var fresh by remember { mutableStateOf("") }
     var name by remember { mutableStateOf("") }
     var shown by remember { mutableStateOf(false) }
+    val cloud = Repo.api.session.cloud
+    var account by remember { mutableStateOf<Account?>(null) }
+    var plans by remember { mutableStateOf<Plans?>(null) }
+    // Changes when a plan was bought or changed in another window.
+    val now by Repo.me.collectAsState()
 
     suspend fun attempt(f: suspend () -> Unit) {
         val from = page
@@ -116,6 +140,14 @@ fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
     suspend fun load() {
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
         if (page == Page.Links) links = listShares().map { it to (Repo.file(it.message_id, it.file_id)?.name ?: "A file that isn't on this phone yet") }
+        if (page == Page.Plan) {
+            account = getAccount()
+            plans = try {
+                getPlans() // only for the names and prices
+            } catch (e: IOException) {
+                null
+            }
+        }
         if (page == Page.People) people = Repo.api.call("GET", "/api/users")
     }
     fun go(to: Page) {
@@ -130,6 +162,7 @@ fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
     fun back() = when (page) {
         Page.Menu -> close()
         Page.Person -> go(Page.People)
+        Page.Leave -> go(Page.Plan)
         else -> go(Page.Menu)
     }
     fun changePassword() = run {
@@ -151,6 +184,15 @@ fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
         }
         if (Repo.outbox.value.isEmpty()) out()
         else ask = Question("Some messages haven't been saved to the server yet and will be lost. Sign out anyway?", "Sign out", out)
+    }
+
+    LaunchedEffect(now?.plan) { if (page == Page.Plan) attempt(::load) }
+    fun leave() = run {
+        deleteAccount(old)
+        close()
+        signedOut()
+        Repo.leave()
+        say(context, "Your account and everything in it was deleted")
     }
 
     // The code disappears when it expires, or as soon as the other device has used it.
@@ -190,13 +232,11 @@ fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
     @Composable
     fun NewPassword(label: String, go: () -> Unit) {
         Field("$label, at least 8 characters", fresh, KeyboardType.Password, ImeAction.Go, type = ContentType.NewPassword, shown = shown, go = go) { fresh = it }
-        Row(Modifier.toggleable(shown, role = Role.Checkbox) { shown = it }.heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
-            Checkbox(shown, null)
-            Text("Show password", color = c.ink)
-        }
+        ShowPassword(shown) { shown = it }
     }
 
-    Column(Modifier.fillMaxSize().background(c.bar).safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
+    // The empty input handler keeps taps from reaching the chat behind.
+    Column(Modifier.fillMaxSize().background(c.bar).pointerInput(Unit) {}.safeDrawingPadding(), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
             IconButton(::back) { Icon(Icons.back.value, "Back") }
             Text(page.title, Modifier.padding(start = 6.dp).semantics { heading() }, c.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -207,7 +247,7 @@ fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
                 when (page) {
                     Page.Menu -> if (Repo.local) {
                         Section("Your notes are only on this phone") {
-                            Quiet("If you lose it, they are gone. With your own server they are also on your other devices, encrypted on the way and on the server.")
+                            Quiet("If you lose it, they are gone. With an account they are also on your other devices, encrypted so that only you can read them.")
                             Primary("Set up sync") {
                                 close()
                                 setUpSync()
@@ -222,6 +262,7 @@ fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
                         }
                     } else {
                         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { Quiet("Signed in to $server as ${me.name}") }
+                        if (cloud) Item("Plan", "Your space, and what happens when it's full") { go(Page.Plan) }
                         Item("Devices", "Add another device, or sign one out") { go(Page.Devices) }
                         Item("Public links", "Files you shared, and revoking them") { go(Page.Links) }
                         if (me.is_admin) Item("People", "Who can use this server") { go(Page.People) }
@@ -307,6 +348,55 @@ fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
                         Problem()
                     }
 
+                    Page.Plan -> {
+                        val a = account
+                        if (a == null) Section {
+                            Problem()
+                            Waiting()
+                        } else {
+                            val plan = plans?.find(a.plan)
+                            val more = plans?.after(a.plan)
+                            Section(if (plan == null) a.plan else if (a.plan == "free") plan.name else "${plan.name}, ${plan.price}") {
+                                LinearProgressIndicator({ (a.used.toFloat() / a.space).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(8.dp), if (a.used > a.space * .9) c.danger else Marigold, c.field, drawStopIndicator = {})
+                                if (a.used > a.space * .9 && more != null) Quiet("You've used ${formatSpace(a.used)} of ${formatSpace(a.space)}. ${more.name} gives you ${more.space} for ${more.price}.")
+                                else Quiet("${formatSize(a.used)} of ${formatSpace(a.space)} used")
+                                if (a.grace != null) Text("Your plan has ended. You can read and download everything until ${longDate(a.grace)}. Then the oldest files are deleted until the rest fits, and your notes stay.", color = c.danger, fontSize = 15.sp)
+                                else if (a.until != null) Quiet("${if (a.renews) "Renews" else "Ends"} on ${longDate(a.until)}")
+                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                    if (a.plan != "power") Primary("Get more space") { ui.plans = "" } else Secondary("See plans") { ui.plans = "" }
+                                    if (a.paid) Secondary("Manage payments", busy) { run { manage()?.let(uri::openUri) } }
+                                }
+                                Problem()
+                            }
+                            HorizontalDivider(color = c.staff)
+                            Section("When your space is full") {
+                                for ((value, label) in listOf("ask" to "Ask me", "always" to "Delete the oldest files")) {
+                                    Row(
+                                        Modifier.fillMaxWidth().selectable(a.full == value, !busy, Role.RadioButton) {
+                                            run {
+                                                setFull(value)
+                                                account = a.copy(full = value)
+                                            }
+                                        }.heightIn(min = 48.dp),
+                                        Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
+                                    ) {
+                                        RadioButton(a.full == value, null)
+                                        Text(label, color = c.ink)
+                                    }
+                                }
+                                Quiet(if (a.full == "always") "Your notes stay, with small previews of the files. Deleted files can't be brought back." else "New files wait on your device until you decide.")
+                            }
+                            Item("Delete account") { go(Page.Leave) }
+                        }
+                    }
+
+                    Page.Leave -> Section {
+                        Quiet("This deletes all your notes and files from Noteheim and from this phone, and signs out your other devices.${if (account?.paid == true) " Your plan is cancelled too." else ""} It can't be undone.")
+                        Field("Password", old, KeyboardType.Password, ImeAction.Done, type = ContentType.Password, focus = true) { old = it }
+                        TextButton(::leave, enabled = !busy && old.isNotEmpty()) { Text("Delete my account", color = c.danger, fontSize = 16.sp) }
+                        Problem()
+                    }
+
                     Page.Password -> Section {
                         val ready = old.isNotEmpty() && fresh.length >= 8
                         Field("Current password", old, KeyboardType.Password, ImeAction.Next, type = ContentType.Password, focus = true) { old = it }
@@ -335,7 +425,7 @@ private fun Item(title: String, detail: String? = null, click: () -> Unit) {
     }
 }
 
-private fun seen(at: Long): String {
+fun seen(at: Long): String {
     val now = System.currentTimeMillis()
     if (now - at < DateUtils.MINUTE_IN_MILLIS) return "just now"
     return DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS).toString()
@@ -363,11 +453,20 @@ private fun Section(title: String? = null, content: @Composable ColumnScope.() -
         content()
     }
 
-@Composable
-private fun Quiet(text: String) = Text(text, color = LocalPalette.current.quiet, fontSize = 15.sp)
+private fun longDate(at: Long) = DateFormat.getDateInstance(DateFormat.LONG).format(at)
 
 @Composable
-private fun Secondary(label: String, disabled: Boolean = false, click: () -> Unit) = Button(
+fun ShowPassword(shown: Boolean, change: (Boolean) -> Unit) =
+    Row(Modifier.toggleable(shown, role = Role.Checkbox, onValueChange = change).heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Checkbox(shown, null)
+        Text("Show password", color = LocalPalette.current.ink)
+    }
+
+@Composable
+fun Quiet(text: String) = Text(text, color = LocalPalette.current.quiet, fontSize = 15.sp)
+
+@Composable
+fun Secondary(label: String, disabled: Boolean = false, click: () -> Unit) = Button(
     click,
     enabled = !disabled,
     shape = RoundedCornerShape(12.dp),
@@ -376,7 +475,7 @@ private fun Secondary(label: String, disabled: Boolean = false, click: () -> Uni
 ) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.Normal) }
 
 @Composable
-private fun Entry(title: String, detail: String?, action: String?, busy: Boolean, run: () -> Unit) {
+fun Entry(title: String, detail: String?, action: String?, busy: Boolean, run: () -> Unit) {
     val c = LocalPalette.current
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {

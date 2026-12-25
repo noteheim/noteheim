@@ -1,6 +1,6 @@
 import { expect, type Browser, type BrowserContext, type Page } from "@playwright/test";
 import { rmSync } from "node:fs";
-import { Server, test } from "./server";
+import { CLOUD, Server, test } from "./server";
 
 const note = (p: Page) => p.getByLabel("Note", { exact: true });
 const bubbles = (p: Page) => p.locator("article");
@@ -28,13 +28,12 @@ async function open(context: BrowserContext, server: Server, before?: string) {
 }
 async function start(browser: Browser, server: Server) {
   const page = await open(await browser.newContext(), server);
-  await page.getByRole("button", { name: "Start without a server" }).click();
+  await page.getByRole("button", { name: "Use without an account" }).click();
   await note(page).waitFor();
   return page;
 }
 async function connect(page: Page, server: Server) {
-  await page.getByLabel("Server address").fill(server.url);
-  await page.getByRole("button", { name: "Continue" }).click();
+  await server.connect(page);
   await server.signIn(page);
 }
 async function setUpSync(page: Page, server: Server) {
@@ -71,7 +70,7 @@ test("the desktop app works without a server and moves everything to one later",
   const requests: string[] = [];
   app.on("request", (r) => /\/(api|files|thumbs)\//.test(r.url()) && requests.push(r.url()));
   await app.clock.setFixedTime(new Date("2026-03-04T10:00"));
-  await app.getByRole("button", { name: "Start without a server" }).click();
+  await app.getByRole("button", { name: "Use without an account" }).click();
   await write(app, "first");
   await write(app, "secnd");
   await write(app, "third");
@@ -181,14 +180,15 @@ test("a server that can't keep the dates doesn't get the notes", async ({ server
   });
   await app.getByRole("button", { name: "Settings" }).click();
   await app.getByRole("button", { name: "Set up sync" }).click();
-  await app.getByLabel("Server address").fill(server.url);
-  await app.getByRole("button", { name: "Continue" }).click();
+  await server.connect(app);
   await expect(app.getByRole("alert")).toContainText("Update the server first");
+  await app.getByRole("button", { name: "Back", exact: true }).click();
   await app.getByRole("button", { name: "Back to my notes" }).click();
   await expect(saved(app)).toHaveCount(1);
 });
 
 test("notes go to another server only from a device without one", async ({ server, browser }) => {
+  test.skip(!!CLOUD, "there is only one cloud");
   const app = await start(browser, server);
   await write(app, "deleted before signing in");
   await expect(saved(app)).toHaveCount(1);

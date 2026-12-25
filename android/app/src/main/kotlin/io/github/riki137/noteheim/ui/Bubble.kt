@@ -78,6 +78,7 @@ import java.util.Date
 import kotlin.math.ceil
 import kotlin.math.max
 
+private const val REMOVED = "Removed to make space"
 private val noteShape = RoundedCornerShape(14.dp, 14.dp, 4.dp, 14.dp)
 
 class BubbleActions(
@@ -85,11 +86,12 @@ class BubbleActions(
     val press: (FileInfo?) -> Unit,
     val openFile: (FileInfo) -> Unit,
     val saveFile: (FileInfo) -> Unit,
+    val plans: () -> Unit,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, selecting: Boolean, highlighted: Boolean, actions: BubbleActions) {
+fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<String>, selecting: Boolean, highlighted: Boolean, actions: BubbleActions) {
     val c = LocalPalette.current
     val visuals = remember(m.files) { m.files.filter { it.isVisual } }
     val others = remember(m.files) { m.files.filterNot { it.isVisual } }
@@ -123,11 +125,11 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, selecting: Boolean
                     .then(if (selecting) Modifier else Modifier.press(null)),
             ) {
                 Column {
-                    if (visuals.isNotEmpty()) Album(visuals, progress) { f -> Modifier.press(f) }
+                    if (visuals.isNotEmpty()) Album(visuals, progress, removed) { f -> Modifier.press(f) }
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
                         Column((if (visuals.isEmpty()) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(horizontal = 11.dp, vertical = 7.dp)) {
-                            for (f in others) FileCard(f, op == null, progress[f.id], Modifier.press(f)) { actions.saveFile(f) }
+                            for (f in others) FileCard(f, op == null, progress[f.id], f.id in removed, Modifier.press(f)) { actions.saveFile(f) }
                             val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
                             val link = remember(m) { if (m.preview?.title.isNullOrEmpty()) null else onlyLink(m.body) }
                             if (big) {
@@ -152,7 +154,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, selecting: Boolean
                             }
                             if (op?.error != null) {
                                 Text(op.error, color = c.danger, fontSize = 14.sp)
-                                TextButton({ Repo.retry(m.id) }) { Text("Try again", color = c.danger, fontWeight = FontWeight.SemiBold) }
+                                Row { Again(op, c.danger, actions) }
                             }
                         }
                     }
@@ -160,12 +162,22 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, selecting: Boolean
                 if (bare) {
                     Column(Modifier.align(Alignment.BottomEnd).padding(8.dp)) {
                         Stamp(m, op, Color.White, Scrim)
-                        if (op?.error != null) TextButton({ Repo.retry(m.id) }) { Text("Try again", color = Color.White) }
+                        if (op?.error != null) Row { Again(op, Color.White, actions) }
                     }
                 }
             }
         }
     }
+}
+
+/** What can be done about a note that was refused. */
+@Composable
+private fun Again(op: Op, color: Color, actions: BubbleActions) {
+    @Composable
+    fun Do(label: String, click: () -> Unit) = TextButton(click) { Text(label, color = color, fontWeight = FontWeight.SemiBold) }
+    if (op.need > 0) return Do("Make space") { Repo.full.value = true }
+    Do("Try again") { Repo.retry(op.id) }
+    if (op.big) Do("See plans", actions.plans)
 }
 
 @Composable
@@ -271,21 +283,21 @@ private fun ratio(f: FileInfo) = (f.width!!.toFloat() / f.height!!).coerceIn(.6f
 private fun pictureWidth(f: FileInfo, limit: Dp) = minOf(limit, 420.dp, 460.dp * ratio(f)).coerceAtMost(max(220, f.width!!).dp)
 
 @Composable
-private fun Album(files: List<FileInfo>, progress: Map<String, Float>, press: @Composable (FileInfo) -> Modifier) {
-    if (files.size == 1) return Picture(files[0], progress[files[0].id], press(files[0]).fillMaxWidth().aspectRatio(ratio(files[0])))
+private fun Album(files: List<FileInfo>, progress: Map<String, Float>, removed: Set<String>, press: @Composable (FileInfo) -> Modifier) {
+    if (files.size == 1) return Picture(files[0], progress[files[0].id], files[0].id in removed, press(files[0]).fillMaxWidth().aspectRatio(ratio(files[0])))
     val odd = files.size % 2
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (odd == 1) Picture(files[0], progress[files[0].id], press(files[0]).fillMaxWidth().aspectRatio(2f))
+        if (odd == 1) Picture(files[0], progress[files[0].id], files[0].id in removed, press(files[0]).fillMaxWidth().aspectRatio(2f))
         for (pair in files.drop(odd).chunked(2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (f in pair) Picture(f, progress[f.id], press(f).weight(1f).aspectRatio(1f))
+                for (f in pair) Picture(f, progress[f.id], f.id in removed, press(f).weight(1f).aspectRatio(1f))
             }
         }
     }
 }
 
 @Composable
-private fun Picture(f: FileInfo, part: Float?, modifier: Modifier) {
+private fun Picture(f: FileInfo, part: Float?, removed: Boolean, modifier: Modifier) {
     // Until it was sent, the picture comes from this phone. It stays the source afterwards, so nothing flickers.
     val model = remember(f.id) { if (f.has_thumb || f.isVideo) thumbSource(f) else fileSource(f) }
     Box(modifier, Alignment.Center) {
@@ -293,6 +305,8 @@ private fun Picture(f: FileInfo, part: Float?, modifier: Modifier) {
         AsyncImage(model, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (part != null) {
             Box(Modifier.size(50.dp).clip(CircleShape).background(Scrim), Alignment.Center) { Ring(part) }
+        } else if (removed) {
+            Text(REMOVED, Modifier.padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Scrim).padding(horizontal = 10.dp, vertical = 4.dp), Color.White, fontSize = 13.sp)
         } else if (f.isVideo) {
             Box(Modifier.size(50.dp).clip(CircleShape).background(Scrim), Alignment.Center) { Icon(Icons.play.value, "Video", tint = Color.White) }
         }
@@ -313,7 +327,7 @@ private fun Ring(part: Float) = Canvas(Modifier.size(34.dp).graphicsLayer()) {
 }
 
 @Composable
-private fun FileCard(f: FileInfo, sent: Boolean, part: Float?, press: Modifier, save: () -> Unit) {
+private fun FileCard(f: FileInfo, sent: Boolean, part: Float?, removed: Boolean, press: Modifier, save: () -> Unit) {
     val c = LocalPalette.current
     Row(Modifier.width(300.dp).then(press).padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(Marigold), Alignment.Center) {
@@ -322,8 +336,8 @@ private fun FileCard(f: FileInfo, sent: Boolean, part: Float?, press: Modifier, 
         }
         Column(Modifier.weight(1f)) {
             Text(marked(f.name), color = c.ink, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
-            Text(formatSize(f.size), color = c.quietOnNote, fontSize = 13.sp)
+            Text(if (removed) REMOVED else formatSize(f.size), color = c.quietOnNote, fontSize = 13.sp)
         }
-        if (sent) IconButton(save) { Icon(Icons.download.value, "Save ${f.name}", Modifier.size(20.dp), c.quietOnNote) }
+        if (sent && !removed) IconButton(save) { Icon(Icons.download.value, "Save ${f.name}", Modifier.size(20.dp), c.quietOnNote) }
     }
 }

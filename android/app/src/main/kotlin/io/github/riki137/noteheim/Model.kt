@@ -81,13 +81,23 @@ data class Op(
     val moved: Boolean = false,
     /** Set when the server refused it for good. The user decides what happens next. */
     val error: String? = null,
+    /** The cloud has no space for it. This many bytes are needed. */
+    val need: Long = 0,
+    /** A file is too large for the plan. */
+    val big: Boolean = false,
 )
 
 @Serializable enum class Kind { Create, Edit, Remind, Delete }
 
 @Serializable enum class Lane { Text, Upload }
 
-@Serializable data class Me(val id: Long, val name: String, val is_admin: Boolean = false)
+@Serializable data class Me(
+    val id: Long,
+    val name: String,
+    val is_admin: Boolean = false,
+    /** Only in the cloud: free, plus or power. */
+    val plan: String? = null,
+)
 
 /** Whoever uses the app without a server. This phone has the only copy of the notes. */
 val NOBODY = Me(0, "")
@@ -105,16 +115,44 @@ val NOBODY = Me(0, "")
 
 @Serializable data class Page(val messages: List<WireMessage>, val cursor: Long = 0, val more: Boolean = false)
 
-@Serializable data class Batch(val messages: List<WireMessage>, val cursor: Long, val reset: Boolean = false)
+@Serializable data class Batch(
+    /** Null when it's about something else. The rest below comes only from the cloud. */
+    val messages: List<WireMessage>? = null,
+    val cursor: Long = 0,
+    val reset: Boolean = false,
+    /** It waits until it's asked for the rest. */
+    val more: Boolean = false,
+    val limit: Limit? = null,
+    /** Files that were deleted to make space. */
+    val removed: List<String>? = null,
+    val plan: String? = null,
+)
+
+/** Fair use: what there is too much of, how many are left, and when it goes on. */
+@Serializable data class Limit(val kind: String, val left: Long = 0, val until: Long)
+
+/** What the cloud says about a refusal besides the text. The same as in web/src/lib/api.ts. */
+@Serializable data class Refusal(
+    val error: String? = null,
+    val kind: String? = null,
+    val until: Long = 0,
+    val full: Boolean = false,
+    val need: Long = 0,
+    val big: Boolean = false,
+    /** Too many devices. One of them has to be signed out first. */
+    val devices: List<Device>? = null,
+    /** No device with the key has signed in since the password was reset. */
+    val locked: Boolean = false,
+)
 
 /** Whether a browser of this account is woken up by the server, which needs the times of reminders for it. */
 @Serializable data class PushStatus(val on: Boolean = false)
 
 @Serializable data class Received(val received: Long)
 
-@Serializable data class Status(val app: String = "", val id: String? = null, val needs_setup: Boolean = false, val dates: Boolean = false)
+@Serializable data class Status(val app: String = "", val id: String? = null, val needs_setup: Boolean = false, val dates: Boolean = false, val cloud: Boolean = false)
 
-@Serializable data class Device(val id: Long, val device: String, val last_seen: Long, val current: Boolean)
+@Serializable data class Device(val id: Long, val device: String, val last_seen: Long, val current: Boolean = false)
 
 val json = Json {
     ignoreUnknownKeys = true

@@ -73,7 +73,7 @@ fun ShareDialog(f: FileInfo, close: () -> Unit) {
                     Text("Anyone with this link can open the file without signing in, until you revoke it.", color = c.quiet, fontSize = 15.sp)
                 } else if (loaded) {
                     Text("Anyone with the link will be able to open this file without signing in. You can revoke it at any time.", color = c.quiet, fontSize = 15.sp)
-                    Text("It will lead to ${Repo.api.session.url}, so they have to be able to reach that address.", color = c.quiet, fontSize = 15.sp)
+                    if (!Repo.api.session.cloud) Text("It will lead to ${Repo.api.session.url}, so they have to be able to reach that address.", color = c.quiet, fontSize = 15.sp)
                 } else if (failed.isEmpty()) {
                     Text("Loading…", color = c.quiet, fontSize = 15.sp)
                 }

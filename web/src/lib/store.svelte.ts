@@ -12,6 +12,8 @@ class Store {
   /** Fraction uploaded, by file id. */
   progress = $state<Record<string, number>>({});
   online = $state(false);
+  /** Files the cloud has deleted to make space. Their notes are still here. */
+  removed = $state.raw<ReadonlySet<string>>(new Set());
   /** The server wakes up this browser for reminders. */
   push = $state(false);
   /** All of the account's history is on this device. */
@@ -75,11 +77,13 @@ class Store {
   }
 
   async load() {
-    const [messages, ops, complete] = await Promise.all([
+    const [messages, ops, complete, removed] = await Promise.all([
       db.messagesBefore(Infinity, PAGE),
       db.allOps(),
       db.getMeta<boolean>("complete"),
+      db.getMeta<string[]>("removed"),
     ]);
+    this.removed = new Set([...(removed ?? []), ...this.removed]);
     // Files waiting since version 0.1 have no key yet. It has to stay the same for an upload to continue.
     for (const o of ops) {
       if (o.files.every((f) => f.key)) continue;
@@ -121,6 +125,11 @@ class Store {
     this.snapshot();
   }
 
+  markRemoved(files: string[]) {
+    this.removed = new Set([...this.removed, ...files]);
+    void db.setMeta("removed", [...this.removed]);
+  }
+
   private timer = 0;
   snapshot() {
     clearTimeout(this.timer);
@@ -146,6 +155,7 @@ class Store {
   reset() {
     this.messages = [];
     this.complete = this.atStart = false;
+    this.removed = new Set();
     localStorage.removeItem("snapshot");
   }
 }
