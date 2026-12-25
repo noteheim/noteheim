@@ -29,6 +29,8 @@ export interface Plans {
   notes: { title: string; text: string }[];
   small: string;
   links: string;
+  /** Shown instead of the buttons while plans can't be bought. */
+  soon?: string;
 }
 let plans: Promise<Plans> | undefined;
 export const getPlans = () =>

@@ -64,6 +64,7 @@
             <p>{p.note}</p>
             <div class="action">
               {#if p.id === mine}<Icon name="check" size={20} />Your plan
+              {:else if p.id !== "free" && plans.soon}<Icon name="clock" size={20} />{plans.soon}
               {:else if p.id !== "free"}<button onclick={() => get(p.id)} disabled={busy}>{p.button}</button>{/if}
             </div>
             {#each plans.rows as r (r.name)}

@@ -142,7 +142,7 @@ fun PlansDialog(why: String, close: () -> Unit) {
                 if (why == "links") Text(all.links, color = c.ink)
                 // The offers first, the plan they have is only there to compare.
                 all.plans.withIndex().sortedBy { it.value.id == me?.plan }.forEach { (i, p) ->
-                    House(p, all.rows.map { it.name to it.values.getOrElse(i) { "" } }, p.id == me?.plan, busy) { get(p.id) }
+                    House(p, all.rows.map { it.name to it.values.getOrElse(i) { "" } }, p.id == me?.plan, all.soon, busy) { get(p.id) }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (n in all.notes) Text(
@@ -161,7 +161,7 @@ fun PlansDialog(why: String, close: () -> Unit) {
 
 /** The logo's roof over every plan, because what it gives you is space. */
 @Composable
-private fun House(p: Plans.Plan, rows: List<Pair<String, String>>, mine: Boolean, busy: Boolean, get: () -> Unit) {
+private fun House(p: Plans.Plan, rows: List<Pair<String, String>>, mine: Boolean, soon: String, busy: Boolean, get: () -> Unit) {
     val c = LocalPalette.current
     val night = c.bar.luminance() < 0.5f
     val (wall, ink, soft) = when (p.id) {
@@ -192,9 +192,9 @@ private fun House(p: Plans.Plan, rows: List<Pair<String, String>>, mine: Boolean
                 color = ink, fontSize = 42.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.5).sp,
             )
             Text(p.note, Modifier.padding(top = 4.dp, bottom = 14.dp), soft, fontSize = 15.sp, lineHeight = 20.sp)
-            if (mine) Row(Modifier.padding(bottom = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
-                Icon(Icons.check.value, null, Modifier.size(20.dp), ink)
-                Text("Your plan", color = ink, fontWeight = FontWeight.SemiBold)
+            if (mine || p.id != "free" && soon.isNotEmpty()) Row(Modifier.padding(bottom = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
+                Icon((if (mine) Icons.check else Icons.clock).value, null, Modifier.size(20.dp), ink)
+                Text(if (mine) "Your plan" else soon, color = ink, fontWeight = FontWeight.SemiBold)
             } else if (p.id != "free") Button(
                 get, Modifier.fillMaxWidth().padding(bottom = 14.dp).heightIn(min = 48.dp), !busy, RoundedCornerShape(12.dp),
                 if (p.id == "power") ButtonDefaults.buttonColors(Color.White, OnMarigold) else ButtonDefaults.buttonColors(OnMarigold, Color.White),
@@ -320,7 +320,7 @@ fun FullDialog(close: () -> Unit) {
                         }
                     }
                 }
-                plans?.after(a.plan)?.let { next ->
+                plans?.takeIf { it.soon.isEmpty() }?.after(a.plan)?.let { next ->
                     Column(Modifier.clip(shape).background(Marigold)) {
                         Choice(Icons.home.value, next.button, "${next.space} for ${next.price}, and nothing has to go.", busy, marigold = true) {
                             get(next.id)

@@ -221,6 +221,15 @@ test("plans open from what the free one doesn't have @phone", async ({ server, b
   await expect(page.getByText(/Renews on/)).toBeVisible();
 });
 
+test("plans that can't be bought yet have no buttons", async ({ server, browser }) => {
+  const page = await server.device(browser, plain);
+  await page.context().route("**/plans.json", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), soon: "Coming soon" } }));
+  await settings(page, "Plan");
+  await button(page, "Get more space").click();
+  await expect(page.getByText("Coming soon")).toHaveCount(2);
+  await expect(button(page, "Get Plus")).toHaveCount(0);
+});
+
 test("another plan is paid only after a yes to its price @phone", async ({ server, browser }) => {
   const page = await server.device(browser, plain);
   await server.pay("plus");

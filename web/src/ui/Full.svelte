@@ -20,7 +20,7 @@
   const files = waitingFiles();
   const need = files.reduce((n, f) => n + sealedSize(f.size), 0);
   const what = files.length === 1 ? `${files[0].name} didn't fit. It's` : `${files.length} files didn't fit. They're`;
-  const next = $derived(plans && account && nextPlan(plans, account.plan));
+  const next = $derived(plans && !plans.soon && account ? nextPlan(plans, account.plan) : undefined);
 
   async function run(f: () => Promise<unknown>) {
     if (busy) return;
