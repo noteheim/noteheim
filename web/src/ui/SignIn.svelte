@@ -167,7 +167,7 @@
       </ul>
       <button class="link" type="button" onclick={() => go(pairing ? "welcome" : "account")} disabled={busy}>Back</button>
     {:else if pairing}
-      <h1>Noteheim</h1>
+      <h1 class="name">Noteheim</h1>
       <p>Sign in on this device?</p>
       {#if android}
         <a class="primary" href="intent://pair?server={encodeURIComponent(location.origin)}&code={pairing}#Intent;scheme=noteheim;package=com.noteheim.app;end">Open the Android app</a>
@@ -176,7 +176,7 @@
         <button class="primary" type="button" onclick={pair} disabled={busy}>Sign in</button>
       {/if}
     {:else if step === "welcome"}
-      <h1 class="name">Noteheim</h1>
+      <h1 class="name big">Noteheim</h1>
       <p class="about">End-to-end encrypted notes on all your devices</p>
       {#if store.local}<p>The notes on this device will be added to your account.</p>{/if}
       <button class="primary" type="button" onclick={() => useCloud(() => ((goal = "signup"), go("email")))} disabled={busy}>Create free account</button>
@@ -190,14 +190,13 @@
         {/if}
       </div>
     {:else if step === "server"}
-      <h1>Noteheim</h1>
-      {#if !isDesktop}<p>Your server has its own web app, which opens next.{#if store.local}&nbsp;The notes you have here stay in this browser and don't move there.{/if}</p>
-      {:else if store.local}<p>The notes on this device will be added to your account on the server.</p>{/if}
+      <h1 class="name">Noteheim</h1>
+      {#if store.local}<p>{isDesktop ? "The notes on this device will be added to your account on the server." : "The notes you have here stay in this browser and don't move to your server."}</p>{/if}
       <label>Server address <input class="field" bind:value={url} placeholder="notes.example.com" autocapitalize="off" spellcheck="false" required /></label>
       <button class="primary" disabled={busy}>Continue</button>
       <button class="link" type="button" onclick={() => go("welcome")} disabled={busy}>Back</button>
     {:else if step === "account"}
-      <h1>{setup ? "Create your account" : cloud ? "Sign in" : "Noteheim"}</h1>
+      <h1 class={{ name: !setup && !cloud }}>{setup ? "Create your account" : cloud ? "Sign in" : "Noteheim"}</h1>
       {#if setup}<p>This is the first account on this server. You can add more people later in Settings.</p>{/if}
       {#if cloud}
         {@render email()}
@@ -273,7 +272,7 @@
   li button { flex: none; }
   small { display: block; font-size: 13px; color: var(--quiet); }
   .error { color: var(--danger); }
-  .name { font-size: 40px; line-height: 1.1; letter-spacing: -0.03em; }
+  .big { font-size: 40px; line-height: 1.1; letter-spacing: -0.03em; }
   .about { text-wrap: balance; }
   .brand { display: none; }
   @media (min-width: 900px) {
@@ -281,6 +280,7 @@
     .branded form { width: min(100% - 96px, clamp(420px, 27vw, 620px)); padding: 48px 0; gap: 1.1em; font-size: clamp(18px, 1.15vw, 26px); }
     .branded form > img { display: none; }
     .branded h1 { font-size: 1.9em; }
+    /* The name is on the yellow side already. */
     .branded .name { position: absolute; clip-path: inset(50%); }
     .branded .about { margin-bottom: 0.4em; font-size: 1.6em; line-height: 1.25; color: var(--ink); }
     .branded label { font-size: 0.9em; }
