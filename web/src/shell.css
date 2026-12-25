@@ -56,7 +56,7 @@
   & #app > header { border-bottom: 1px solid var(--line); }
   & #app > header.titlebar { border: 0; }
   & #app > header h1 { padding: 0; font-size: 15px; font-weight: 600; gap: 8px; }
-  & #app > header h1 img { display: none; }
+  & #app > header h1 img { width: 24px; height: 24px; }
   & #app > header h1 small { font-size: 11px; }
   & #app > header .field { height: 32px; padding: 0 12px; border-radius: 16px; }
   &.backdrop #app > header :is(h1, .icon-button) { opacity: 0.5; }
@@ -153,13 +153,10 @@
 
   & #app > header { box-shadow: 0 1px var(--line); }
   & #app > header.titlebar { box-shadow: none; }
-  & #app > header .column { position: relative; min-height: 46px; padding: 6px 7px; gap: 6px; justify-content: flex-end; }
-  & #app > header .left { margin-right: auto; }
-  /* In the middle of the window, however many buttons are on each side. */
+  & #app > header .column { min-height: 46px; padding: 6px 7px; gap: 6px; }
   & #app > header h1 {
-    position: absolute; inset: 0 128px; padding: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 0;
-    font-size: inherit; font-weight: 700; line-height: 1.2; white-space: nowrap; pointer-events: none;
-    & img { display: none; }
+    padding: 0 0 0 6px; gap: 8px; font-size: inherit; font-weight: 700; white-space: nowrap;
+    & img { width: 24px; height: 24px; }
     & small { font-size: 9pt; }
   }
   &.backdrop #app > header .column > * { opacity: 0.5; transition: opacity 200ms ease-out; }

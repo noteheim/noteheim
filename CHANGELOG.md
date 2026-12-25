@@ -10,8 +10,8 @@
 - the Android app syncs in the background a few times an hour
 
 ### Changed
-- the macOS app looks like a Mac app, with the window buttons in its own toolbar and the system's font sizes, menus and dialogs
-- the Linux app looks like a GNOME app (libadwaita 1.10), with its own header bar, rounded corners and the window buttons where your desktop has them
+- the macOS app looks like a Mac app, with the window buttons and the logo in its own toolbar and the system's font sizes, menus and dialogs
+- the Linux app looks like a GNOME app (libadwaita 1.10), with the logo in its own header bar, rounded corners and the window buttons where your desktop has them
 
 ## [0.1.0] - 2026-12-24
 
