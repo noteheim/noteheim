@@ -354,7 +354,9 @@ object Repo {
     suspend fun signedIn(session: Session) {
         val before = me.value
         // Another account must never see, or send, what the previous one left on this device.
-        if (before != null && before.id != session.me!!.id) forget()
+        // The id alone doesn't say it, every server has an account number 1.
+        val key = api.session.key
+        if (before != null && (before.id != session.me!!.id || key.isNotEmpty() && key != session.key)) forget()
         api.session = session
         me.value = session.me
         start()

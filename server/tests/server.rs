@@ -343,6 +343,54 @@ fn signing_in() {
 }
 
 #[test]
+fn a_stolen_session_ends_when_it_is_revoked() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let claim = |code: &Value| me.call("POST", "/api/pair/claim", json!({ "code": code, "native": true })).0;
+    let sessions = || me.call("GET", "/api/sessions", Value::Null).1.as_array().unwrap().clone();
+
+    // A code it made before can't bring it back.
+    let thief = server.client("/api/login", "me");
+    let code = thief.call("POST", "/api/pair", json!({ "key": "k" })).1["code"].clone();
+    let id = sessions().iter().find(|s| s["current"] == false).unwrap()["id"].as_i64().unwrap();
+    assert_eq!(me.call("DELETE", &format!("/api/sessions/{id}"), Value::Null).0, 204);
+    assert_eq!(claim(&code), 410);
+    let code = me.call("POST", "/api/pair", json!({ "key": "k" })).1["code"].clone();
+    assert_eq!(claim(&code), 200);
+
+    // The next session doesn't get its id, and with it the event stream that is still open.
+    server.client("/api/login", "me");
+    let ids: Vec<i64> = sessions().iter().map(|s| s["id"].as_i64().unwrap()).collect();
+    assert!(ids.len() == 3 && !ids.contains(&id) && ids.iter().all(|i| (1 << 20..1 << 53).contains(i)), "{ids:?}");
+
+    // It can't guess the password either.
+    let guess = |n: u32| me.call("POST", "/api/password", json!({ "old": auth(&n.to_string()), "new": auth("x"), "key": "k" })).0;
+    assert_eq!((0..6).map(guess).collect::<Vec<_>>(), [400, 400, 400, 400, 400, 429]);
+}
+
+#[test]
+fn strangers_cannot_fill_the_memory_or_lock_others_out() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let login = |name: &str, password: &str| me.call("POST", "/api/login", json!({ "name": name, "auth": auth(password), "native": true })).0;
+    assert_eq!(login(&"x".repeat(65), "password1"), 400);
+    let big = ureq::post(&format!("{}/api/login", me.base)).send_json(json!({ "name": "x".repeat(100_000), "auth": auth("password1") }));
+    assert!(matches!(big, Err(ureq::Error::Status(413, _))));
+    std::thread::scope(|s| {
+        for t in 0..8 {
+            s.spawn(move || (0..140).for_each(|i| assert_eq!(login(&format!("{t}-{i}"), "password1"), 401)));
+        }
+    });
+    // Everyone can still sign in, and guessing is still limited.
+    assert_eq!(login("me", "password1"), 200);
+    assert_eq!((0..6).map(|_| login("me", "wrong")).collect::<Vec<_>>(), [401, 401, 401, 401, 401, 429]);
+    // Notes may be larger than what strangers can send.
+    assert_eq!(me.call("PUT", &format!("/api/messages/{}", uuid()), json!({ "data": "x".repeat(3_000_000) })).0, 200);
+    let file = me.upload(b"x");
+    assert_eq!(me.req("PUT", &format!("/api/files/{file}/thumb")).send_bytes(&[1; 500_000]).unwrap().status(), 204);
+}
+
+#[test]
 fn an_interrupted_upload_resumes() {
     let server = Server::start();
     let me = server.client("/api/setup", "me");

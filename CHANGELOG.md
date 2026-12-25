@@ -12,6 +12,14 @@
 ### Changed
 - the macOS app looks like a Mac app, with the window buttons and the logo in its own toolbar and the system's font sizes, menus and dialogs
 - the Linux app looks like a GNOME app (libadwaita 1.10), with the logo in its own header bar, rounded corners and the window buttons where your desktop has them
+- `compose.yaml` runs the container read-only and without privileges, copy `read_only`, `cap_drop` and `security_opt` to yours
+
+### Security
+Updating the server and the apps is recommended.
+- stricter limits on requests and sign-ins, also for the current password in "Change password"
+- signing out a device cancels its sign-in codes too, and `noteheim passwd` closes its open connections
+- desktop apps open PDFs, text, web pages, pictures, video and sound, other files are saved
+- signing in to a different server always starts clean
 
 ## [0.1.0] - 2026-12-24
 

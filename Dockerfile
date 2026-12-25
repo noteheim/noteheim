@@ -13,7 +13,7 @@ COPY server ./
 COPY --from=web /web/dist /src/web/dist
 RUN --mount=type=cache,target=/usr/local/cargo/registry \
     --mount=type=cache,target=/src/server/target \
-    cargo build --release --locked && cp target/release/noteheim /noteheim && mkdir /empty
+    cargo build --release --locked && cp target/release/noteheim /noteheim && mkdir -m 700 /empty
 
 FROM scratch
 LABEL org.opencontainers.image.source=https://github.com/riki137/noteheim

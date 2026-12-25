@@ -71,7 +71,7 @@ async function accountKey(s: Session, wrap: Uint8Array) {
   const mine = store.me?.id === s.user.id ? key : "";
   if (s.key && !(mine && (await fits(mine))))
     throw new ApiError(0, "The password was reset on the server, but your notes are still locked with the old one. Sign in first on a device where you used Noteheim before, then here.");
-  const k = mine || newKey();
+  const k = s.key ? mine : newKey(); // never one from an account on another server
   await api("PUT", "/api/key", { key: wrapKey(wrap, k), replaces: s.key, old_notes_key: s.key ? null : oldNotesKey(k) });
   return k;
 }

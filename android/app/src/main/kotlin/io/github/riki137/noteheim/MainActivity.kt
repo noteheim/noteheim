@@ -81,7 +81,8 @@ class MainActivity : ComponentActivity() {
         val text = intent.getCharSequenceExtra(Intent.EXTRA_TEXT)
         if (!text.isNullOrBlank()) ui.append(text.toString())
         // Another app must not be able to make us read, and upload, our own private files.
-        val foreign = files.filter { it.scheme == "content" && it.authority != "$packageName.files" }
+        // The host and not the authority, which may have a user's number in front: 0@io.github...
+        val foreign = files.filter { it.scheme == "content" && it.host != "$packageName.files" }
         ui.add(applicationContext, foreign)
     }
 }
