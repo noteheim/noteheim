@@ -1,0 +1,6 @@
+[noteheim]
+name=Noteheim
+baseurl=https://noteheim.github.io/noteheim/rpm
+enabled=1
+gpgcheck=1
+gpgkey=file:///usr/share/keyrings/noteheim.asc

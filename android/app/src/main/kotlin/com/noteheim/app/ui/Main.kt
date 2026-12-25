@@ -30,6 +30,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
@@ -41,6 +42,7 @@ import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.TextFieldState
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -48,6 +50,7 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
@@ -93,6 +96,7 @@ import com.noteheim.app.FileInfo
 import com.noteheim.app.Kind
 import com.noteheim.app.Message
 import com.noteheim.app.Repo
+import com.noteheim.app.Updates
 import com.noteheim.app.openFile
 import com.noteheim.app.overlay
 import java.io.IOException
@@ -117,6 +121,8 @@ fun Main(ui: Ui) {
     val outbox by Repo.outbox.collectAsState()
     val online by Repo.online.collectAsState()
     val complete by Repo.complete.collectAsState()
+    val update by Updates.found.collectAsState()
+    val updating by Updates.busy.collectAsState()
     // Newest first, because the list is laid out from the bottom.
     val messages = remember(stored, outbox) { overlay(stored, outbox).asReversed() }
     // Not saved: opening the app always starts at the newest message.
@@ -310,6 +316,18 @@ fun Main(ui: Ui) {
                 Box(Modifier.padding(start = 10.dp)) { Logo(30.dp) }
                 Title("Noteheim", Modifier.padding(start = 10.dp))
                 Box(Modifier.weight(1f).padding(start = 10.dp)) { if (!online && !Repo.local) Connecting() }
+                if (update != null) TextButton({
+                    scope.launch {
+                        try {
+                            Updates.install(context.applicationContext)
+                        } catch (_: IOException) {
+                            say(context, "The update couldn't be downloaded. Please try again later.")
+                        }
+                    }
+                }, enabled = !updating) {
+                    if (updating) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(14.dp), color = c.quiet, strokeWidth = 2.dp)
+                    Text(if (updating) "Updating…" else "Update", color = if (updating) c.quiet else c.link, fontWeight = FontWeight.SemiBold)
+                }
                 IconButton({ searching = true }) { Icon(Icons.search.value, "Search") }
                 IconButton({ ui.settings = true }) { Icon(Icons.settings.value, "Settings") }
             }

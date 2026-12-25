@@ -244,3 +244,27 @@ export async function sharedContent() {
   }
   return { text, files };
 }
+
+/* ---------- Updates of the desktop app ---------- */
+
+/** Null when they are turned off with NOTEHEIM_UPDATES, so the switch can't change it. */
+export const updates = (): Promise<boolean | null> => invoke("updates").catch(() => null);
+
+export async function checkForUpdate() {
+  const version: string | null = await invoke("check_update").catch(() => null);
+  if (version && (await updates())) ui.update = version;
+}
+
+export async function setUpdates(on: boolean) {
+  await invoke("set_updates", { on });
+  ui.update = "";
+  if (on) void checkForUpdate();
+}
+
+/** The app starts again as the new version. */
+export async function installUpdate() {
+  if (ui.updating) return;
+  ui.updating = true;
+  await invoke("install_update").catch(() => ui.say("The update couldn't be installed. Please try again later."));
+  ui.updating = false;
+}

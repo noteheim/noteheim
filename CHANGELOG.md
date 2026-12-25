@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.2.0] - 2026-12-25
+
 ### Added
 - Noteheim Cloud - an account at app.noteheim.com for people without their own server, 1 GB is free. "Create free account" is on the first screen of the apps, "Use my own server" is below it
 - when the space in the cloud is full, new files wait on the device until you choose what to do. Settings, Plan shows how much is left
@@ -12,6 +14,9 @@
 - the Android app rings even when it's closed, the Windows and macOS apps while they run hidden
 - "Reminders when Noteheim is closed" in the Settings of a browser or an iPhone web app wakes it up with Web Push. It's off by default, because the server has to know the times of your reminders for it, but never what the notes say
 - the Android app syncs in the background a few times an hour
+- the server updates itself once a day, the desktop and Android apps show an "Update" button. Update this one by hand, the next ones come by themselves
+- repositories for apt, dnf and Flatpak. The `.deb`, `.rpm` and `.flatpak` add them by themselves, so on Linux the app updates together with the system
+- update checks send anonymous stats. To stop them, turn off update checks: "Check for updates" in Settings of the apps, `NOTEHEIM_UPDATES=off` on servers and computers
 
 ### Changed
 - the project moved to github.com/noteheim/noteheim. Servers have to change `image` in `compose.yaml` to `ghcr.io/noteheim/noteheim:latest`, the old image gets no more updates

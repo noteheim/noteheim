@@ -4,6 +4,7 @@ mod files;
 mod push;
 mod seal;
 mod sync;
+mod update;
 
 use axum::{
     extract::DefaultBodyLimit,
@@ -187,6 +188,9 @@ fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();
     let port = env("NOTEHEIM_PORT").unwrap_or_else(|| "8080".into());
     let dir = PathBuf::from(env("NOTEHEIM_DATA").unwrap_or_else(|| "/data".into()));
+    if args != ["health"] {
+        update::resume(&dir, args.is_empty());
+    }
     let result = match args.iter().map(String::as_str).collect::<Vec<_>>()[..] {
         [] => tokio::runtime::Builder::new_current_thread()
             .enable_all()
@@ -231,12 +235,14 @@ async fn serve(dir: PathBuf, port: &str) -> Result<()> {
         }
     });
     tokio::spawn(app.clone().push_reminders());
+    tokio::spawn(app.clone().update());
     // Dual-stack where the host has IPv6, IPv4 otherwise.
     let listener = match tokio::net::TcpListener::bind(format!("[::]:{port}")).await {
         Ok(l) => l,
         Err(_) => tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?,
     };
     println!("Noteheim {} is listening on port {port}", env!("CARGO_PKG_VERSION"));
+    update::started(&app.dir);
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
         _ = accept(listener, router(app.clone())) => {}

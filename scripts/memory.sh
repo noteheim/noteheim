@@ -5,7 +5,7 @@ set -eu
 image=$1 size=${2:-1024} name=noteheim-memory-$$
 tmp=$(mktemp -d)
 trap 'docker rm -fv $name >/dev/null; wait; rm -rf "$tmp"' EXIT
-docker run -d --name $name -p 127.0.0.1::8080 "$image" >/dev/null
+docker run -d --name $name -e NOTEHEIM_UPDATES=off -p 127.0.0.1::8080 "$image" >/dev/null
 url=http://$(docker port $name 8080 | head -1)
 json='Content-Type: application/json'
 for _ in $(seq 50); do curl -fs "$url/api/status" >/dev/null && break; sleep 0.1; done

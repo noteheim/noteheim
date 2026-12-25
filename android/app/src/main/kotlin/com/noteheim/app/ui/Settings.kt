@@ -72,6 +72,7 @@ import com.noteheim.app.Me
 import com.noteheim.app.Plans
 import com.noteheim.app.Repo
 import com.noteheim.app.Share
+import com.noteheim.app.Updates
 import com.noteheim.app.addPerson as add
 import com.noteheim.app.changePassword as change
 import com.noteheim.app.createPairCode
@@ -253,6 +254,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                                 setUpSync()
                             }
                         }
+                        UpdateSwitch()
                         Item("Delete all notes on this phone") {
                             ask = Question("Delete all notes and files on this phone? There is no other copy of them.", "Delete all") {
                                 close()
@@ -267,6 +269,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Item("Public links", "Files you shared, and revoking them") { go(Page.Links) }
                         if (me.is_admin) Item("People", "Who can use this server") { go(Page.People) }
                         Item("Change password", "Signs out your other devices") { go(Page.Password) }
+                        UpdateSwitch()
                         Item("Sign out", click = ::signOut)
                     }
 
@@ -422,6 +425,23 @@ private fun Item(title: String, detail: String? = null, click: () -> Unit) {
             if (detail != null) Text(detail, color = c.quiet, fontSize = 13.sp)
         }
         if (detail != null) Icon(Icons.next.value, null, Modifier.size(20.dp), c.quiet)
+    }
+}
+
+@Composable
+private fun UpdateSwitch() {
+    val c = LocalPalette.current
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    if (!remember { Updates.possible(context) }) return
+    var on by remember { mutableStateOf(Updates.on(context)) }
+    HorizontalDivider(color = c.staff)
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) { on = it; scope.launch { Updates.switch(context, it) } }.heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+        Column(Modifier.weight(1f)) {
+            Text("Check for updates", color = c.ink)
+            Text("Update checks send anonymous stats", color = c.quiet, fontSize = 13.sp)
+        }
+        Text(if (on) "On" else "Off", color = c.quiet)
     }
 }
 

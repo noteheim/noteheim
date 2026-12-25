@@ -2,7 +2,7 @@
   import { onMount, tick, untrack } from "svelte";
   import { isVisual } from "../lib/media";
   import { getMessage } from "../lib/db";
-  import { copy, onReminder } from "../lib/platform";
+  import { copy, installUpdate, onReminder } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/sync";
   import { matcher, matches } from "../lib/text";
@@ -289,6 +289,7 @@
       </label>
     {:else}
       <h1 class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Noteheim{#if !store.online && !store.local}<small role="status">{navigator.onLine ? "Connecting…" : "Offline"}</small>{/if}</h1>
+      {#if ui.update}<button class="primary update" title="Noteheim {ui.update} is here" onclick={installUpdate} disabled={ui.updating}>{ui.updating ? "Updating…" : "Update"}</button>{/if}
       <button class="icon-button" aria-label="Search" onclick={() => (searching = true)}><Icon name="search" /></button>
       <button class="icon-button" aria-label="Settings" onclick={() => (ui.settings = true)}><Icon name="settings" /></button>
     {/if}
@@ -355,6 +356,12 @@
   /* Only worth mentioning when it takes a while. */
   h1 small { font-size: 14px; font-weight: 400; color: var(--quiet); animation: appear 0.2s 1s both; }
   @keyframes appear { from { opacity: 0; } }
+  .update { flex: none; min-height: 34px; margin-right: 6px; padding: 0 14px; font-size: 15px; }
+  .update:disabled::before {
+    content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -2.7px;
+    border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite;
+  }
+  @keyframes spin { to { transform: rotate(1turn); } }
   .stage { flex: 1; min-height: 0; position: relative; background: var(--canvas); overflow: hidden; }
   /* Five staff lines, the one decoration in the app. */
   .stage::before {

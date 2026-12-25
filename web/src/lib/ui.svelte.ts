@@ -16,6 +16,9 @@ class Ui {
   reminding = $state.raw<Message | null>(null);
   /** The id of a note to scroll to, as soon as it is here. */
   reveal = $state("");
+  /** The version that the desktop app can be updated to. */
+  update = $state("");
+  updating = $state(false);
   toast = $state("");
   highlight = $state("");
   asking = $state.raw<{ text: string; yes: string; danger: boolean; answer: (ok: boolean) => void } | null>(null);

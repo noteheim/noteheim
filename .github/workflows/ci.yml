@@ -30,8 +30,8 @@ jobs:
     strategy:
       matrix:
         include:
-          - { arch: amd64, os: ubuntu-24.04 }
-          - { arch: arm64, os: ubuntu-24.04-arm }
+          - { arch: amd64, rust: x86_64, os: ubuntu-24.04 }
+          - { arch: arm64, rust: aarch64, os: ubuntu-24.04-arm }
     runs-on: ${{ matrix.os }}
     permissions:
       contents: read
@@ -48,6 +48,10 @@ jobs:
           echo "${{ github.token }}" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker tag noteheim "$IMAGE"
           docker push "$IMAGE"
+      - name: The program itself, for servers that update themselves
+        run: docker cp "$(docker create noteheim):/noteheim" noteheim-server_${{ matrix.rust }}
+      - uses: actions/upload-artifact@v7
+        with: { name: "server-${{ matrix.arch }}", path: "noteheim-server_*", if-no-files-found: error }
 
   desktop:
     strategy:
@@ -74,9 +78,17 @@ jobs:
       - run: npm ci --prefix web && npm ci --prefix desktop && npm run build --prefix web
       - run: cargo test --locked
         working-directory: desktop
-      - run: npx tauri build ${{ matrix.args }}
+      # Only releases are signed for updates, because a pull request from a fork has no secrets.
+      - run: |
+          if [ -n "$KEY" ]; then export TAURI_SIGNING_RPM_KEY="$KEY"; fi
+          npx tauri build ${{ matrix.args }} $([ "$GITHUB_REF_TYPE" = tag ] && echo '--config {"bundle":{"createUpdaterArtifacts":true}}')
         working-directory: desktop
+        env:
+          KEY: ${{ secrets.PACKAGES_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: It opens
+        env: { NOTEHEIM_UPDATES: "off" }
         run: |
           app=desktop/target/${{ matrix.out }}/noteheim
           for _ in 1 2 3; do
@@ -93,9 +105,10 @@ jobs:
           if-no-files-found: error
           path: |
             desktop/target/${{ matrix.out }}/bundle/dmg/*.dmg
-            desktop/target/${{ matrix.out }}/bundle/nsis/*.exe
-            desktop/target/${{ matrix.out }}/bundle/deb/*.deb
-            desktop/target/${{ matrix.out }}/bundle/rpm/*.rpm
+            desktop/target/${{ matrix.out }}/bundle/macos/*.tar.gz*
+            desktop/target/${{ matrix.out }}/bundle/nsis/*.exe*
+            desktop/target/${{ matrix.out }}/bundle/deb/*.deb*
+            desktop/target/${{ matrix.out }}/bundle/rpm/*.rpm*
 
   flatpak:
     needs: desktop
@@ -113,14 +126,22 @@ jobs:
       - run: |
           sudo apt-get update && sudo apt-get install -y flatpak flatpak-builder xvfb
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
-      - run: |
+      # Signed, it updates from our repository. A pull request from a fork has no key.
+      - env: { KEY: "${{ secrets.PACKAGES_KEY }}" }
+        run: |
           cp ../../linux/deb/*.deb noteheim.deb
-          flatpak-builder --user --install --install-deps-from=flathub --repo=repo build com.noteheim.desktop.yml
-          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo "Noteheim_$(node -p 'require("../../web/package.json").version')_${{ matrix.arch }}.flatpak" com.noteheim.desktop
+          sign= repo=
+          if [ -n "$KEY" ]; then
+            echo "$KEY" | gpg --batch --import
+            sign=--gpg-sign=$(gpg --list-secret-keys --with-colons | awk -F: '/^fpr/{print $10; exit}')
+            repo="--repo-url=https://noteheim.github.io/noteheim/flatpak --gpg-keys=../packages/noteheim.asc"
+          fi
+          flatpak-builder $sign --user --install --install-deps-from=flathub --repo=repo build com.noteheim.desktop.yml
+          flatpak build-bundle $repo --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo "Noteheim_$(node -p 'require("../../web/package.json").version')_${{ matrix.arch }}.flatpak" com.noteheim.desktop
         working-directory: desktop/flatpak
       - name: It opens
         run: |
-          xvfb-run -a dbus-run-session flatpak run --env=NOTEHEIM_TIMING=1 com.noteheim.desktop > opened.txt 2>&1 &
+          xvfb-run -a dbus-run-session flatpak run --env=NOTEHEIM_TIMING=1 --env=NOTEHEIM_UPDATES=off com.noteheim.desktop > opened.txt 2>&1 &
           for _ in $(seq 60); do grep -q 'on screen' opened.txt && break; sleep 0.5; done
           cat opened.txt
           grep -q 'on screen' opened.txt
@@ -180,7 +201,39 @@ jobs:
           grep -o 'releases/latest/download/[^")]*' README.md | while read -r link; do
             [ -n "$(find files -name "${link##*/}")" ] || { echo "Missing ${link##*/}"; exit 1; }
           done
+      - run: npm ci --prefix desktop
+      - name: What update checks answer
+        env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        run: |
+          for f in "$PWD"/files/server-*/noteheim-server_*; do npm --prefix desktop exec -- tauri signer sign "$f"; done
+          node scripts/latest.mjs files "${TAG#v}"
+          find files -name '*.sig' -delete
       - name: Release
         run: |
           awk -v v="${TAG#v}" '/^## /{on = index($0, "[" v "]")} on && !/^## /' CHANGELOG.md > notes.md
           find files -type f -print0 | xargs -0 gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md
+
+  packages:
+    needs: release
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment: { name: github-pages, url: "${{ steps.pages.outputs.page_url }}" }
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with: { path: files }
+      - name: Repositories for apt, dnf and Flatpak
+        env: { KEY: "${{ secrets.PACKAGES_KEY }}" }
+        run: |
+          sudo apt-get update && sudo apt-get install -y apt-utils createrepo-c flatpak ostree
+          echo "$KEY" | gpg --batch --import
+          scripts/packages.sh files site
+      - uses: actions/upload-pages-artifact@v5
+        with: { path: site }
+      - id: pages
+        uses: actions/deploy-pages@v5

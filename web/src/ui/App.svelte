@@ -1,6 +1,7 @@
 <script lang="ts">
   import { key as current, setKey, type SignedIn } from "../lib/account";
-  import { api } from "../lib/api";
+  import { api, isDesktop } from "../lib/api";
+  import { checkForUpdate } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import { moveToOutbox, setSignedOutHandler, start, stop } from "../lib/sync";
   import type { Me } from "../lib/types";
@@ -23,6 +24,10 @@
     void api<Me>("GET", "/api/me").then((me) => (store.me = me), () => {});
   }
   void boot();
+  if (isDesktop) {
+    void checkForUpdate();
+    setInterval(checkForUpdate, 86400_000);
+  }
 
   setSignedOutHandler(() => {
     // Local data stays until someone signs in, so unsent messages survive an expired session.
