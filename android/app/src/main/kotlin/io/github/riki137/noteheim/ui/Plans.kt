@@ -100,19 +100,24 @@ fun PlansDialog(why: String, close: () -> Unit) {
             failed = "The plans can't be loaded."
         }
     }
-    fun get(id: String) {
+    var ask by remember { mutableStateOf<Question?>(null) }
+    fun get(id: String, agreed: Boolean = false) {
         if (busy) return
         busy = true
         failed = ""
         scope.launch {
             try {
-                buy(id)?.let(uri::openUri) ?: close()
+                val page = buy(id, agreed)
+                val confirm = page.confirm
+                if (confirm != null) ask = Question(confirm.text, confirm.yes, danger = false) { get(id, true) }
+                else page.url?.let(uri::openUri) ?: close()
             } catch (e: Exception) {
                 failed = explain(e)
             }
             busy = false
         }
     }
+    ask?.let { Ask(it) { ask = null } }
     LaunchedEffect(Unit) { load() }
     // Paid in the browser, and the server says so here.
     LaunchedEffect(me?.plan) {
@@ -268,6 +273,14 @@ fun FullDialog(close: () -> Unit) {
         Repo.retryBig()
         close()
     }
+    var ask by remember { mutableStateOf<Question?>(null) }
+    fun get(id: String, agreed: Boolean = false): Unit = run {
+        val page = buy(id, agreed)
+        val confirm = page.confirm
+        if (confirm != null) ask = Question(confirm.text, confirm.yes, danger = false) { get(id, true) }
+        else page.url?.let(uri::openUri) ?: finish()
+    }
+    ask?.let { Ask(it) { ask = null } }
     LaunchedEffect(Unit) { run(::load) }
     // Paid in the browser. Repo sends the files by itself.
     LaunchedEffect(me?.plan) { if (me?.plan != before) close() }
@@ -285,7 +298,7 @@ fun FullDialog(close: () -> Unit) {
             )
             if (a != null && s != null) {
                 Text((if (files.size == 1) "${files[0].name} didn't fit. It's" else "${files.size} files didn't fit. They're") + " safe on this device until you decide.", color = c.ink)
-                if (a.grace != null) Quiet("Your plan has ended. You can read and download everything until ${DateFormat.getDateInstance(DateFormat.LONG).format(a.grace)}, then the oldest files are deleted.")
+                if (a.grace != null) Quiet("${if (a.plan == "free") "Your plan has ended." else "Your files don't fit into your new plan."} You can read and download everything until ${DateFormat.getDateInstance(DateFormat.LONG).format(a.grace)}, then the oldest files are deleted.")
                 val shape = RoundedCornerShape(14.dp)
                 if (s.files > 0) Column(Modifier.clip(shape).background(c.field)) {
                     Choice(
@@ -310,7 +323,7 @@ fun FullDialog(close: () -> Unit) {
                 plans?.after(a.plan)?.let { next ->
                     Column(Modifier.clip(shape).background(Marigold)) {
                         Choice(Icons.home.value, next.button, "${next.space} for ${next.price}, and nothing has to go.", busy, marigold = true) {
-                            run { buy(next.id)?.let(uri::openUri) ?: finish() }
+                            get(next.id)
                         }
                     }
                 }

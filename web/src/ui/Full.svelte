@@ -47,8 +47,9 @@
   const always = () => run(async () => (await setFull("always"), finish()));
   const upgrade = () =>
     run(async () => {
-      if (await buy(next!.id)) finish();
-      else ui.say("Finish it on the page that has just opened", 8000);
+      const done = await buy(next!.id);
+      if (done) finish();
+      else if (done === false) ui.say("Finish it on the page that has just opened", 8000);
     });
 
   // Paid in another window. sync.ts sends the files by itself.
@@ -70,7 +71,7 @@
     {#if account && space}
       <h1 id="full-title">Your {formatSpace(account.space)} is full</h1>
       <p>{what} safe on this device until you decide.</p>
-      {#if account.grace}<p>Your plan has ended. You can read and download everything until {new Date(account.grace).toLocaleDateString([], { dateStyle: "long" })}, then the oldest files are deleted.</p>{/if}
+      {#if account.grace}<p>{account.plan === "free" ? "Your plan has ended." : "Your files don't fit into your new plan."} You can read and download everything until {new Date(account.grace).toLocaleDateString([], { dateStyle: "long" })}, then the oldest files are deleted.</p>{/if}
       {#if space.files}
         <div class="choices">
           {@render choice("trash", `Delete the ${space.files === 1 ? "oldest file" : `${space.files} oldest files`}`, `From ${months(space.from, space.to)}, ${formatSize(space.bytes)}. Your notes stay, with small previews. The files can't be brought back.`, once)}

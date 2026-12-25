@@ -350,11 +350,11 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
                         val style = TextLinkStyles(SpanStyle(c.link, textDecoration = TextDecoration.Underline))
                         Text(
                             buildAnnotatedString {
-                                append("By creating an account you agree to the ")
+                                append("By creating an account you confirm that you're at least 16 and agree to the ")
                                 withLink(LinkAnnotation.Url("$SITE/terms", style)) { append("terms") }
-                                append(" and the ")
+                                append(". The ")
                                 withLink(LinkAnnotation.Url("$SITE/privacy", style)) { append("privacy policy") }
-                                append(".")
+                                append(" says what we do with your data.")
                             },
                             color = c.quiet, fontSize = 14.sp,
                         )

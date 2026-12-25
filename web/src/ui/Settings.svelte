@@ -289,7 +289,7 @@
             {#if account.used > account.space * 0.9 && more}You've used {formatSpace(account.used)} of {formatSpace(account.space)}. {more.name} gives you {more.space} for {more.price}.
             {:else}{formatSize(account.used)} of {formatSpace(account.space)} used{/if}
           </p>
-          {#if account.grace}<p class="danger">Your plan has ended. You can read and download everything until {day(account.grace)}. Then the oldest files are deleted until the rest fits, and your notes stay.</p>
+          {#if account.grace}<p class="danger">{account.plan === "free" ? "Your plan has ended." : "Your files don't fit into your new plan."} You can read and download everything until {day(account.grace)}. Then the oldest files are deleted until the rest fits, and your notes stay.</p>
           {:else if account.until}<p>{account.renews ? "Renews" : "Ends"} on {day(account.until)}</p>{/if}
           <div class="buttons">
             {#if account.plan !== "power"}<button class="primary" onclick={() => (ui.plans = "")}>Get more space</button>{:else}<button class="secondary" onclick={() => (ui.plans = "")}>See plans</button>{/if}
@@ -309,7 +309,7 @@
       {/if}
     {:else if page === "leave"}
       <form onsubmit={leave}>
-        <p>This deletes all your notes and files from Noteheim and from this device, and signs out your other devices.{#if account?.paid}&nbsp;Your plan is cancelled too.{/if} It can't be undone.</p>
+        <p>This deletes all your notes and files from Noteheim and from this device, and signs out your other devices.{#if account?.paid}&nbsp;Your plan is cancelled too and the rest of it isn't paid back.{/if} It can't be undone.</p>
         <input type="text" value={store.me?.name} autocomplete="username" hidden />
         <label>Password <input class="field" type="password" bind:value={old} autocomplete="current-password" required {@attach focus} /></label>
         <button class="secondary danger" disabled={busy}>Delete my account</button>

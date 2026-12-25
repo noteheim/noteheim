@@ -44,10 +44,12 @@ data class Plans(val plans: List<Plan>, val rows: List<Row>, val notes: List<Not
 private var plans: Plans? = null
 suspend fun getPlans() = plans ?: Repo.api.call<Plans>("GET", "/plans.json").also { plans = it }
 
-@Serializable data class WebPage(val url: String? = null)
+@Serializable data class WebPage(val url: String? = null, val confirm: Confirm? = null)
+/** The saved card pays for another plan, so this is where people see how much. */
+@Serializable data class Confirm(val text: String, val yes: String)
 
-/** The page to pay on. Null when the plan has changed at once, without paying first. */
-suspend fun buy(plan: String) = Repo.api.call<WebPage>("POST", "/api/checkout", obj("plan" to plan)).url
+/** The page to pay on, or a question that needs a yes first. Neither when the plan has changed. */
+suspend fun buy(plan: String, agreed: Boolean = false) = Repo.api.call<WebPage>("POST", "/api/checkout", obj("plan" to plan, "agreed" to agreed))
 suspend fun manage() = Repo.api.call<WebPage>("POST", "/api/portal").url
 
 @Serializable data class Space(val files: Int, val bytes: Long, val from: Long = 0, val to: Long = 0)

@@ -221,6 +221,28 @@ test("plans open from what the free one doesn't have @phone", async ({ server, b
   await expect(page.getByText(/Renews on/)).toBeVisible();
 });
 
+test("another plan is paid only after a yes to its price @phone", async ({ server, browser }) => {
+  const page = await server.device(browser, plain);
+  await server.pay("plus");
+  await settings(page, "Plan");
+  await expect(page.getByText(/Renews on/)).toBeVisible();
+  const sent: unknown[] = [];
+  await page.context().route("**/api/checkout", (r) => {
+    sent.push(r.request().postDataJSON());
+    return r.fulfill({ json: sent.length < 3 ? { confirm: { text: "You pay €4.17 now", yes: "Pay €4.17 and switch" } } : { changed: true } });
+  });
+  await button(page, "Get more space").click();
+  await button(page, "Get Power").click();
+  await toast(page, "You pay €4.17 now");
+  await button(page, "Cancel").click();
+  await expect(button(page, "Get Power")).toBeEnabled();
+  expect(sent).toEqual([{ plan: "power" }]);
+  await button(page, "Get Power").click();
+  await button(page, "Pay €4.17 and switch").click();
+  await expect(page.getByRole("heading", { name: "Plans" })).toHaveCount(0);
+  expect(sent.at(-1)).toEqual({ plan: "power", agreed: true });
+});
+
 test("says once that there were a lot of files", async ({ server, browser }) => {
   const page = await server.device(browser);
   const { call } = await server.client();

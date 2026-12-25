@@ -220,7 +220,7 @@
       {/if}
       {@render email()}
       <button class="primary" disabled={busy}>Send code</button>
-      {#if goal === "signup"}<p class="small">By creating an account you agree to the {@render link(`${SITE}/terms`, "terms")} and the {@render link(`${SITE}/privacy`, "privacy policy")}.</p>{/if}
+      {#if goal === "signup"}<p class="small">By creating an account you confirm that you're at least 16 and agree to the {@render link(`${SITE}/terms`, "terms")}. The {@render link(`${SITE}/privacy`, "privacy policy")} says what we do with your data.</p>{/if}
       <button class="link" type="button" onclick={() => go(goal === "signup" ? "welcome" : "account")} disabled={busy}>Back</button>
     {:else if step === "code"}
       <h1>Check your e-mail</h1>

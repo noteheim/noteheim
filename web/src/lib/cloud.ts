@@ -3,6 +3,7 @@ import { sealedSize } from "./crypto";
 import { openTab } from "./platform";
 import { store } from "./store.svelte";
 import type { PlanName } from "./types";
+import { ui } from "./ui.svelte";
 
 export interface Account {
   email: string;
@@ -36,9 +37,21 @@ export const getPlans = () =>
     .catch((e) => ((plans = undefined), Promise.reject(e))));
 export const nextPlan = (p: Plans, plan: PlanName) => p.plans[p.plans.findIndex((x) => x.id === plan) + 1];
 
-type Page = { url?: string; changed?: boolean };
-/** True when the plan has changed at once, without paying first. */
-export const buy = (plan: PlanName) => openTab(async () => (await api<Page>("POST", "/api/checkout", { plan })).url);
+type Page = { url?: string; confirm?: { text: string; yes: string } };
+/** True when the plan has changed at once, false when there is a page to pay on, null when they changed their mind. */
+export async function buy(plan: PlanName) {
+  let { confirm }: Page = {};
+  const changed = await openTab(async () => {
+    const page = await api<Page>("POST", "/api/checkout", { plan });
+    confirm = page.confirm;
+    return page.url;
+  });
+  if (!confirm) return changed;
+  // The saved card pays, so this is the only place where they see how much.
+  if (!(await ui.ask(confirm.text, confirm.yes, false))) return null;
+  await api("POST", "/api/checkout", { plan, agreed: true });
+  return true;
+}
 export const manage = () => openTab(async () => (await api<Page>("POST", "/api/portal")).url);
 
 export interface Space {

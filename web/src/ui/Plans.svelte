@@ -27,8 +27,9 @@
     busy = true;
     failed = "";
     try {
-      if (await buy(id)) dialog.close();
-      else ui.say("Finish it on the page that has just opened", 8000);
+      const done = await buy(id);
+      if (done) dialog.close();
+      else if (done === false) ui.say("Finish it on the page that has just opened", 8000);
     } catch (e) {
       failed = e instanceof ApiError ? e.message : "The server can't be reached.";
     }

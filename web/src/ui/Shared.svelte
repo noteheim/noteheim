@@ -100,7 +100,7 @@
       <p>Loading…</p>
     {/if}
   </div>
-  <footer><img src="/icon.svg" alt="" width="20" height="20" />Shared with Noteheim, end-to-end encrypted{#if report}<a href="mailto:{report}?subject=Report%20a%20file&body={encodeURIComponent(`${location.href}\n\nWhat is wrong with this file:\n`)}">Report this file</a>{/if}</footer>
+  <footer><img src="/icon.svg" alt="" width="20" height="20" />Shared with Noteheim, end-to-end encrypted{#if report}<a href="mailto:{report}?subject=Report%20a%20file&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about this file, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this file</a>{/if}</footer>
 </main>
 
 <style>

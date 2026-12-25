@@ -183,7 +183,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
             Repo.leave()
         }
         if (Repo.outbox.value.isEmpty()) out()
-        else ask = Question("Some messages haven't been saved to the server yet and will be lost. Sign out anyway?", "Sign out", out)
+        else ask = Question("Some messages haven't been saved to the server yet and will be lost. Sign out anyway?", "Sign out", run = out)
     }
 
     LaunchedEffect(now?.plan) { if (page == Page.Plan) attempt(::load) }
@@ -360,7 +360,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                                 LinearProgressIndicator({ (a.used.toFloat() / a.space).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(8.dp), if (a.used > a.space * .9) c.danger else Marigold, c.field, drawStopIndicator = {})
                                 if (a.used > a.space * .9 && more != null) Quiet("You've used ${formatSpace(a.used)} of ${formatSpace(a.space)}. ${more.name} gives you ${more.space} for ${more.price}.")
                                 else Quiet("${formatSize(a.used)} of ${formatSpace(a.space)} used")
-                                if (a.grace != null) Text("Your plan has ended. You can read and download everything until ${longDate(a.grace)}. Then the oldest files are deleted until the rest fits, and your notes stay.", color = c.danger, fontSize = 15.sp)
+                                if (a.grace != null) Text("${if (a.plan == "free") "Your plan has ended." else "Your files don't fit into your new plan."} You can read and download everything until ${longDate(a.grace)}. Then the oldest files are deleted until the rest fits, and your notes stay.", color = c.danger, fontSize = 15.sp)
                                 else if (a.until != null) Quiet("${if (a.renews) "Renews" else "Ends"} on ${longDate(a.until)}")
                                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (a.plan != "power") Primary("Get more space") { ui.plans = "" } else Secondary("See plans") { ui.plans = "" }
@@ -391,7 +391,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                     }
 
                     Page.Leave -> Section {
-                        Quiet("This deletes all your notes and files from Noteheim and from this phone, and signs out your other devices.${if (account?.paid == true) " Your plan is cancelled too." else ""} It can't be undone.")
+                        Quiet("This deletes all your notes and files from Noteheim and from this phone, and signs out your other devices.${if (account?.paid == true) " Your plan is cancelled too and the rest of it isn't paid back." else ""} It can't be undone.")
                         Field("Password", old, KeyboardType.Password, ImeAction.Done, type = ContentType.Password, focus = true) { old = it }
                         TextButton(::leave, enabled = !busy && old.isNotEmpty()) { Text("Delete my account", color = c.danger, fontSize = 16.sp) }
                         Problem()
@@ -431,7 +431,7 @@ fun seen(at: Long): String {
     return DateUtils.getRelativeTimeSpanString(at, now, DateUtils.MINUTE_IN_MILLIS).toString()
 }
 
-class Question(val text: String, val yes: String, val run: () -> Unit)
+class Question(val text: String, val yes: String, val danger: Boolean = true, val run: () -> Unit)
 
 @Composable
 fun Ask(q: Question, close: () -> Unit) = AlertDialog(
@@ -440,7 +440,7 @@ fun Ask(q: Question, close: () -> Unit) = AlertDialog(
         TextButton({
             close()
             q.run()
-        }) { Text(q.yes, color = LocalPalette.current.danger) }
+        }) { Text(q.yes, color = if (q.danger) LocalPalette.current.danger else LocalPalette.current.link) }
     },
     dismissButton = { TextButton(close) { Text("Cancel") } },
     text = { Text(q.text, color = LocalPalette.current.ink, fontSize = 16.sp) },
