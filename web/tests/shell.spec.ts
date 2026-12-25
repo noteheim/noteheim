@@ -18,8 +18,7 @@ for (const [system, ua] of Object.entries(systems))
       };
     });
     await page.goto(server.url);
-    await page.getByLabel("Server address").fill(server.url);
-    await page.getByRole("button", { name: "Continue" }).click();
+    await server.connect(page);
     await server.signIn(page);
     await page.getByLabel("Note", { exact: true }).waitFor();
 

@@ -19,7 +19,8 @@ export const canOpen = (f: FileInfo) => /^(text|image|video|audio)\/|^applicatio
 /** What the desktop app needs to download and decrypt a file by itself. */
 const source = (f: FileInfo) => ({ url: `${fileUrl(f.id)}?k=${server.media_key}`, key: f.key, size: f.size, mime: f.mime, name: f.name });
 
-const failed = (f: FileInfo) => ui.say(store.local ? `${f.name} couldn't be opened or saved` : `${f.name} couldn't be downloaded`);
+const failed = (f: FileInfo) =>
+  ui.say(store.removed.has(f.id) ? `${f.name} was removed to make space` : store.local ? `${f.name} couldn't be opened or saved` : `${f.name} couldn't be downloaded`);
 
 /** Without a server there is nothing to download, only this page has the file. */
 async function native(command: "save_file" | "open_file", f: FileInfo) {
@@ -112,6 +113,22 @@ export function openLink(e: MouseEvent, url: string) {
   if (!isDesktop) return;
   e.preventDefault();
   void invoke("open_link", { url });
+}
+
+/** Opens a page of the website. The address comes later, but a browser only allows a new tab during the click. True when there was none. */
+export async function openTab(address: () => Promise<string | undefined>) {
+  const tab = isDesktop ? null : window.open("", "_blank");
+  if (tab) tab.opener = null;
+  try {
+    const url = await address();
+    if (!url) tab?.close();
+    else if (isDesktop) await invoke("open_link", { url });
+    else (tab ?? window).location.href = url;
+    return !url;
+  } catch (e) {
+    tab?.close();
+    throw e;
+  }
 }
 
 /** Null when the page has no title. Throws when it can't be reached. Browsers don't let a page read other sites. */

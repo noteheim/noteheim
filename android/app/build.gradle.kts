@@ -14,15 +14,18 @@ val version = Regex(""""version": "(\d+)\.(\d+)\.(\d+)"""").find(providers.fileC
 val (major, minor, patch) = version.destructured
 
 android {
-    namespace = "io.github.riki137.noteheim"
+    namespace = "com.noteheim.app"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
 
     defaultConfig {
-        applicationId = "io.github.riki137.noteheim"
+        applicationId = "com.noteheim.app"
         minSdk = 29
         targetSdk = 36
         versionCode = major.toInt() * 10000 + minor.toInt() * 100 + patch.toInt()
         versionName = "$major.$minor.$patch"
+        // The hosted service and its website. Other addresses are only for development: -Pcloud=http://localhost:18787
+        buildConfigField("String", "CLOUD", "\"${providers.gradleProperty("cloud").getOrElse("https://app.noteheim.com")}\"")
+        buildConfigField("String", "SITE", "\"${providers.gradleProperty("site").getOrElse("https://noteheim.com")}\"")
     }
     signingConfigs {
         // The release key comes from the environment (GitHub secrets). Without it, the build is signed for testing only.
@@ -43,7 +46,10 @@ android {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
-    buildFeatures { compose = true }
+    buildFeatures {
+        compose = true
+        buildConfig = true
+    }
     // Tables for ciphers that are not used here.
     packaging { resources.excludes += "org/bouncycastle/**" }
     dependenciesInfo { includeInApk = false }

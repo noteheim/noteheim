@@ -1,0 +1,28 @@
+# Repackages the .deb: put it next to this file as noteheim.deb, then run flatpak-builder.
+id: com.noteheim.desktop
+runtime: org.gnome.Platform
+runtime-version: "51"
+sdk: org.gnome.Sdk
+command: noteheim
+finish-args:
+  - --share=network
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --socket=pulseaudio
+  - --device=dri
+  - --filesystem=xdg-download
+  - --talk-name=org.freedesktop.FileManager1
+  - --talk-name=org.freedesktop.Notifications
+modules:
+  - name: noteheim
+    buildsystem: simple
+    build-commands:
+      - ar -x noteheim.deb && tar -xf data.tar.*
+      - install -Dm755 usr/bin/noteheim /app/bin/noteheim
+      - install -Dm644 usr/share/applications/Noteheim.desktop /app/share/applications/$FLATPAK_ID.desktop
+      - sed -i "s/^Icon=.*/Icon=$FLATPAK_ID/" /app/share/applications/$FLATPAK_ID.desktop
+      - for s in 32x32 128x128; do install -Dm644 usr/share/icons/hicolor/$s/apps/noteheim.png /app/share/icons/hicolor/$s/apps/$FLATPAK_ID.png; done
+    sources:
+      - type: file
+        path: noteheim.deb

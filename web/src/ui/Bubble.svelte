@@ -63,7 +63,7 @@
   }
 
   function openFile(f: FileInfo) {
-    if (store.progress[f.id] === undefined && !op) void open(f);
+    if (store.progress[f.id] === undefined && !op && !store.removed.has(f.id)) void open(f);
   }
 </script>
 
@@ -103,11 +103,11 @@
       <div class="file" data-file={f.id}>
         <button class="open" onclick={() => openFile(f)} title={canOpen(f) ? "Open" : "Save"}>
           <span class="badge">{badge(f)}</span>
-          <span class="meta"><span class="name">{@render marked(f.name)}</span><span class="size">{formatSize(f.size)}</span></span>
+          <span class="meta"><span class="name">{@render marked(f.name)}</span><span class="size">{store.removed.has(f.id) ? "Removed to make space" : formatSize(f.size)}</span></span>
         </button>
-        {#if !op}<button class="icon-button" aria-label="Save {f.name}" onclick={() => save(f)}><Icon name="download" size={20} /></button>{/if}
+        {#if !op && !store.removed.has(f.id)}<button class="icon-button" aria-label="Save {f.name}" onclick={() => save(f)}><Icon name="download" size={20} /></button>{/if}
       </div>
-      {#if f.mime.startsWith("audio/") && !op}<audio controls preload="none" {@attach play(f)}></audio>{/if}
+      {#if f.mime.startsWith("audio/") && !op && !store.removed.has(f.id)}<audio controls preload="none" {@attach play(f)}></audio>{/if}
     {/each}
     <div class="text">
       {#if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{/if}<span class="stamp">
@@ -115,7 +115,9 @@
       </span>
     </div>
     {#if op?.error}
-      <div class="problem" role="alert">{op.error} <button onclick={() => retry(m.id)}>Try again</button></div>
+      <div class="problem" role="alert">{op.error}
+        {#if op.need}<button onclick={() => (ui.full = true)}>Make space</button>
+        {:else}<button onclick={() => retry(m.id)}>Try again</button>{#if op.big}&ensp;<button onclick={() => (ui.plans = "")}>See plans</button>{/if}{/if}</div>
     {/if}
   </div>
 </article>

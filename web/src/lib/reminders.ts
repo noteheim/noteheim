@@ -27,6 +27,8 @@ export const canPush = import.meta.env.PROD && !isDesktop && "serviceWorker" in 
 const subscription = async () => (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
 
 export async function load() {
+  loaded = false;
+  tracked.clear();
   for (const m of await store.all()) if (m.remind_at && !tracked.has(m.id)) tracked.set(m.id, m);
   store.push = canPush && Notification.permission === "granted" && !!(await subscription());
   loaded = true;

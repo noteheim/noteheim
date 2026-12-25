@@ -1,6 +1,7 @@
 <script lang="ts">
   import { blur, isVideo, loadFile, loadThumb } from "../lib/media";
   import { play, save } from "../lib/platform";
+  import { store } from "../lib/store.svelte";
   import type { FileInfo } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
@@ -56,7 +57,7 @@
   {ontouchend}
 >
   <div class="bar" data-tauri-drag-region="deep">
-    <span>{f.name}</span>
+    <span>{f.name}{#if store.removed.has(f.id)}<small>Removed to make space, this is only its preview</small>{/if}</span>
     <button class="icon-button" aria-label="Save file" onclick={() => save(f)}><Icon name="download" /></button>
     <button class="icon-button" aria-label="Close" onclick={() => (ui.viewing = null)}><Icon name="close" /></button>
   </div>
@@ -81,6 +82,7 @@
   dialog[open] { display: flex; flex-direction: column; }
   .bar { flex: none; display: flex; align-items: center; padding: env(safe-area-inset-top) 6px 0 16px; }
   .bar span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font-size: 15px; }
+  small { display: block; font-size: 13px; opacity: 0.75; overflow: hidden; text-overflow: ellipsis; }
   .icon-button { color: #fff; }
   .icon-button:hover { background: rgb(255 255 255 / 0.15); color: #fff; }
   .stage { flex: 1; min-height: 0; display: flex; padding-bottom: env(safe-area-inset-bottom); }

@@ -13,6 +13,7 @@
   const PREVIEW_LIMIT = 50 * 1024 * 1024;
 
   let f = $state.raw<FileInfo | null>(null);
+  let report = $state("");
   let error = $state("");
   let retry = $state(false);
   let failed = $state("");
@@ -30,7 +31,9 @@
     const key = location.hash.slice(1);
     if (!/^[0-9a-f]{64}$/.test(key)) return void (error = "This link is not complete. Copy all of it, or ask for it again.");
     try {
-      f = await openShare(token, key);
+      const shared = await openShare(token, key);
+      f = shared.file;
+      report = shared.report ?? "";
     } catch (e) {
       // Without an answer from our server it is a TypeError or a timeout. Anything else means the key doesn't fit.
       const unreachable = e instanceof TypeError || e instanceof DOMException || (e instanceof ApiError && e.status !== 404);
@@ -97,7 +100,7 @@
       <p>Loading…</p>
     {/if}
   </div>
-  <footer><img src="/icon.svg" alt="" width="20" height="20" />Shared with Noteheim, end-to-end encrypted</footer>
+  <footer><img src="/icon.svg" alt="" width="20" height="20" />Shared with Noteheim, end-to-end encrypted{#if report}<a href="mailto:{report}?subject=Report%20a%20file&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about this file, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this file</a>{/if}</footer>
 </main>
 
 <style>
@@ -110,5 +113,5 @@
   p { margin: 0; color: var(--quiet); }
   p.danger { color: var(--danger); }
   .primary { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
-  footer { flex: none; display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--quiet); }
+  footer { flex: none; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; font-size: 13px; color: var(--quiet); }
 </style>

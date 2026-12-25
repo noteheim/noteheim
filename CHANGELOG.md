@@ -3,7 +3,10 @@
 ## [Unreleased]
 
 ### Added
-- the desktop and Android apps work without a server. Press "Start without a server" on the first screen, and when you want your notes on more devices, use "Set up sync" in Settings. Everything you have written moves to your account with its original date. The server has to be updated first
+- Noteheim Cloud - an account at app.noteheim.com for people without their own server, 1 GB is free. "Create free account" is on the first screen of the apps, "Use my own server" is below it
+- when the space in the cloud is full, new files wait on the device until you choose what to do. Settings, Plan shows how much is left
+- "Forgot password" and "Delete account" for accounts in the cloud
+- the desktop and Android apps and app.noteheim.com work without an account. Press "Use without an account" on the first screen, and when you want your notes on more devices, use "Set up sync" in Settings. Everything you have written moves to your account with its original date. Your own server has to be updated first
 - public links to files. Anyone with the link can open the file without an account, until you revoke it in the file's menu or in Settings. The key is only in the link, so the server still can't read the file
 - reminders - set a time on any note with "Remind me" in its menu. The time is encrypted like the rest of the note
 - the Android app rings even when it's closed, the Windows and macOS apps while they run hidden
@@ -11,6 +14,8 @@
 - the Android app syncs in the background a few times an hour
 
 ### Changed
+- the project moved to github.com/noteheim/noteheim. Servers have to change `image` in `compose.yaml` to `ghcr.io/noteheim/noteheim:latest`, the old image gets no more updates
+- the apps have a new id, `com.noteheim.app` on Android and `com.noteheim.desktop` on computers. Android and Flatpak install them next to 0.1.0, so sign in to the new one and uninstall the old one. The other desktop apps update normally, but you have to sign in again
 - the macOS app looks like a Mac app, with the window buttons and the logo in its own toolbar and the system's font sizes, menus and dialogs
 - the Linux app looks like a GNOME app (libadwaita 1.10), with the logo in its own header bar, rounded corners and the window buttons where your desktop has them
 - `compose.yaml` runs the container read-only and without privileges, copy `read_only`, `cap_drop` and `security_opt` to yours
@@ -24,6 +29,7 @@ Updating the server and the apps is recommended.
 
 ### Fixed
 - the desktop and web app could show an empty page when a note was still waiting to be sent and another device had already written on a later day
+- on Android, taps on an empty part of Settings reached the notes behind it
 
 ## [0.1.0] - 2026-12-24
 

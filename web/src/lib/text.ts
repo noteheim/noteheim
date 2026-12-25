@@ -40,6 +40,25 @@ export function onlyLink(body: string) {
   return url.startsWith("www.") ? `https://${url}` : url;
 }
 
+const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
+/** "3 hours ago" */
+export function ago(t: number) {
+  const minutes = Math.floor((Date.now() - t) / 60_000);
+  if (minutes < 1) return "just now";
+  if (minutes < 60) return relative.format(-minutes, "minute");
+  if (minutes < 24 * 60) return relative.format(-Math.floor(minutes / 60), "hour");
+  if (minutes < 7 * 24 * 60) return relative.format(-Math.floor(minutes / 60 / 24), "day");
+  return new Date(t).toLocaleDateString([], { dateStyle: "medium" });
+}
+
+/** "March 2025", "March to May 2025" or "November 2024 to May 2025" */
+export function months(from: number, to: number) {
+  const name = (t: number) => new Date(t).toLocaleDateString("en", { month: "long", year: "numeric" });
+  const [a, b] = [name(from), name(to)];
+  if (a === b) return a;
+  return `${a.slice(-4) === b.slice(-4) ? a.slice(0, -5) : a} to ${b}`;
+}
+
 /** One to three emoji and nothing else are shown large. */
 export function isBigEmoji(body: string) {
   const s = body.trim();

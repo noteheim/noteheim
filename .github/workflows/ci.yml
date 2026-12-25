@@ -115,12 +115,12 @@ jobs:
           flatpak remote-add --user --if-not-exists flathub https://dl.flathub.org/repo/flathub.flatpakrepo
       - run: |
           cp ../../linux/deb/*.deb noteheim.deb
-          flatpak-builder --user --install --install-deps-from=flathub --repo=repo build io.github.riki137.noteheim.yml
-          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo "Noteheim_$(node -p 'require("../../web/package.json").version')_${{ matrix.arch }}.flatpak" io.github.riki137.noteheim
+          flatpak-builder --user --install --install-deps-from=flathub --repo=repo build com.noteheim.desktop.yml
+          flatpak build-bundle --runtime-repo=https://dl.flathub.org/repo/flathub.flatpakrepo repo "Noteheim_$(node -p 'require("../../web/package.json").version')_${{ matrix.arch }}.flatpak" com.noteheim.desktop
         working-directory: desktop/flatpak
       - name: It opens
         run: |
-          xvfb-run -a dbus-run-session flatpak run --env=NOTEHEIM_TIMING=1 io.github.riki137.noteheim > opened.txt 2>&1 &
+          xvfb-run -a dbus-run-session flatpak run --env=NOTEHEIM_TIMING=1 com.noteheim.desktop > opened.txt 2>&1 &
           for _ in $(seq 60); do grep -q 'on screen' opened.txt && break; sleep 0.5; done
           cat opened.txt
           grep -q 'on screen' opened.txt

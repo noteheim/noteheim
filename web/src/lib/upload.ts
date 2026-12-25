@@ -1,4 +1,4 @@
-import { api, ApiError, headers, server } from "./api";
+import { api, ApiError, headers, refusal, server } from "./api";
 import { FRAME, SEALED_FRAME, sealedSize, sealPart, sealThumb } from "./crypto";
 import type { Upload } from "./db";
 import type { FileInfo } from "./types";
@@ -44,12 +44,12 @@ function patch(id: string, chunk: Blob, offset: number, signal: AbortSignal, pro
     for (const [k, v] of Object.entries(headers())) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => (alive(), progress(e.loaded));
     xhr.onload = () => {
-      let body: { received?: number; error?: string } = {};
+      let received: number | undefined;
       try {
-        body = JSON.parse(xhr.responseText);
+        received = JSON.parse(xhr.responseText).received;
       } catch {} // an error page from a proxy
-      if (xhr.status === 200 && body.received !== undefined) resolve(body.received);
-      else reject(new ApiError(xhr.status, body.error ?? `The server answered with error ${xhr.status}`));
+      if (xhr.status === 200 && received !== undefined) resolve(received);
+      else reject(refusal(xhr.status, xhr.responseText));
     };
     xhr.onerror = xhr.onabort = () => reject(new TypeError("Connection lost"));
     xhr.onloadend = () => (clearTimeout(timer), signal.removeEventListener("abort", abort));

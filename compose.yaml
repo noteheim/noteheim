@@ -1,6 +1,6 @@
 services:
   noteheim:
-    image: ghcr.io/riki137/noteheim:latest
+    image: ghcr.io/noteheim/noteheim:latest
     container_name: noteheim
     restart: unless-stopped
     ports:

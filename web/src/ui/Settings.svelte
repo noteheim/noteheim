@@ -1,13 +1,16 @@
 <script lang="ts">
   import { renderSVG } from "uqr";
   import { untrack } from "svelte";
-  import { addPerson, changePassword as change, createPairCode } from "../lib/account";
+  import { addPerson, changePassword as change, createPairCode, deleteAccount } from "../lib/account";
   import { api, ApiError, isDesktop, server, setServer } from "../lib/api";
+  import { getAccount, getPlans, manage, nextPlan, setFull, type Account, type Plans } from "../lib/cloud";
+  import { formatSize, formatSpace } from "../lib/media";
   import { isTouch } from "../lib/platform";
   import { canPush, setPush } from "../lib/reminders";
   import { listShares, revokeShare, type Share } from "../lib/share";
   import { store } from "../lib/store.svelte";
   import { stop } from "../lib/sync";
+  import { ago } from "../lib/text";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 
@@ -15,7 +18,7 @@
 
   interface Session { id: number; device: string; last_seen: number; current: boolean }
   interface User { id: number; name: string; is_admin: boolean }
-  const titles = { "": "Settings", devices: "Devices", links: "Public links", people: "People", person: "Add person", password: "Change password" };
+  const titles = { "": "Settings", devices: "Devices", links: "Public links", people: "People", person: "Add person", password: "Change password", plan: "Plan", leave: "Delete account" };
   type Page = keyof typeof titles;
 
   let dialog: HTMLDialogElement;
@@ -23,6 +26,10 @@
   let sessions = $state.raw<Session[] | null>(null);
   let users = $state.raw<User[] | null>(null);
   let links = $state.raw<(Share & { name: string })[] | null>(null);
+  let account = $state.raw<Account | null>(null);
+  let plans = $state.raw<Plans | null>(null);
+  const plan = $derived(plans?.plans.find((p) => p.id === account?.plan));
+  const more = $derived(plans && account && nextPlan(plans, account.plan));
   let qr = $state("");
   let busy = $state(false);
   let failed = $state("");
@@ -53,6 +60,10 @@
   async function load() {
     if (page === "devices") sessions = (await api<Session[]>("GET", "/api/sessions")).sort((a, b) => +b.current - +a.current);
     if (page === "people") users = await api("GET", "/api/users");
+    if (page === "plan") {
+      void getPlans().then((p) => (plans = p), () => {}); // only for the names and prices
+      account = await getAccount();
+    }
     if (page === "links") {
       const [shares, notes] = await Promise.all([listShares(), store.all()]);
       const names = new Map(notes.flatMap((m) => m.files.map((f) => [f.id, f.name])));
@@ -113,11 +124,26 @@
     await run(async () => (await api("DELETE", `/api/users/${u.id}`), await load()));
   }
 
+  // Bought or changed in another window, and the server says so here.
+  $effect(() => {
+    if (store.me?.plan && page === "plan") untrack(() => void attempt(load));
+  });
+  const choose = (full: Account["full"]) => run(async () => (await setFull(full), (account = { ...account!, full })));
+  const leave = submit(async () => {
+    await deleteAccount(old);
+    localStorage.removeItem("draft");
+    ui.settings = false;
+    await stop();
+    signedOut();
+    ui.say("Your account and everything in it was deleted");
+  });
+  const day = (t: number) => new Date(t).toLocaleDateString([], { dateStyle: "long" });
+
   async function signOut() {
     if (store.outbox.length && !(await ui.ask("Some messages haven't been saved to the server yet and will be lost. Sign out anyway?", "Sign out"))) return;
     busy = true;
     await api("POST", "/api/logout").catch(() => {});
-    setServer({ url: server.url, token: "", media_key: "" });
+    setServer({ ...server, token: "", media_key: "" });
     localStorage.removeItem("draft");
     ui.settings = false;
     await stop();
@@ -145,15 +171,6 @@
   const focus = (el: HTMLElement) => el.focus();
   const reveal = (el: HTMLElement) => el.scrollIntoView({ block: "nearest" });
 
-  const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
-  function seen(t: number) {
-    const minutes = Math.floor((Date.now() - t) / 60_000);
-    if (minutes < 1) return "just now";
-    if (minutes < 60) return relative.format(-minutes, "minute");
-    if (minutes < 24 * 60) return relative.format(-Math.floor(minutes / 60), "hour");
-    if (minutes < 7 * 24 * 60) return relative.format(-Math.floor(minutes / 60 / 24), "day");
-    return new Date(t).toLocaleDateString([], { dateStyle: "medium" });
-  }
 </script>
 
 {#snippet row(to: Page, detail: string)}
@@ -175,7 +192,7 @@
 
 <dialog aria-labelledby="settings-title" tabindex="-1" {@attach open} onclose={() => (ui.settings = false)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
   <header>
-    {#if page}<button class="icon-button" aria-label="Back" onclick={() => go(page === "person" ? "people" : "")}><Icon name="back" /></button>{/if}
+    {#if page}<button class="icon-button" aria-label="Back" onclick={() => go(page === "person" ? "people" : page === "leave" ? "plan" : "")}><Icon name="back" /></button>{/if}
     <h1 id="settings-title">{titles[page]}</h1>
     <button class="icon-button" aria-label="Close" onclick={() => dialog.close()}><Icon name="close" /></button>
   </header>
@@ -205,7 +222,7 @@
         {#if sessions}
           <ul>
             {#each sessions as s (s.id)}
-              <li><span>{s.device || "Unknown device"}<small>{s.current ? "This device" : `Last used ${seen(s.last_seen)}`}</small></span>
+              <li><span>{s.device || "Unknown device"}<small>{s.current ? "This device" : `Last used ${ago(s.last_seen)}`}</small></span>
                 {#if !s.current}<button class="secondary" aria-label="Sign out {s.device || 'unknown device'}" onclick={() => signOutDevice(s)} disabled={busy}>Sign out</button>{/if}</li>
             {/each}
           </ul>
@@ -220,7 +237,7 @@
         {#if links}
           <ul>
             {#each links as s (s.token)}
-              <li><span>{s.name}<small>Created {seen(s.created_at)}</small></span>
+              <li><span>{s.name}<small>Created {ago(s.created_at)}</small></span>
                 <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
             {:else}
               <li>There are no public links.</li>
@@ -263,16 +280,52 @@
         <button class="primary" disabled={busy}>Change password</button>
         {@render problem()}
       </form>
+    {:else if page === "plan"}
+      {#if account}
+        <section>
+          <h2>{plan?.name ?? account.plan}{#if plan && account.plan !== "free"}, {plan.price}{/if}</h2>
+          <meter min="0" max={account.space} value={account.used} aria-label="Space used"></meter>
+          <p>
+            {#if account.used > account.space * 0.9 && more}You've used {formatSpace(account.used)} of {formatSpace(account.space)}. {more.name} gives you {more.space} for {more.price}.
+            {:else}{formatSize(account.used)} of {formatSpace(account.space)} used{/if}
+          </p>
+          {#if account.grace}<p class="danger">{account.plan === "free" ? "Your plan has ended." : "Your files don't fit into your new plan."} You can read and download everything until {day(account.grace)}. Then the oldest files are deleted until the rest fits, and your notes stay.</p>
+          {:else if account.until}<p>{account.renews ? "Renews" : "Ends"} on {day(account.until)}</p>{/if}
+          <div class="buttons">
+            {#if account.plan !== "power"}<button class="primary" onclick={() => (ui.plans = "")}>Get more space</button>{:else}<button class="secondary" onclick={() => (ui.plans = "")}>See plans</button>{/if}
+            {#if account.paid}<button class="secondary" onclick={() => run(manage)} disabled={busy}>Manage payments</button>{/if}
+          </div>
+          {@render problem()}
+        </section>
+        <fieldset>
+          <legend>When your space is full</legend>
+          <label class="check"><input type="radio" name="full" checked={account.full === "ask"} onchange={() => choose("ask")} disabled={busy} />Ask me</label>
+          <label class="check"><input type="radio" name="full" checked={account.full === "always"} onchange={() => choose("always")} disabled={busy} />Delete the oldest files</label>
+          <p>{account.full === "always" ? "Your notes stay, with small previews of the files. Deleted files can't be brought back." : "New files wait on your device until you decide."}</p>
+        </fieldset>
+        <nav><button class="row danger" onclick={() => go("leave")}>Delete account</button></nav>
+      {:else}
+        <section>{@render problem()}{@render waiting()}</section>
+      {/if}
+    {:else if page === "leave"}
+      <form onsubmit={leave}>
+        <p>This deletes all your notes and files from Noteheim and from this device, and signs out your other devices.{#if account?.paid}&nbsp;Your plan is cancelled too and the rest of it isn't paid back.{/if} It can't be undone.</p>
+        <input type="text" value={store.me?.name} autocomplete="username" hidden />
+        <label>Password <input class="field" type="password" bind:value={old} autocomplete="current-password" required {@attach focus} /></label>
+        <button class="secondary danger" disabled={busy}>Delete my account</button>
+        {@render problem()}
+      </form>
     {:else if store.local}
       <section>
-        <h2>Your notes are only on this device</h2>
-        <p>If you lose it, they are gone. With your own server they are also on your other devices, encrypted on the way and on the server.</p>
+        <h2>Your notes are only {isDesktop ? "on this device" : "in this browser"}</h2>
+        <p>If you {isDesktop ? "lose it" : "clear its data or lose the device"}, they are gone. With an account they are also on your other devices, encrypted so that only you can read them.</p>
         <button class="primary" onclick={setUpSync}>Set up sync</button>
       </section>
       <nav><button class="row danger" onclick={deleteAll} disabled={busy}>Delete all notes on this device</button></nav>
     {:else}
       <p class="me">Signed in to <span class="address">{at.host}</span> as <span class="address">{store.me?.name}</span></p>
       <nav>
+        {#if server.cloud}{@render row("plan", "Your space, and what happens when it's full")}{/if}
         {@render row("devices", isTouch ? "Add another device, or sign one out" : "Add your phone, or sign out a device")}
         {@render row("links", "Files you shared, and revoking them")}
         {#if store.me?.is_admin}{@render row("people", "Who can use this server")}{/if}
@@ -320,6 +373,11 @@
   .check { width: auto; display: flex; align-items: center; gap: 8px; min-height: 32px; cursor: pointer; }
   .check input { width: 18px; height: 18px; margin: 0; accent-color: var(--marigold); }
   form button { min-height: 44px; }
+  fieldset { display: grid; gap: 6px; justify-items: start; min-width: 0; margin: 0; padding: 16px 0; border: 0; border-top: 1px solid var(--line); }
+  legend { float: left; width: 100%; padding: 0; font-weight: 600; }
+  meter { width: 100%; height: 14px; }
+  .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
+  .buttons button { min-height: 44px; }
   .qr { width: 220px; border-radius: 10px; overflow: hidden; background: #fff; }
   .qr :global(svg) { display: block; }
   .address { color: var(--ink); }

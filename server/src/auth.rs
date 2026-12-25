@@ -193,7 +193,7 @@ impl Credentials {
             return Ok(());
         }
         Err(Error::bad(if self.device.native {
-            "This server needs a newer app. Download it at github.com/riki137/noteheim/releases"
+            "This server needs a newer app. Download it at github.com/noteheim/noteheim/releases"
         } else {
             "Noteheim was updated. Close all its tabs and windows, then open it again."
         }))

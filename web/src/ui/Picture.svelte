@@ -39,6 +39,8 @@
   {#if src}<img {src} alt={f.name} decoding="async" draggable="false" />{/if}
   {#if part !== undefined}
     <span class="center" style:--part={part}><span class="ring"></span></span>
+  {:else if store.removed.has(f.id)}
+    <span class="removed">Removed to make space</span>
   {:else if isVideo(f)}
     <span class="center"><Icon name="play" size={26} /></span>
   {/if}
@@ -51,5 +53,6 @@
   img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; }
   .center { position: absolute; inset: 0; margin: auto; width: 50px; height: 50px; display: grid; place-items: center; border-radius: 50%; background: rgb(28 35 38 / 0.62); color: #fff; }
   .ring { width: 38px; height: 38px; border-radius: 50%; background: conic-gradient(#fff calc(var(--part) * 360deg), rgb(255 255 255 / 0.25) 0); mask: radial-gradient(circle, transparent 15px, #000 16px); }
+  .removed { position: absolute; left: 8px; right: 8px; top: 50%; translate: 0 -50%; width: fit-content; margin: auto; padding: 4px 10px; border-radius: 10px; background: rgb(28 35 38 / 0.72); color: #fff; font-size: 13px; text-align: center; }
   .duration { position: absolute; left: 8px; top: 8px; padding: 1px 7px; border-radius: 10px; background: rgb(28 35 38 / 0.62); color: #fff; font-size: 12px; }
 </style>

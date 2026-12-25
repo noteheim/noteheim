@@ -1,7 +1,8 @@
 import { rgbaToThumbHash, thumbHashToDataURL } from "thumbhash";
-import { fileUrl, headers, thumbUrl, toError, uuid } from "./api";
+import { ApiError, fileUrl, headers, thumbUrl, toError, uuid } from "./api";
 import { newKey, openFile, openThumb } from "./crypto";
 import { getUpload } from "./db";
+import { store } from "./store.svelte";
 import type { FileInfo } from "./types";
 
 export interface Prepared {
@@ -110,7 +111,12 @@ export const loadThumb = async (f: FileInfo) =>
   (await getUpload(f.id))?.thumb ?? openThumb(f.key, await (await download(thumbUrl(f.id))).blob());
 export const loadFile = async (f: FileInfo, progress?: (part: number) => void, url = fileUrl(f.id)) => {
   const file = (await getUpload(f.id))?.file;
-  return file ? file.slice(0, file.size, f.mime) : openFile(f.key, f.size, f.mime, (await download(url)).body!, progress);
+  if (file) return file.slice(0, file.size, f.mime);
+  const res = await download(url).catch((e) => {
+    if (e instanceof ApiError && e.status === 410) store.markRemoved([f.id]);
+    throw e;
+  });
+  return openFile(f.key, f.size, f.mime, res.body!, progress);
 };
 
 const blurs = new Map<string, string>();
@@ -138,6 +144,9 @@ export function formatSize(bytes: number) {
   const n = bytes / 1024 ** i;
   return `${n < 10 && i ? n.toFixed(1) : Math.round(n)} ${units[i]}`;
 }
+
+/** "1 GB", and not "1.0 GB" like a file that happens to be that big. */
+export const formatSpace = (bytes: number) => `${+(bytes / 1024 ** 3).toFixed(1)} GB`;
 
 export function formatDuration(seconds: number) {
   const s = Math.round(seconds);

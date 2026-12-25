@@ -349,8 +349,8 @@ fn login_item(exe: &str) -> String {
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
-  <key>Label</key><string>io.github.riki137.noteheim</string>
-  <key>AssociatedBundleIdentifiers</key><string>io.github.riki137.noteheim</string>
+  <key>Label</key><string>com.noteheim.desktop</string>
+  <key>AssociatedBundleIdentifiers</key><string>com.noteheim.desktop</string>
   <key>ProgramArguments</key><array><string>{exe}</string><string>--hidden</string></array>
   <key>RunAtLoad</key><true/>
   <key>ProcessType</key><string>Interactive</string>
@@ -370,7 +370,9 @@ fn start_at_login(app: &tauri::App) -> std::result::Result<(), Box<dyn std::erro
         return Ok(());
     }
     let agents = home.join("Library/LaunchAgents");
-    let plist = agents.join("io.github.riki137.noteheim.plist");
+    // Left by 0.1.0. With both entries the app would start twice and show its window.
+    let _ = std::fs::remove_file(agents.join("io.github.riki137.noteheim.plist"));
+    let plist = agents.join("com.noteheim.desktop.plist");
     let added = app.path().app_data_dir()?.join("login-item-added");
     let wanted = login_item(exe.to_str().ok_or("path is not UTF-8")?);
     // An entry that is still there follows the app when it moves between the two folders.
