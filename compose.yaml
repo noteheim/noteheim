@@ -7,6 +7,10 @@ services:
       - "8080:8080"
     volumes:
       - data:/data
+    # The server needs nothing but its data folder.
+    read_only: true
+    cap_drop: [ALL]
+    security_opt: ["no-new-privileges:true"]
     # Optional: create the first account here instead of on the welcome screen.
     # environment:
     #   NOTEHEIM_USER: me

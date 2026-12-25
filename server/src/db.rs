@@ -1,13 +1,15 @@
 use crate::{App, Error, Result};
 use rusqlite::{params, Connection, Transaction};
 use std::{
+    os::unix::fs::DirBuilderExt,
     path::Path,
     sync::{Arc, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
 pub fn open(dir: &Path) -> Result<Connection> {
-    std::fs::create_dir_all(dir.join("files"))?;
+    // Other users of the same computer have no business in there.
+    std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join("files"))?;
     let db = Connection::open(dir.join("noteheim.db"))?;
     // synchronous=FULL: once a client is told "saved" it drops its own copy from the outbox,
     // so the write has to survive a power cut. cache_size and mmap keep memory small.

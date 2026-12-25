@@ -57,7 +57,7 @@ private suspend fun accountKey(login: Login, wrap: ByteArray, mine: String): Str
     if (login.key != null && (mine.isEmpty() || !fits(mine))) {
         throw ApiException(0, "The password was reset on the server, but your notes are still locked with the old one. Sign in first on a device where you used Noteheim before, then here.")
     }
-    val key = mine.ifEmpty(::newKey)
+    val key = if (login.key != null) mine else newKey() // never one from an account on another server
     Repo.api.call<Unit>(
         "PUT", "/api/key",
         obj("key" to wrapKey(wrap, key), "replaces" to login.key, "old_notes_key" to if (login.key == null) oldNotesKey(key) else null),

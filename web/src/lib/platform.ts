@@ -89,7 +89,7 @@ export async function open(f: FileInfo) {
   try {
     const blob = await fetchWhole(f);
     // This tab counts as a part of the app. A page or a drawing with a script in it could read the notes, so it is shown as text.
-    const safe = /^(image\/(?!svg)|video\/|audio\/|application\/pdf$)/.test(f.mime) ? f.mime : "text/plain;charset=utf-8";
+    const safe = /^(image\/(?!svg)|video\/|audio\/|application\/pdf$)/i.test(f.mime) ? f.mime : "text/plain;charset=utf-8";
     const url = URL.createObjectURL(blob.slice(0, blob.size, safe));
     if (tab) tab.location.href = url;
     setTimeout(() => URL.revokeObjectURL(url), 60_000);

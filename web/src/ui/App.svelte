@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { key, setKey, type SignedIn } from "../lib/account";
+  import { key as current, setKey, type SignedIn } from "../lib/account";
   import { api } from "../lib/api";
   import { store } from "../lib/store.svelte";
   import { setSignedOutHandler, start, stop } from "../lib/sync";
@@ -12,10 +12,10 @@
   /** An open dialog covers everything outside of it, so the toast has to be inside. */
   const onTop = (el: HTMLElement) => void [...document.querySelectorAll("dialog[open]")].at(-1)?.append(el);
 
-  let signIn = $state(!store.me || !key);
+  let signIn = $state(!store.me || !current);
 
   async function boot() {
-    if (!store.me || !key) return;
+    if (!store.me || !current) return;
     await store.load();
     void start(store.me);
     // Renews the cookie and picks up a changed name. Not needed to show anything.
@@ -31,7 +31,8 @@
 
   async function signedIn({ me, key }: SignedIn) {
     // Another account must never see, or send, what the previous one left on this device.
-    if (store.me && store.me.id !== me.id) await stop();
+    // The id alone doesn't say it, every server has an account number 1.
+    if (store.me && (store.me.id !== me.id || (current && current !== key))) await stop();
     setKey(key);
     signIn = false;
     store.me = me;

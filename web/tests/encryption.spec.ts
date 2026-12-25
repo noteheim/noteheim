@@ -84,6 +84,29 @@ test("a password reset on the server is repaired by a device that has the key", 
   await expect(bubbles(fresh)).toContainText("still here");
 });
 
+test("another server doesn't get anything from the previous one", async ({ server, browser }) => {
+  const pc = await server.device(browser);
+  const note = pc.getByLabel("Note", { exact: true });
+  await note.fill("already sent");
+  await note.press("Enter");
+  await expect.poll(() => pc.evaluate(() => fetch("/api/messages").then(async (r) => (await r.json()).messages.length))).toBe(1);
+  await server.stop();
+  await note.fill("never sent");
+  await note.press("Enter");
+  await expect(pc.getByText("never sent")).toBeVisible();
+
+  // A new server at the same address. Its first account has the same number.
+  rmSync(server.dir, { recursive: true });
+  mkdirSync(server.dir);
+  await server.start();
+  await server.signIn(pc);
+  await note.fill("first here");
+  await note.press("Enter");
+  await expect.poll(() => pc.evaluate(() => fetch("/api/messages").then(async (r) => (await r.json()).messages.length))).toBe(1);
+  await expect(pc.getByText("first here")).toBeVisible();
+  await expect(pc.getByText(/already sent|never sent/)).toHaveCount(0);
+});
+
 test("sound and video play from any point without downloading everything", async ({ server, browser }) => {
   const page = await server.device(browser);
   await page.evaluate(() => navigator.serviceWorker.ready);

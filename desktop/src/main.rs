@@ -171,9 +171,22 @@ fn save_file(app: AppHandle, file: Source) -> Result<()> {
     Ok(())
 }
 
-/// Opens in the system's default app. The page only asks for this with documents and media.
+/// The system decides by the extension what to do with a file, and some start a program: Windows runs a .js, whose type
+/// is text/javascript. The type comes from whoever made the note, so it doesn't count here.
+fn opens_safely(name: &str) -> bool {
+    const SAFE: &[&str] = &[
+        "pdf", "txt", "md", "log", "csv", "json", "xml", "html", "htm", "svg", "png", "jpg", "jpeg", "gif", "webp", "avif", "heic", "bmp",
+        "tif", "tiff", "mp4", "m4v", "mov", "webm", "mkv", "avi", "mp3", "m4a", "aac", "ogg", "opus", "wav", "flac",
+    ];
+    safe_name(name).rsplit_once('.').is_some_and(|(_, e)| SAFE.contains(&e.to_ascii_lowercase().as_str()))
+}
+
+/// Opens PDFs, text, web pages and media in the system's default app. Everything else is only saved.
 #[tauri::command(async)]
 fn open_file(app: AppHandle, file: Source) -> Result<()> {
+    if !opens_safely(&file.name) {
+        return save_file(app, file);
+    }
     let path = file.download(&app.path().app_cache_dir().map_err(|e| e.to_string())?.join("opened"))?;
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
 }
@@ -456,6 +469,16 @@ mod tests {
         assert_eq!(safe_name(".."), "file");
         assert_eq!(safe_name("Faktúra 1.pdf"), "Faktúra 1.pdf");
         assert!(free_path(Path::new("/nowhere"), "a/b").starts_with("/nowhere"));
+    }
+
+    #[test]
+    fn programs_are_not_opened() {
+        for ok in ["a.pdf", "Photo.JPG", "a.b.txt"] {
+            assert!(opens_safely(ok), "{ok}");
+        }
+        for bad in ["a.js", "a.txt.exe", "a.exe. ", "a.command", "a.desktop", "a.lnk", "a.pdf:x.exe", "pdf", "", ".."] {
+            assert!(!opens_safely(bad), "{bad}");
+        }
     }
 
     /// The same file is in web/tests/crypto.spec.ts.

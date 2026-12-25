@@ -10,8 +10,12 @@ use axum::{
     http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
-    serve::ListenerExt,
     Json, Router,
+};
+use hyper_util::{
+    rt::{TokioExecutor, TokioIo, TokioTimer},
+    server::conn::auto,
+    service::TowerToHyperService,
 };
 use rusqlite::Connection;
 use std::{
@@ -22,7 +26,11 @@ use std::{
     time::Duration,
 };
 use tokio::sync::watch;
-use tower_http::cors::CorsLayer;
+use tower_http::{cors::CorsLayer, timeout::RequestBodyTimeoutLayer};
+
+/// How long a connection may wait for the next request, or for the rest of one. Longer than proxies keep theirs open
+/// (Caddy 2 minutes, Cloudflare Tunnel 90 seconds), so that they never send a request into a closed one.
+const IDLE: Duration = Duration::from_secs(150);
 
 pub struct App {
     db: Mutex<Connection>,
@@ -153,10 +161,10 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/events", get(sync::events))
         .route("/api/messages", get(sync::list))
         .route("/api/messages/{id}", put(sync::put).patch(sync::edit).delete(sync::delete).layer(DefaultBodyLimit::max(4 << 20)))
-        .route("/api/push", get(push::status).put(push::subscribe).delete(push::unsubscribe))
+        .route("/api/push", get(push::status).put(push::subscribe).delete(push::unsubscribe).layer(DefaultBodyLimit::max(2 << 20)))
         .route("/api/files", post(files::create))
         .route("/api/files/{id}", patch(files::upload).layer(DefaultBodyLimit::disable()))
-        .route("/api/files/{id}/thumb", put(files::put_thumb))
+        .route("/api/files/{id}/thumb", put(files::put_thumb).layer(DefaultBodyLimit::max(1 << 20)))
         .route("/api/files/{id}/share", put(files::share).delete(files::unshare))
         .route("/api/shares", get(files::shares))
         .route("/api/shares/{token}", get(files::shared)) // this one and the next are public
@@ -164,6 +172,9 @@ fn router(app: Arc<App>) -> Router {
         .route("/files/{id}", get(files::get_file))
         .route("/thumbs/{id}", get(files::get_thumb))
         .fallback(web)
+        // Whoever isn't signed in can only send little, because it is kept in memory until all of it is here.
+        .layer(DefaultBodyLimit::max(64 << 10))
+        .layer(RequestBodyTimeoutLayer::new(Duration::from_secs(60)))
         .layer(cors)
         .with_state(app)
 }
@@ -226,18 +237,33 @@ async fn serve(dir: PathBuf, port: &str) -> Result<()> {
         Err(_) => tokio::net::TcpListener::bind(format!("0.0.0.0:{port}")).await?,
     };
     println!("Noteheim {} is listening on port {port}", env!("CARGO_PKG_VERSION"));
-    let listener = listener.tap_io(|tcp| {
-        let _ = tcp.set_nodelay(true); // small events must leave immediately
-    });
     let mut term = tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())?;
     tokio::select! {
-        r = axum::serve(listener, router(app.clone())) => r?,
+        _ = accept(listener, router(app.clone())) => {}
         _ = term.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
     // Event streams never end by themselves, so stop at once. Committed data is already on disk.
     let _db = app.db.lock();
     std::process::exit(0)
+}
+
+/// Like axum::serve, which has no timeouts. Connections that never send anything would stay open forever.
+async fn accept(listener: tokio::net::TcpListener, router: Router) {
+    let service = TowerToHyperService::new(router);
+    let mut http = auto::Builder::new(TokioExecutor::new());
+    http.http1().timer(TokioTimer::new()).header_read_timeout(IDLE).max_buf_size(64 * 1024);
+    loop {
+        let Ok((tcp, _)) = listener.accept().await else {
+            tokio::time::sleep(Duration::from_millis(100)).await; // too many open files, for example
+            continue;
+        };
+        let _ = tcp.set_nodelay(true); // small events must leave immediately
+        let (http, service) = (http.clone(), service.clone());
+        tokio::spawn(async move {
+            let _ = http.serve_connection(TokioIo::new(tcp), service).await; // an error is only a lost connection
+        });
+    }
 }
 
 /// Docker health check: the image has no shell or curl.

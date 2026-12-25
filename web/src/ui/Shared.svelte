@@ -22,7 +22,7 @@
   let broken = $state(false);
 
   // Someone else chose the type. Only these are shown, because they can't run a script. SVG could, in a new tab.
-  const kind = $derived(f && /^(?:(image)\/(?!svg)|(video)\/|(audio)\/)/.exec(f.mime)?.slice(1).find(Boolean));
+  const kind = $derived(f && /^(?:(image)\/(?!svg)|(video)\/|(audio)\/)/.exec(f.mime.toLowerCase())?.slice(1).find(Boolean));
   const gone = "This link doesn't work. It was revoked, or the file was deleted.";
 
   async function open() {

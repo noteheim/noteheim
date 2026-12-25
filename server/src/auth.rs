@@ -27,8 +27,39 @@ const LOCKOUT: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct Limits {
-    pairs: Mutex<HashMap<String, (i64, Instant, String)>>,
+    pairs: Mutex<HashMap<String, Pair>>,
     fails: Mutex<HashMap<String, (u32, Instant)>>,
+}
+
+struct Pair {
+    user: i64,
+    session: i64,
+    at: Instant,
+    key: String,
+}
+
+impl Limits {
+    /// Counts a guess before it is checked, so parallel ones can't slip past the limit. An account that exists is
+    /// always counted. Other names only up to a point, otherwise anyone could fill the memory with them.
+    // ponytail: counted per name, because the client address is unreliable behind a proxy. Someone
+    // could keep a name locked for new logins; devices already signed in are not affected.
+    fn attempt(&self, key: String, exists: bool) -> Result<()> {
+        let mut fails = self.fails.lock().unwrap();
+        fails.retain(|_, (_, at)| at.elapsed() < LOCKOUT);
+        if !exists && fails.len() >= 1000 {
+            return Ok(());
+        }
+        let f = fails.entry(key).or_insert((0, Instant::now()));
+        if f.0 >= MAX_FAILS {
+            return Err(Error(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Wait 30 seconds.".into()));
+        }
+        *f = (f.0 + 1, Instant::now());
+        Ok(())
+    }
+
+    fn succeeded(&self, key: &str) {
+        self.fails.lock().unwrap().remove(key);
+    }
 }
 
 pub fn random_hex<const N: usize>() -> String {
@@ -182,9 +213,11 @@ async fn start_session(app: &Arc<App>, headers: &HeaderMap, user: i64, device: D
     let name: String = device.device.chars().take(64).collect();
     let me = app
         .run(move |db| {
+            // A random id is never used again. SQLite would give the id of a deleted session to the next one, and whatever
+            // the old one still has open would go on. 53 bits, because JavaScript can't count further.
             db.execute(
-                "INSERT INTO session (token_hash, media_key, user_id, device_name, created_at, last_seen)
-                 VALUES (?1, ?2, ?3, ?4, ?5, ?5)",
+                "INSERT INTO session (id, token_hash, media_key, user_id, device_name, created_at, last_seen)
+                 VALUES (random() & 0x1fffffffffffff, ?1, ?2, ?3, ?4, ?5, ?5)",
                 params![hash, media, user, name, now()],
             )?;
             me_json(db, user)
@@ -233,21 +266,8 @@ pub fn first_user(db: &mut rusqlite::Connection, name: &str, hash: &str) -> Resu
 
 pub async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(c): Json<Credentials>) -> Result<Response> {
     c.check_version()?;
-    let hash = auth_hash(&c.auth)?;
-    // ponytail: counted per name, because the client address is unreliable behind a proxy. Someone
-    // could keep a name locked for new logins; devices already signed in are not affected.
-    let key = c.name.trim().to_lowercase();
-    {
-        let mut fails = app.limits.fails.lock().unwrap();
-        fails.retain(|_, (_, at)| at.elapsed() < LOCKOUT);
-        if fails.get(&key).is_some_and(|(n, _)| *n >= MAX_FAILS) || fails.len() > 1000 {
-            return Err(Error(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Wait 30 seconds.".into()));
-        }
-        // Counted before the check, so parallel guesses can't slip past the limit.
-        let f = fails.entry(key.clone()).or_insert((0, Instant::now()));
-        *f = (f.0 + 1, Instant::now());
-    }
-    let name = c.name.trim().to_string();
+    let (name, hash) = (check_name(&c.name)?, auth_hash(&c.auth)?);
+    let key = name.to_lowercase();
     let found: Option<(i64, String, Option<String>)> = app
         .run(move |db| {
             Ok(db
@@ -255,6 +275,7 @@ pub async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(c): Jso
                 .optional()?)
         })
         .await?;
+    app.limits.attempt(key.clone(), found.is_some())?;
     let wrong = || Error(StatusCode::UNAUTHORIZED, "Wrong name or password".into());
     let (user, stored, wrapped) = found.ok_or_else(wrong)?;
     if let Some((salt, old)) = legacy(&stored) {
@@ -266,7 +287,7 @@ pub async fn login(State(app): State<Arc<App>>, headers: HeaderMap, Json(c): Jso
     } else if stored != hash {
         return Err(wrong());
     }
-    app.limits.fails.lock().unwrap().remove(&key);
+    app.limits.succeeded(&key);
     start_session(&app, &headers, user, c.device, wrapped).await
 }
 
@@ -355,6 +376,10 @@ pub struct NewPassword {
 pub async fn password(State(app): State<Arc<App>>, user: User, Json(p): Json<NewPassword>) -> Result<StatusCode> {
     check_key(&p.key)?;
     let (old, new) = (auth_hash(&p.old)?, auth_hash(&p.new)?);
+    // Otherwise a stolen session could guess the password here, without the limit for signing in. No name has a line
+    // break at the start, so this is never the same key.
+    let key = format!("\n{}", user.id);
+    app.limits.attempt(key.clone(), true)?;
     app.run(move |db| {
         let tx = db.transaction()?;
         let changed = tx.execute(
@@ -368,6 +393,7 @@ pub async fn password(State(app): State<Arc<App>>, user: User, Json(p): Json<New
         Ok(tx.commit()?)
     })
     .await?;
+    app.limits.succeeded(&key);
     app.changed.send_replace(());
     Ok(StatusCode::NO_CONTENT)
 }
@@ -382,8 +408,8 @@ pub async fn pair(State(app): State<Arc<App>>, user: User, Json(p): Json<NewPair
     check_key(&p.key)?;
     let code = random_hex::<16>();
     let mut pairs = app.limits.pairs.lock().unwrap();
-    pairs.retain(|_, (id, at, _)| *id != user.id && at.elapsed() < PAIR_TTL);
-    pairs.insert(code.clone(), (user.id, Instant::now(), p.key));
+    pairs.retain(|_, p| p.user != user.id && p.at.elapsed() < PAIR_TTL);
+    pairs.insert(code.clone(), Pair { user: user.id, session: user.session, at: Instant::now(), key: p.key });
     Ok(Json(json!({ "code": code, "expires_in": PAIR_TTL.as_secs() })))
 }
 
@@ -395,11 +421,17 @@ pub struct Claim {
 }
 
 pub async fn claim(State(app): State<Arc<App>>, headers: HeaderMap, Json(c): Json<Claim>) -> Result<Response> {
+    let expired = || Error(StatusCode::GONE, "This code has expired. Create a new one in Settings.".into());
     let found = app.limits.pairs.lock().unwrap().remove(&c.code);
-    match found {
-        Some((user, at, key)) if at.elapsed() < PAIR_TTL => start_session(&app, &headers, user, c.device, Some(key)).await,
-        _ => Err(Error(StatusCode::GONE, "This code has expired. Create a new one in Settings.".into())),
+    let p = found.filter(|p| p.at.elapsed() < PAIR_TTL).ok_or_else(expired)?;
+    // A device that was signed out in the meantime must not get back in with a code it made before.
+    let valid = app
+        .run(move |db| Ok(db.query_row("SELECT EXISTS(SELECT 1 FROM session WHERE id = ?)", [p.session], |r| r.get::<_, bool>(0))?))
+        .await?;
+    if !valid {
+        return Err(expired());
     }
+    start_session(&app, &headers, p.user, c.device, Some(p.key)).await
 }
 
 fn admin(user: User) -> Result<()> {
