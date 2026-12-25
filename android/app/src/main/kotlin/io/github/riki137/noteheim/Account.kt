@@ -12,6 +12,7 @@ suspend fun status(): Status {
     val s = Repo.api.call<Status>("GET", "/api/status")
     if (s.app != "noteheim") throw ApiException(0, "There is no Noteheim server at this address.")
     if (s.id == null) throw ApiException(0, "This server is too old for this app. Update the server first.")
+    if (Repo.local && !s.dates) throw ApiException(0, "This server is too old to keep the dates of your notes. Update the server first.")
     return s
 }
 
@@ -30,6 +31,7 @@ suspend fun signIn(name: String, password: String, setup: Boolean) {
 suspend fun claim(pairCode: String) {
     val secret = pairCode.substringAfter('.', "")
     if (!Regex("[0-9a-f]{64}").matches(secret)) throw ApiException(0, "This code is not complete. Create a new one in Settings.")
+    if (Repo.local) status()
     val login = Repo.api.call<Login>("POST", "/api/pair/claim", obj("code" to pairCode.substringBefore('.'), "device" to device, "native" to true))
     accept(login) { unwrapKey(secret.hexToByteArray(), login.key!!) ?: throw ApiException(0, "This code doesn't work. Create a new one in Settings.") }
 }

@@ -2,9 +2,11 @@
   import { claim, signIn, status, type SignedIn } from "../lib/account";
   import { ApiError, isDesktop, server, setServer, withScheme } from "../lib/api";
   import { shell } from "../lib/platform";
+  import { store } from "../lib/store.svelte";
+  import { NOBODY } from "../lib/types";
   import WindowControls from "./WindowControls.svelte";
 
-  let { done }: { done: (s: SignedIn) => void } = $props();
+  let { done, back }: { done: (s: SignedIn) => Promise<void>; back: () => void } = $props();
 
   let setup = $state(false);
   let url = $state(server.url);
@@ -36,7 +38,7 @@
     run(async () => {
       const s = await claim(code);
       history.replaceState(null, "", "/");
-      done(s);
+      await done(s);
     });
 
   const submit = (e: SubmitEvent) => {
@@ -47,7 +49,7 @@
         url = server.url;
         return check();
       }
-      done(await signIn(name, password, setup));
+      await done(await signIn(name, password, setup));
     });
   };
 
@@ -72,8 +74,15 @@
         <button class="primary" type="button" onclick={pair} disabled={busy}>Sign in</button>
       {/if}
     {:else if !known}
+      {#if store.local}<p>The notes on this device will be added to your account on the server.</p>{/if}
       <label>Server address <input class="field" bind:value={url} placeholder="notes.example.com" autocapitalize="off" spellcheck="false" required /></label>
       <button class="primary" disabled={busy}>Continue</button>
+      {#if store.local}
+        <button class="secondary" type="button" onclick={back} disabled={busy}>Back to my notes</button>
+      {:else if !store.me}
+        <button class="secondary" type="button" onclick={() => run(() => done({ me: NOBODY, key: "" }))} disabled={busy}>Start without a server</button>
+        <p class="hint">Your notes stay on this device. You can add a server later, in Settings.</p>
+      {/if}
     {:else}
       {#if setup}<p>This is the first account on this server. You can add more people later in Settings.</p>{/if}
       <label>Name <input class="field" bind:value={name} autocomplete="username" autocapitalize="off" spellcheck="false" maxlength="64" required /></label>
@@ -92,6 +101,7 @@
   form { width: min(100%, 340px); display: flex; flex-direction: column; gap: 16px; }
   h1 { margin: 0; font-size: 26px; font-weight: 650; letter-spacing: -0.01em; }
   p { margin: 0; color: var(--quiet); }
+  .hint { margin-top: -8px; font-size: 14px; }
   label { display: grid; gap: 6px; font-size: 15px; }
   a.primary { display: grid; place-items: center; text-decoration: none; }
   .error { color: var(--danger); }

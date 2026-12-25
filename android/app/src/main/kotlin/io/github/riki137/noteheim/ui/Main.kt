@@ -163,7 +163,7 @@ fun Main(ui: Ui) {
     }
 
     fun delete(ids: Collection<String>) {
-        val text = if (ids.size == 1) "Delete this message on all your devices?" else "Delete ${ids.size} messages on all your devices?"
+        val text = "Delete ${if (ids.size == 1) "this message" else "${ids.size} messages"}${if (Repo.local) "" else " on all your devices"}?"
         ask = Question(text, "Delete") {
             ids.forEach(Repo::delete)
             ui.selected = emptySet()
@@ -306,13 +306,13 @@ fun Main(ui: Ui) {
             } else {
                 Box(Modifier.padding(start = 10.dp)) { Logo(30.dp) }
                 Title("Noteheim", Modifier.padding(start = 10.dp))
-                Box(Modifier.weight(1f).padding(start = 10.dp)) { if (!online) Connecting() }
+                Box(Modifier.weight(1f).padding(start = 10.dp)) { if (!online && !Repo.local) Connecting() }
                 IconButton({ searching = true }) { Icon(Icons.search.value, "Search") }
                 IconButton({ ui.settings = true }) { Icon(Icons.settings.value, "Settings") }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(c.canvas).staff(c.staff), Alignment.TopCenter) {
-            if (messages.isEmpty()) Empty("Write something down, or share a file here. It shows up on all your devices.")
+            if (messages.isEmpty()) Empty("Write something down, or share a file here." + if (Repo.local) "" else " It shows up on all your devices.")
             // With the list of matches open, there is room to bring even the oldest note out from under it.
             val covered = searching && listing && results != null
             Stream(ui, messages, list, if (covered) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, found.getOrNull(index)?.id, query.text.toString(), ::open) { ids -> delete(ids) }
@@ -336,7 +336,7 @@ fun Main(ui: Ui) {
         Viewer(gallery.ifEmpty { listOf(first) }, first) { ui.viewing = null }
     }
     ui.sharing?.let { ShareDialog(it) { ui.sharing = null } }
-    if (ui.settings) Settings(ui::clear) { ui.settings = false }
+    if (ui.settings) Settings(ui::clear, { ui.connecting = true }) { ui.settings = false }
 }
 
 @Composable
@@ -387,7 +387,7 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
         if (sent && target != null) {
             Item(Icons.file, "Open", choose { open(target) })
             Item(Icons.download, "Save file", choose { save(context, target) })
-            Item(Icons.link, "Public link", choose { ui.sharing = target })
+            if (!Repo.local) Item(Icons.link, "Public link", choose { ui.sharing = target })
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })
         Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })

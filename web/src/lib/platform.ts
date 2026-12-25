@@ -6,7 +6,7 @@ import { store } from "./store.svelte";
 import type { FileInfo, Preview } from "./types";
 
 /** The few things a browser tab and the desktop app do differently. */
-const invoke = (command: string, args?: object): Promise<any> => (window as any).__TAURI__.core.invoke(command, args);
+const invoke = (command: string, args?: object, options?: object): Promise<any> => (window as any).__TAURI__.core.invoke(command, args, options);
 
 /** Whose look the desktop app takes on, see shell.css. */
 export const shell = !isDesktop ? "" : /Mac/.test(navigator.userAgent) ? "macos" : /Linux/.test(navigator.userAgent) ? "linux" : "";
@@ -19,13 +19,22 @@ export const canOpen = (f: FileInfo) => /^(text|image|video|audio)\/|^applicatio
 /** What the desktop app needs to download and decrypt a file by itself. */
 const source = (f: FileInfo) => ({ url: `${fileUrl(f.id)}?k=${server.media_key}`, key: f.key, size: f.size, mime: f.mime, name: f.name });
 
-const failed = (f: FileInfo) => ui.say(`${f.name} couldn't be downloaded`);
+const failed = (f: FileInfo) => ui.say(store.local ? `${f.name} couldn't be opened or saved` : `${f.name} couldn't be downloaded`);
+
+/** Without a server there is nothing to download, only this page has the file. */
+async function native(command: "save_file" | "open_file", f: FileInfo) {
+  if (!store.local) return invoke(command, { file: source(f) });
+  // ponytail: the whole file goes through memory. Send it in pieces if someone keeps files too big for that.
+  const headers = { name: encodeURIComponent(f.name), open: String(command === "open_file") };
+  return invoke("local_file", await (await loadFile(f)).arrayBuffer(), { headers });
+}
 
 /**
  * An address that decrypts while it downloads, so a video starts at once and can be skipped through. Null where nothing
- * can do that: on plain http:// there is no service worker, and WebKitGTK plays only from the network or from memory.
+ * can do that: without a server, on plain http:// there is no service worker, and WebKitGTK plays only from the network or from memory.
  */
 function streamUrl(f: FileInfo): string | null {
+  if (store.local) return null;
   if (isDesktop) return /Linux/.test(navigator.userAgent) ? null : (window as any).__TAURI__.core.convertFileSrc(JSON.stringify(source(f)), "stream");
   if (!navigator.serviceWorker?.controller) return null;
   // The service worker finds the key here. In the address it would end up in the browser's history.
@@ -64,7 +73,7 @@ async function fetchWhole(f: FileInfo) {
 }
 
 export async function save(f: FileInfo) {
-  if (isDesktop) return invoke("save_file", { file: source(f) }).catch(() => failed(f));
+  if (isDesktop) return native("save_file", f).catch(() => failed(f));
   try {
     // ponytail: the whole file goes through the browser's blob storage. Stream it with the service worker if someone
     // saves files too big for that, Safari can't do it though.
@@ -81,7 +90,7 @@ export async function save(f: FileInfo) {
 
 export async function open(f: FileInfo) {
   if (!canOpen(f)) return save(f);
-  if (isDesktop) return invoke("open_file", { file: source(f) }).catch(() => failed(f));
+  if (isDesktop) return native("open_file", f).catch(() => failed(f));
   const stream = streamUrl(f);
   if (stream) return void window.open(stream, "_blank", "noopener");
   // Opened during the click, otherwise the browser blocks it.

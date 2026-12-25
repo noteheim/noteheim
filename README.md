@@ -47,7 +47,7 @@ The server runs in Docker, a Raspberry Pi is more than enough. On an iPhone it r
   <a href="https://github.com/riki137/noteheim/releases/latest/download/Noteheim_aarch64.flatpak"><img src="https://img.shields.io/badge/Other_Linux-.flatpak_aarch64-F6B21B?style=for-the-badge&logo=flatpak&logoColor=F6B21B&labelColor=1C2326" alt="Download Noteheim for other Linux distributions, .flatpak for aarch64"></a>
 </p>
 
-The buttons download the latest version, on iPhone you [install it from Safari](#iphone). The apps connect to your own server, so [set up the server](#install-the-server-with-docker) first.
+The buttons download the latest version, on iPhone you [install it from Safari](#iphone). The apps work on their own, for more than one device [set up the server](#install-the-server-with-docker).
 
 - Windows: the app isn't signed, so SmartScreen asks. Click "More info", then "Run anyway".
 - macOS 13.3+: the app isn't notarized, so the first start is blocked. Allow it in System Settings, Privacy & Security, "Open Anyway".
@@ -157,6 +157,12 @@ If you mount your own folder instead of the named volume, user 1000 has to be ab
 Only when a note is a single link. The desktop or Android app opens the page, reads its title and description and stores them encrypted in the note. Browsers don't allow that, so a link sent from a browser or an iPhone stays plain until one of those apps is opened.
 
 The server never sees the link. The website sees the IP address of your device, the same as when you open the page yourself. The apps never do this with addresses in your home network.
+
+### Can I use it without a server?
+
+Yes, in the desktop and Android apps. Press "Start without a server" on the first screen. Your notes are then only on that one device, so if you lose it, they are gone.
+
+When you have a server, open Settings and press "Set up sync". All your notes and files move to your account and keep their dates, also if the account already has some notes.
 
 ### Does it work offline?
 

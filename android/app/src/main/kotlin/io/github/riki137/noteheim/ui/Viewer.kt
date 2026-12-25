@@ -34,6 +34,7 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.activity.compose.LocalActivity
 import androidx.media3.common.MediaItem
+import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -42,7 +43,9 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import io.github.riki137.noteheim.FileInfo
 import io.github.riki137.noteheim.Repo
+import io.github.riki137.noteheim.fileSource
 import io.github.riki137.noteheim.saveFile
+import io.github.riki137.noteheim.thumbSource
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
 
 @Composable
@@ -82,9 +85,9 @@ private fun Photo(f: FileInfo, tap: () -> Unit) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
     // Not every phone can show every format. The thumbnail always works.
-    if (failed) return AsyncImage(Repo.api.thumb(f), f.name, Modifier.fillMaxSize())
+    if (failed) return AsyncImage(thumbSource(f), f.name, Modifier.fillMaxSize())
     ZoomableAsyncImage(
-        ImageRequest.Builder(context).data(Repo.api.file(f))
+        ImageRequest.Builder(context).data(fileSource(f))
             .placeholderMemoryCacheKey(if (f.has_thumb) Repo.api.thumb(f) else null)
             .listener(onError = { _, _ -> failed = f.has_thumb }).build(),
         f.name,
@@ -98,9 +101,9 @@ private fun Photo(f: FileInfo, tap: () -> Unit) {
 private fun Video(f: FileInfo, playing: Boolean, first: Boolean, controls: (Boolean) -> Unit) {
     val context = LocalContext.current
     val player = remember(f.id) {
-        val source = DefaultMediaSourceFactory(OkHttpDataSource.Factory(Repo.api.http))
+        val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(Repo.api.http)))
         ExoPlayer.Builder(context).setMediaSourceFactory(source).build().apply {
-            setMediaItem(MediaItem.fromUri(Repo.api.file(f)))
+            setMediaItem(MediaItem.fromUri("${fileSource(f)}"))
             playWhenReady = first
             prepare()
         }

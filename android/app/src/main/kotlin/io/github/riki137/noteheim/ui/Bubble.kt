@@ -71,7 +71,9 @@ import io.github.riki137.noteheim.Preview
 import io.github.riki137.noteheim.Repo
 import io.github.riki137.noteheim.blur
 import io.github.riki137.noteheim.formatDuration
+import io.github.riki137.noteheim.fileSource
 import io.github.riki137.noteheim.formatSize
+import io.github.riki137.noteheim.thumbSource
 import java.util.Date
 import kotlin.math.ceil
 import kotlin.math.max
@@ -121,7 +123,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, selecting: Boolean
                     .then(if (selecting) Modifier else Modifier.press(null)),
             ) {
                 Column {
-                    if (visuals.isNotEmpty()) Album(visuals, op != null, progress) { f -> Modifier.press(f) }
+                    if (visuals.isNotEmpty()) Album(visuals, progress) { f -> Modifier.press(f) }
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
                         Column((if (visuals.isEmpty()) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(horizontal = 11.dp, vertical = 7.dp)) {
@@ -269,30 +271,23 @@ private fun ratio(f: FileInfo) = (f.width!!.toFloat() / f.height!!).coerceIn(.6f
 private fun pictureWidth(f: FileInfo, limit: Dp) = minOf(limit, 420.dp, 460.dp * ratio(f)).coerceAtMost(max(220, f.width!!).dp)
 
 @Composable
-private fun Album(files: List<FileInfo>, pending: Boolean, progress: Map<String, Float>, press: @Composable (FileInfo) -> Modifier) {
-    if (files.size == 1) return Picture(files[0], pending, progress[files[0].id], press(files[0]).fillMaxWidth().aspectRatio(ratio(files[0])))
+private fun Album(files: List<FileInfo>, progress: Map<String, Float>, press: @Composable (FileInfo) -> Modifier) {
+    if (files.size == 1) return Picture(files[0], progress[files[0].id], press(files[0]).fillMaxWidth().aspectRatio(ratio(files[0])))
     val odd = files.size % 2
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-        if (odd == 1) Picture(files[0], pending, progress[files[0].id], press(files[0]).fillMaxWidth().aspectRatio(2f))
+        if (odd == 1) Picture(files[0], progress[files[0].id], press(files[0]).fillMaxWidth().aspectRatio(2f))
         for (pair in files.drop(odd).chunked(2)) {
             Row(horizontalArrangement = Arrangement.spacedBy(2.dp)) {
-                for (f in pair) Picture(f, pending, progress[f.id], press(f).weight(1f).aspectRatio(1f))
+                for (f in pair) Picture(f, progress[f.id], press(f).weight(1f).aspectRatio(1f))
             }
         }
     }
 }
 
 @Composable
-private fun Picture(f: FileInfo, pending: Boolean, part: Float?, modifier: Modifier) {
-    // While it is being sent, the picture comes from this phone. It stays the source afterwards, so nothing flickers.
-    val model: Any = remember(f.id) {
-        val local = Repo.thumbnail(f.id).takeIf { it.exists() } ?: Repo.original(f.id)
-        when {
-            pending && local.exists() -> local
-            f.has_thumb || f.isVideo -> Repo.api.thumb(f)
-            else -> Repo.api.file(f)
-        }
-    }
+private fun Picture(f: FileInfo, part: Float?, modifier: Modifier) {
+    // Until it was sent, the picture comes from this phone. It stays the source afterwards, so nothing flickers.
+    val model = remember(f.id) { if (f.has_thumb || f.isVideo) thumbSource(f) else fileSource(f) }
     Box(modifier, Alignment.Center) {
         blur(f.thumbhash)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         AsyncImage(model, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)

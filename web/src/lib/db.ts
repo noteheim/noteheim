@@ -81,13 +81,42 @@ export const setMeta = (key: string, value: unknown) =>
 
 export const allOps = async () => (await tx<Op[]>(["outbox"], "readonly", (t) => t.objectStore("outbox").getAll())) ?? [];
 export const putOp = (op: Op) => tx(["outbox"], "readwrite", (t) => void t.objectStore("outbox").put(op));
-export const removeOps = (ops: Op[]) =>
+export const removeOps = (ops: Op[], keepFiles = false) =>
   tx(["outbox", "uploads"], "readwrite", (t) => {
     for (const op of ops) {
       t.objectStore("outbox").delete(op.n);
-      for (const f of op.files) t.objectStore("uploads").delete(f.id);
+      if (!keepFiles) for (const f of op.files) t.objectStore("uploads").delete(f.id);
     }
   });
+
+/* Without a server: */
+
+/** Stores the next version of a note, if this is still what comes next. */
+export const replaceMessage = async (m: Message) =>
+  (
+    await tx<Message>(["messages"], "readwrite", (t) => {
+      const store = t.objectStore("messages");
+      const get = store.get(m.id);
+      get.onsuccess = () => get.result?.seq === m.seq! - 1 && store.put(m);
+      return get;
+    })
+  )?.seq === m.seq! - 1;
+
+export const removeMessage = async (m: Message) =>
+  (await tx(["messages", "uploads"], "readwrite", (t) => {
+    t.objectStore("messages").delete(m.id);
+    for (const f of m.files) t.objectStore("uploads").delete(f.id);
+    return t.objectStore("messages").count();
+  })) !== undefined;
+
+/** Replaces all notes with the changes that create them, in one step, so none can be lost on the way. False if that failed. */
+export const toOutbox = async (ops: Op[]) =>
+  (await tx(["messages", "meta", "outbox"], "readwrite", (t) => {
+    for (const op of ops) t.objectStore("outbox").put(op);
+    t.objectStore("messages").clear();
+    t.objectStore("meta").clear();
+    return t.objectStore("outbox").count();
+  })) !== undefined;
 
 export interface Upload {
   file: Blob;

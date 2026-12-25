@@ -100,6 +100,26 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
         for (op in ops) delete("outbox", "n = ?", arrayOf("${op.n}"))
     }
 
+    /* Without a server: */
+
+    /** False when a newer version is there already, or the note is gone. */
+    fun replace(m: Message): Boolean {
+        val row = ContentValues().apply {
+            put("seq", m.seq)
+            put("json", json.encodeToString(m))
+        }
+        return writableDatabase.update("message", row, "id = ? AND seq = ?", arrayOf(m.id, "${m.seq - 1}")) == 1
+    }
+
+    fun remove(id: String) = writableDatabase.delete("message", "id = ?", arrayOf(id))
+
+    /** Replaces all notes with the changes that create them, in one step, so none can be lost on the way. */
+    fun toOutbox(now: Long) = writableDatabase.transaction {
+        for (op in movedOps(before(Long.MAX_VALUE, Int.MAX_VALUE), now, now * 1000)) put(op)
+        delete("message", null, null)
+        delete("meta", null, null)
+    }
+
     fun clear(outboxToo: Boolean) = writableDatabase.transaction {
         delete("message", null, null)
         delete("meta", null, null)

@@ -134,7 +134,17 @@ fun blur(hash: String?): ImageBitmap? {
     }.getOrNull()?.also { blurs.put(hash, it) }
 }
 
-private suspend fun fetch(f: FileInfo, open: () -> OutputStream) = try {
+/* Files that aren't on a server, or not yet, are read from this phone. */
+private fun here(f: FileInfo) = Repo.original(f.id).takeIf { it.exists() }
+fun fileSource(f: FileInfo): Any = here(f) ?: Repo.api.file(f)
+fun thumbSource(f: FileInfo): Any = Repo.thumbnail(f.id).takeIf { it.exists() } ?: Repo.api.thumb(f)
+
+private suspend fun fetch(f: FileInfo, open: () -> OutputStream) {
+    val file = here(f) ?: return download(f, open)
+    withContext(Dispatchers.IO) { open().use { to -> file.inputStream().use { it.copyTo(to) } } }
+}
+
+private suspend fun download(f: FileInfo, open: () -> OutputStream) = try {
     Repo.report(f.id, 0f)
     Repo.api.http.newCall(Request.Builder().url(Repo.api.file(f)).build()).run { r ->
         val from = r.checked().body.source()
@@ -206,8 +216,9 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
 }
 
 fun saveFile(context: Context, f: FileInfo) {
+    val network = if (here(f) == null) NetworkType.CONNECTED else NetworkType.NOT_REQUIRED
     val work = OneTimeWorkRequestBuilder<SaveWorker>().setInputData(workDataOf("file" to json.encodeToString(f)))
-        .setConstraints(Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()).build()
+        .setConstraints(Constraints.Builder().setRequiredNetworkType(network).build()).build()
     WorkManager.getInstance(context).enqueueUniqueWork("save ${f.id}", ExistingWorkPolicy.KEEP, work)
 }
 

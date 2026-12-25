@@ -49,8 +49,10 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import io.github.riki137.noteheim.ApiException
+import io.github.riki137.noteheim.NOBODY
 import io.github.riki137.noteheim.R
 import io.github.riki137.noteheim.Repo
+import io.github.riki137.noteheim.Session
 import io.github.riki137.noteheim.claim
 import io.github.riki137.noteheim.signIn
 import io.github.riki137.noteheim.status
@@ -112,12 +114,13 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
     }
 
     LaunchedEffect(Unit) { if (link == null && saved.isNotEmpty() && !known) check() }
-    BackHandler(link != null || known) { if (link != null) dismiss() else known = false }
+    BackHandler(link != null || known || Repo.local) { if (link == null && known) known = false else dismiss() }
 
     Box(Modifier.fillMaxSize().background(c.bar).safeDrawingPadding().verticalScroll(rememberScrollState()), Alignment.Center) {
         Column(Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(24.dp), Arrangement.spacedBy(16.dp)) {
             Logo(72.dp)
             Text(if (setup) "Create your account" else "Noteheim", color = c.ink, fontSize = 26.sp, fontWeight = FontWeight.SemiBold)
+            if (Repo.local && !known) Text("The notes on this phone will be added to your account on the server.", color = c.quiet)
             when {
                 link != null -> {
                     Text("Sign in to ${link.server} on this phone?", color = c.quiet)
@@ -139,6 +142,17 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
                 !known -> {
                     Field("Server address", url, KeyboardType.Uri, ImeAction.Go, "notes.example.com", go = ::check) { url = it }
                     Primary("Continue", busy || url.isBlank(), ::check)
+                    if (Repo.local) {
+                        TextButton(dismiss, enabled = !busy) { Text("Back to my notes") }
+                    } else if (Repo.me.value == null) {
+                        TextButton({
+                            run {
+                                Repo.signedIn(Session(me = NOBODY))
+                                done()
+                            }
+                        }, enabled = !busy) { Text("Start without a server") }
+                        Text("Your notes stay on this phone. You can add a server later, in Settings.", color = c.quiet, fontSize = 14.sp)
+                    }
                 }
                 else -> {
                     if (setup) Text("This is the first account on this server. You can add more people later in Settings.", color = c.quiet)

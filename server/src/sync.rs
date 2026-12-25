@@ -38,6 +38,8 @@ pub struct NewMessage {
     thread_id: Option<i64>,
     #[serde(default)]
     files: Vec<String>,
+    /// When it was written, if that was before the device had a server. Otherwise the time is now.
+    created_at: Option<i64>,
 }
 
 pub async fn put(
@@ -79,11 +81,25 @@ pub async fn put(
                     return Err(Error::conflict("files_missing")); // the client uploads them again
                 }
             }
+            let created_at: i64 = match m.created_at {
+                // The first free moment from then on, because no two notes of an account have the same time.
+                Some(at) => tx.query_row(
+                    "WITH RECURSIVE moment(at) AS (VALUES (?2) UNION ALL SELECT at + 1 FROM moment
+                       WHERE EXISTS (SELECT 1 FROM message WHERE user_id = ?1 AND created_at = at))
+                     SELECT max(at) FROM moment",
+                    params![user.id, at.clamp(0, now())],
+                    |r| r.get(0),
+                )?,
+                None => tx.query_row(
+                    "SELECT max(?2, 1 + coalesce((SELECT max(created_at) FROM message WHERE user_id = ?1), 0))",
+                    params![user.id, now()],
+                    |r| r.get(0),
+                )?,
+            };
             let seq = next_seq(&tx, user.id)?;
             tx.execute(
-                "INSERT INTO message (id, user_id, thread_id, data, created_at, seq) VALUES (?1, ?2, ?3, ?4,
-                 max(?5, 1 + coalesce((SELECT max(created_at) FROM message WHERE user_id = ?2), 0)), ?6)",
-                params![id, user.id, thread, m.data, now(), seq],
+                "INSERT INTO message (id, user_id, thread_id, data, created_at, seq) VALUES (?, ?, ?, ?, ?, ?)",
+                params![id, user.id, thread, m.data, created_at, seq],
             )?;
             let n = tx.last_insert_rowid();
             for (i, file) in m.files.iter().enumerate() {

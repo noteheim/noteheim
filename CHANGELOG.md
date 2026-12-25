@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Added
+- the desktop and Android apps work without a server. Press "Start without a server" on the first screen, and when you want your notes on more devices, use "Set up sync" in Settings. Everything you have written moves to your account with its original date. The server has to be updated first
 - public links to files. Anyone with the link can open the file without an account, until you revoke it in the file's menu or in Settings. The key is only in the link, so the server still can't read the file
 - reminders - set a time on any note with "Remind me" in its menu. The time is encrypted like the rest of the note
 - the Android app rings even when it's closed, the Windows and macOS apps while they run hidden
@@ -20,6 +21,9 @@ Updating the server and the apps is recommended.
 - signing out a device cancels its sign-in codes too, and `noteheim passwd` closes its open connections
 - desktop apps open PDFs, text, web pages, pictures, video and sound, other files are saved
 - signing in to a different server always starts clean
+
+### Fixed
+- the desktop and web app could show an empty page when a note was still waiting to be sent and another device had already written on a later day
 
 ## [0.1.0] - 2026-12-24
 

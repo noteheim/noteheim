@@ -19,6 +19,11 @@ class Store {
   /** The oldest local message is in the window. */
   atStart = $state(false);
 
+  /** There is no server (yet). */
+  get local() {
+    return this.me?.id === 0;
+  }
+
   private ops = $derived(Map.groupBy ? Map.groupBy(this.outbox, (o) => o.id) : groupBy(this.outbox));
 
   /** Server state with this device's unsent changes on top, so the UI never waits for the network. */
@@ -44,7 +49,8 @@ class Store {
       const remind_at = ops.findLast((x) => x.kind === "remind")?.remind_at;
       list.push({ id: o.id, body, created_at: o.created_at, edited_at: null, deleted: false, files: o.files, remind_at });
     }
-    return list;
+    // Everything else in the outbox is newer than what the server has.
+    return this.outbox.some((o) => o.moved) ? list.sort((a, b) => a.created_at - b.created_at) : list;
   }
 
   /** Every note on this device, oldest first, also the ones that aren't in the window. */
@@ -132,7 +138,8 @@ class Store {
     try {
       localStorage.setItem("snapshot", JSON.stringify({ me: this.me, messages, outbox: this.outbox }));
     } catch {
-      localStorage.removeItem("snapshot"); // storage full: the next start reads IndexedDB instead
+      // Storage full: the next start reads IndexedDB instead. It still has to know whose notes these are.
+      localStorage.setItem("snapshot", JSON.stringify({ me: this.me, messages: [], outbox: [] }));
     }
   }
 

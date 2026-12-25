@@ -26,16 +26,20 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         Repo.ready()
         // After an update from version 0.1, or when signing in was not finished. Unsent messages stay.
-        if (Repo.me.value != null && !Repo.signedIn) ui.expired = true
+        if (Repo.me.value != null && !Repo.signedIn && !Repo.local) ui.expired = true
         ui.restore(getPreferences(MODE_PRIVATE))
         if (savedInstanceState == null) take(intent)
         lifecycleScope.launch { Repo.signedOut.collect { ui.expired = true } }
         setContent {
             Theme {
                 val me by Repo.me.collectAsState()
-                if (me == null || ui.expired || ui.link != null) {
-                    SignIn(ui.link, { ui.link = null }) {
+                if (me == null || ui.expired || ui.link != null || ui.connecting) {
+                    SignIn(ui.link, {
+                        ui.link = null
+                        ui.connecting = false
+                    }) {
                         ui.expired = false
+                        ui.connecting = false
                         ui.link = null
                     }
                 } else {

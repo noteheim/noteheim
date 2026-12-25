@@ -76,7 +76,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), People("People"), Person("Add person"), Password("Change password") }
 
 @Composable
-fun Settings(signedOut: () -> Unit, close: () -> Unit) {
+fun Settings(signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
     val c = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
@@ -205,7 +205,22 @@ fun Settings(signedOut: () -> Unit, close: () -> Unit) {
         key(page) {
             Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
                 when (page) {
-                    Page.Menu -> {
+                    Page.Menu -> if (Repo.local) {
+                        Section("Your notes are only on this phone") {
+                            Quiet("If you lose it, they are gone. With your own server they are also on your other devices, encrypted on the way and on the server.")
+                            Primary("Set up sync") {
+                                close()
+                                setUpSync()
+                            }
+                        }
+                        Item("Delete all notes on this phone") {
+                            ask = Question("Delete all notes and files on this phone? There is no other copy of them.", "Delete all") {
+                                close()
+                                signedOut()
+                                Repo.leave()
+                            }
+                        }
+                    } else {
                         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { Quiet("Signed in to $server as ${me.name}") }
                         Item("Devices", "Add another device, or sign one out") { go(Page.Devices) }
                         Item("Public links", "Files you shared, and revoking them") { go(Page.Links) }

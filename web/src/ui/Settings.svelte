@@ -124,6 +124,19 @@
     signedOut();
   }
 
+  function setUpSync() {
+    ui.settings = false;
+    signedOut();
+  }
+  async function deleteAll() {
+    if (!(await ui.ask("Delete all notes and files on this device? There is no other copy of them.", "Delete all"))) return;
+    busy = true;
+    localStorage.removeItem("draft");
+    ui.settings = false;
+    await stop();
+    signedOut();
+  }
+
   function open(d: HTMLDialogElement) {
     dialog = d;
     d.showModal();
@@ -250,6 +263,13 @@
         <button class="primary" disabled={busy}>Change password</button>
         {@render problem()}
       </form>
+    {:else if store.local}
+      <section>
+        <h2>Your notes are only on this device</h2>
+        <p>If you lose it, they are gone. With your own server they are also on your other devices, encrypted on the way and on the server.</p>
+        <button class="primary" onclick={setUpSync}>Set up sync</button>
+      </section>
+      <nav><button class="row danger" onclick={deleteAll} disabled={busy}>Delete all notes on this device</button></nav>
     {:else}
       <p class="me">Signed in to <span class="address">{at.host}</span> as <span class="address">{store.me?.name}</span></p>
       <nav>

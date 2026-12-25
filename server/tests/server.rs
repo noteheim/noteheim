@@ -264,6 +264,31 @@ fn messages_edit_delete_and_page() {
 }
 
 #[test]
+fn notes_from_before_there_was_a_server_keep_their_time() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let put = |client: &Client, data: &str, at: i64| {
+        let (status, m) = client.call("PUT", &format!("/api/messages/{}", uuid()), json!({ "data": data, "created_at": at }));
+        assert_eq!(status, 200);
+        m["created_at"].as_i64().unwrap()
+    };
+    me.send("now");
+    let now = me.list("")[0]["created_at"].as_i64().unwrap();
+    assert_eq!(put(&me, "b", 2000), 2000);
+    assert_eq!(put(&me, "a", 1000), 1000);
+    // Two notes never share a time, otherwise paging would skip one of them.
+    assert_eq!((put(&me, "c", 2000), put(&me, "d", 2000)), (2001, 2002));
+    assert_eq!(put(&me, "before 1970", -5), 0);
+    let future = put(&me, "future", i64::MAX);
+    assert!(future >= now && future < now + 60_000);
+    let order = |query: &str| me.list(query).iter().map(|m| m["data"].as_str().unwrap().to_string()).collect::<Vec<_>>();
+    assert_eq!(order(""), ["future", "now", "d", "c", "b", "a", "before 1970"]);
+    assert_eq!(order("?before=2001"), ["b", "a", "before 1970"]);
+    // A device that is already here gets them too.
+    assert_eq!(me.events(1).unwrap().next().unwrap()["messages"].as_array().unwrap().len(), 6);
+}
+
+#[test]
 fn accounts_are_isolated() {
     let server = Server::start();
     let me = server.client("/api/setup", "me");
