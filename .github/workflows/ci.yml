@@ -195,7 +195,7 @@ jobs:
           docker buildx imagetools create -t "$image:${TAG#v}" -t "$image:latest" "$image:$TAG-amd64" "$image:$TAG-arm64"
       - name: File names without the version, so the links in the README always work
         run: |
-          find files -type f | while read -r f; do
+          find files -type f -name "*[-_]${TAG#v}*" | while read -r f; do
             mv "$f" "$(dirname "$f")/$(basename "$f" | sed -E "s/[-_]${TAG#v}(-1)?//")"
           done
           grep -o 'releases/latest/download/[^")]*' README.md | while read -r link; do
