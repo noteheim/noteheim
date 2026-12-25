@@ -193,13 +193,13 @@ jobs:
           image=ghcr.io/${{ github.repository }}
           echo "$GH_TOKEN" | docker login ghcr.io -u "${{ github.actor }}" --password-stdin
           docker buildx imagetools create -t "$image:${TAG#v}" -t "$image:latest" "$image:$TAG-amd64" "$image:$TAG-arm64"
-      - name: File names without the version, so the links in the README always work
+      - name: File names without the version, so the links on noteheim.com/download always work
         run: |
           find files -type f | while read -r f; do
             mv "$f" "$(dirname "$f")/$(basename "$f" | sed -E "s/[-_]${TAG#v}(-1)?//")"
           done
-          grep -o 'releases/latest/download/[^")]*' README.md | while read -r link; do
-            [ -n "$(find files -name "${link##*/}")" ] || { echo "Missing ${link##*/}"; exit 1; }
+          for f in Noteheim.apk Noteheim_x64-setup.exe Noteheim_universal.dmg Noteheim_{amd64,arm64}.deb Noteheim.{x86_64,aarch64}.rpm Noteheim_{x86_64,aarch64}.flatpak; do
+            [ -n "$(find files -name "$f")" ] || { echo "Missing $f"; exit 1; }
           done
       - run: npm ci --prefix desktop
       - name: What update checks answer
