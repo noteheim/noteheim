@@ -14,6 +14,7 @@
 - the Android app syncs in the background a few times an hour
 
 ### Changed
+- the project moved to github.com/noteheim/noteheim. Servers have to change `image` in `compose.yaml` to `ghcr.io/noteheim/noteheim:latest`, the old image gets no more updates
 - the apps have a new id, `com.noteheim.app` on Android and `com.noteheim.desktop` on computers. Android and Flatpak install them next to 0.1.0, so sign in to the new one and uninstall the old one. The other desktop apps update normally, but you have to sign in again
 - the macOS app looks like a Mac app, with the window buttons and the logo in its own toolbar and the system's font sizes, menus and dialogs
 - the Linux app looks like a GNOME app (libadwaita 1.10), with the logo in its own header bar, rounded corners and the window buttons where your desktop has them

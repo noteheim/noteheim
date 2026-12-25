@@ -16,7 +16,7 @@ RUN --mount=type=cache,target=/usr/local/cargo/registry \
     cargo build --release --locked && cp target/release/noteheim /noteheim && mkdir -m 700 /empty
 
 FROM scratch
-LABEL org.opencontainers.image.source=https://github.com/riki137/noteheim
+LABEL org.opencontainers.image.source=https://github.com/noteheim/noteheim
 LABEL org.opencontainers.image.licenses=GPL-3.0-only
 COPY --from=server /noteheim /noteheim
 COPY --from=server --chown=1000:1000 /empty /data

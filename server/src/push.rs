@@ -205,7 +205,7 @@ impl App {
 fn send(p: &Push, key: &EcdsaKeyPair) -> Option<u16> {
     let origin = p.endpoint.splitn(4, '/').take(3).collect::<Vec<_>>().join("/");
     let part = |v: Value| Base64Url::encode_string(v.to_string().as_bytes());
-    let claims = json!({ "aud": origin, "exp": now() / 1000 + 12 * 3600, "sub": "https://github.com/riki137/noteheim" });
+    let claims = json!({ "aud": origin, "exp": now() / 1000 + 12 * 3600, "sub": "https://github.com/noteheim/noteheim" });
     let token = format!("{}.{}", part(json!({ "typ": "JWT", "alg": "ES256" })), part(claims));
     let signature = Base64Url::encode_string(key.sign(&SystemRandom::new(), token.as_bytes()).ok()?.as_ref());
     let request = ureq::AgentBuilder::new()
