@@ -71,6 +71,19 @@ class LogicTest {
 
     /** The expected values come from the JavaScript library that the web app uses. */
     @Test
+    fun notesMoveToAServerWithTheirTimes() {
+        val photo = message("photo", 2, at = 20).copy(files = listOf(FileInfo("f", "a.jpg", "image/jpeg", 1)), remind_at = 2000)
+        val ops = movedOps(listOf(message("a", 5, at = 10).copy(remind_at = 900), photo, message("gone", 1, deleted = true)), now = 1000, n = 7)
+        assertEquals(listOf(7L, 8L, 9L), ops.map { it.n })
+        assertEquals(listOf("a" to Kind.Create, "photo" to Kind.Create, "photo" to Kind.Remind), ops.map { it.id to it.kind })
+        assertEquals(listOf(10L, 20L), ops.filter { it.moved }.map { it.created_at })
+        assertEquals(listOf(Lane.Text, Lane.Upload, Lane.Upload), ops.map { it.lane })
+        // They stand where they belong, also between newer notes that are on the server already.
+        assertEquals(listOf("a", "server", "photo"), overlay(listOf(message("server", 1, at = 15)), ops).map { it.id })
+        assertEquals(listOf(null, null, 2000L), overlay(listOf(message("server", 1, at = 15)), ops).map { it.remind_at })
+    }
+
+    @Test
     fun blurHashesMatchTheWebApp() {
         fun pixels(alpha: (Int) -> Int) = IntArray(40 * 24) {
             val x = it % 40

@@ -2,7 +2,7 @@
   import { key as current, setKey, type SignedIn } from "../lib/account";
   import { api } from "../lib/api";
   import { store } from "../lib/store.svelte";
-  import { setSignedOutHandler, start, stop } from "../lib/sync";
+  import { moveToOutbox, setSignedOutHandler, start, stop } from "../lib/sync";
   import type { Me } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import Ask from "./Ask.svelte";
@@ -12,12 +12,13 @@
   /** An open dialog covers everything outside of it, so the toast has to be inside. */
   const onTop = (el: HTMLElement) => void [...document.querySelectorAll("dialog[open]")].at(-1)?.append(el);
 
-  let signIn = $state(!store.me || !current);
+  let signIn = $state(!store.me || !(current || store.local));
 
   async function boot() {
-    if (!store.me || !current) return;
+    if (signIn || !store.me) return;
     await store.load();
     void start(store.me);
+    if (store.local) return;
     // Renews the cookie and picks up a changed name. Not needed to show anything.
     void api<Me>("GET", "/api/me").then((me) => (store.me = me), () => {});
   }
@@ -31,8 +32,14 @@
 
   async function signedIn({ me, key }: SignedIn) {
     // Another account must never see, or send, what the previous one left on this device.
-    // The id alone doesn't say it, every server has an account number 1.
-    if (store.me && (store.me.id !== me.id || (current && current !== key))) await stop();
+    // Only notes from before there was a server come along.
+    if (store.local) {
+      await moveToOutbox().catch(async (e) => {
+        await api("POST", "/api/logout").catch(() => {});
+        throw e;
+      });
+      // The id alone doesn't say it, every server has an account number 1.
+    } else if (store.me && (store.me.id !== me.id || (current && current !== key))) await stop();
     setKey(key);
     signIn = false;
     store.me = me;
@@ -43,7 +50,7 @@
 </script>
 
 {#if signIn}
-  <SignIn done={signedIn} />
+  <SignIn done={signedIn} back={() => (signIn = false)} />
 {:else}
   <Main signedOut={() => (signIn = true)} />
 {/if}

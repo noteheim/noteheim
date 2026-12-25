@@ -34,10 +34,11 @@
   let rows = $state(100);
 
   const days = $derived.by(() => {
-    const groups: { key: string; at: number; messages: Message[] }[] = [];
+    const groups: { key: string; day: string; at: number; messages: Message[] }[] = [];
     for (const m of store.visible) {
-      const key = new Date(m.created_at).toDateString();
-      if (groups.at(-1)?.key !== key) groups.push({ key, at: m.created_at, messages: [] });
+      const day = new Date(m.created_at).toDateString();
+      // A day can come twice: unsent notes are last, also when another device has written something since.
+      if (groups.at(-1)?.day !== day) groups.push({ key: groups.some((g) => g.day === day) ? `${day} ${m.id}` : day, day, at: m.created_at, messages: [] });
       groups.at(-1)!.messages.push(m);
     }
     return groups;
@@ -235,7 +236,7 @@
   async function deleteSelected() {
     const messages = selected;
     const n = messages.length;
-    if (!(await ui.ask(n === 1 ? "Delete this message on all your devices?" : `Delete ${n} messages on all your devices?`, "Delete"))) return;
+    if (!(await ui.ask(`Delete ${n === 1 ? "this message" : `${n} messages`}${store.local ? "" : " on all your devices"}?`, "Delete"))) return;
     for (const m of messages) remove(m.id);
     ui.selected = new Set();
   }
@@ -287,7 +288,7 @@
         />
       </label>
     {:else}
-      <h1 class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Noteheim{#if !store.online}<small role="status">{navigator.onLine ? "Connecting…" : "Offline"}</small>{/if}</h1>
+      <h1 class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Noteheim{#if !store.online && !store.local}<small role="status">{navigator.onLine ? "Connecting…" : "Offline"}</small>{/if}</h1>
       <button class="icon-button" aria-label="Search" onclick={() => (searching = true)}><Icon name="search" /></button>
       <button class="icon-button" aria-label="Settings" onclick={() => (ui.settings = true)}><Icon name="settings" /></button>
     {/if}
@@ -301,7 +302,7 @@
       <!-- With the list of matches open, there is room to bring even the oldest note out from under it. -->
       <div bind:this={top} style:height={results && listing ? "45vh" : null}></div>
       {#if !store.visible.length}
-        <p class="empty">{store.online || store.me ? "Write something down, or drop a file here. It shows up on all your devices." : ""}</p>
+        <p class="empty">{store.online || store.me ? "Write something down, or drop a file here." + (store.local ? "" : " It shows up on all your devices.") : ""}</p>
       {/if}
       {#each days as day (day.key)}
         <section>

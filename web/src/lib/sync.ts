@@ -49,6 +49,10 @@ export async function start(me: Me) {
   pump("text");
   pump("upload");
   void reminders.load();
+  if (store.local) {
+    store.complete = true;
+    return void addOldPreviews();
+  }
   void follow();
 }
 
@@ -147,11 +151,16 @@ function addPreviews(messages: Message[]) {
 }
 
 async function addPreview(m: Message, url: string) {
-  const mine = notes!;
+  const mine = notes;
   const preview = await fetchPreview!(url).catch((e) => {
     if (Date.now() - (m.edited_at ?? m.created_at) < GIVE_UP) throw e;
     return null;
   });
+  if (!mine) {
+    const next = { ...m, preview, seq: m.seq! + 1 };
+    if (await db.replaceMessage(next)) store.merge([next]);
+    return;
+  }
   // The server ignores it if the note has changed in the meantime. The result arrives through the stream.
   const data = mine.seal(m.id, { body: m.body, files: m.files, preview, remind_at: m.remind_at });
   await api("PATCH", `/api/messages/${m.id}`, { data, seq: m.seq, push_at: await reminders.pushAt(future(m.remind_at)) });
@@ -230,7 +239,7 @@ function signedOut(e: unknown) {
 }
 
 export async function stop() {
-  running = checkedOld = false;
+  running = checkedOld = store.online = false;
   stream?.abort("stop");
   for (const a of aborts.values()) a.abort();
   wake();
@@ -246,9 +255,9 @@ export async function stop() {
 /* ---------- Sending ---------- */
 
 let lastN = 0;
+const nextN = () => (lastN = Math.max(lastN + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000)));
 function enqueue(op: Omit<Op, "n" | "created_at">) {
-  lastN = Math.max(lastN + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000));
-  const full: Op = { ...op, n: lastN, created_at: Date.now() };
+  const full: Op = { ...op, n: nextN(), created_at: Date.now() };
   store.fresh.add(full.n);
   store.outbox = [...store.outbox, full];
   store.snapshot();
@@ -256,7 +265,7 @@ function enqueue(op: Omit<Op, "n" | "created_at">) {
   pump(full.lane);
 }
 
-function dequeue(ops: Op[]) {
+function dequeue(ops: Op[], keepFiles = false) {
   const gone = new Set(ops.map((o) => o.n));
   store.outbox = store.outbox.filter((o) => !gone.has(o.n));
   for (const f of ops.flatMap((o) => o.files)) {
@@ -264,7 +273,7 @@ function dequeue(ops: Op[]) {
     delete store.progress[f.id];
   }
   store.snapshot();
-  void db.removeOps(ops);
+  void db.removeOps(ops, keepFiles);
 }
 
 export function send(body: string, prepared: Prepared[] = []) {
@@ -316,7 +325,7 @@ async function pump(lane: Op["lane"]) {
       aborts.set(op.id, abort);
       try {
         await deliver(op, abort.signal);
-        dequeue([op]);
+        dequeue([op], store.local);
         attempt = 0;
       } catch (e) {
         if (abort.signal.aborted) continue; // deleted while sending
@@ -345,6 +354,7 @@ function fail(op: Op, error: string) {
 }
 
 async function deliver(op: Op, signal: AbortSignal) {
+  if (store.local) return settle(op);
   const path = `/api/messages/${op.id}`;
   if (op.kind === "delete") {
     await api("DELETE", path);
@@ -364,7 +374,7 @@ async function deliver(op: Op, signal: AbortSignal) {
   for (let i = 0; i < 100 && earlier() && !signal.aborted; i++) await new Promise((r) => setTimeout(r, 100));
   signal.throwIfAborted();
   const data = notes!.seal(op.id, { body: op.body, files, preview: preview(op.body, files) });
-  await keep(await api<WireMessage>("PUT", path, { data, files: files.map((f) => f.id) }));
+  await keep(await api<WireMessage>("PUT", path, { data, files: files.map((f) => f.id), created_at: op.moved && op.created_at }));
 }
 
 const preview = (body: string, files: FileInfo[]) => (!files.length && onlyLink(body) ? { title: "", description: "" } : null);
@@ -398,4 +408,62 @@ async function change(op: Op) {
     if (now.data === data) return;
     // Another device has changed the note in the meantime. Again, with what it says now.
   }
+}
+
+/* ---------- Without a server ---------- */
+
+/** This device has the only copy, so a change is done once it is stored here. Repeating it is harmless, like with a server. */
+async function settle(op: Op) {
+  const old = await db.getMessage(op.id);
+  if (op.kind === "delete") {
+    if (old && !(await db.removeMessage(old))) throw new Error("The note couldn't be deleted");
+    store.messages = store.messages.filter((m) => m.id !== op.id);
+    if (old) reminders.track({ ...old, deleted: true });
+    return;
+  }
+  if (op.kind === "create" ? old : !old) return; // done already, or deleted
+  let m: Message;
+  if (op.kind === "create") {
+    for (const { id } of op.files) {
+      const upload = uploads.get(id);
+      if (upload) await db.putUpload(id, upload); // also the big ones, which would otherwise be sent from the original
+      if (!(await db.getUpload(id))) throw new ApiError(507, "This file couldn't be stored. There may not be enough space on this device.");
+    }
+    // Two notes never have the same time, otherwise loadOlder() could skip one of them.
+    const created_at = op.moved ? op.created_at : Math.max(op.created_at, (store.messages.at(-1)?.created_at ?? 0) + 1);
+    m = { id: op.id, body: op.body, created_at, edited_at: null, deleted: false, seq: 1, files: op.files, preview: preview(op.body, op.files) };
+  } else {
+    m = { ...old!, seq: old!.seq! + 1 };
+    if (op.kind === "remind") m.remind_at = op.remind_at;
+    else Object.assign(m, { body: op.body, edited_at: op.created_at, preview: preview(op.body, m.files) });
+  }
+  if (!running) throw new Error("moveToOutbox() may not see it anymore"); // the note stays in the outbox
+  if (!(await db.saveMessages([m]))) throw new Error("The note couldn't be stored");
+  store.merge([m]);
+  reminders.track(m);
+  addPreviews([m]);
+}
+
+/**
+ * This device got a server. All its notes go back to the outbox, which sends them. If the app is closed before the
+ * sign-in is complete, it starts without a server again and settle() puts them back.
+ */
+export async function moveToOutbox() {
+  running = false;
+  wake();
+  const messages = await db.allMessages();
+  const ops = (messages ?? []).flatMap((m): Op[] => {
+    const lane = m.files.length ? "upload" : "text";
+    const create: Op = { n: nextN(), kind: "create", id: m.id, body: m.body, files: m.files, lane, created_at: m.created_at, moved: true };
+    // Other devices would ring again for the ones that are over.
+    if (!future(m.remind_at)) return [create];
+    return [create, { n: nextN(), kind: "remind", id: m.id, body: "", files: [], remind_at: m.remind_at, lane, created_at: Date.now() }];
+  });
+  if (!messages || !(await db.toOutbox(ops))) {
+    void start(store.me!);
+    throw new ApiError(0, "Your notes couldn't be prepared for sending. There may not be enough space on this device.");
+  }
+  checkedOld = store.online = false;
+  tried.clear(); // the versions are counted by the server from now on
+  store.messages = [];
 }

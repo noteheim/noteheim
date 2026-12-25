@@ -244,7 +244,8 @@ pub async fn status(State(app): State<Arc<App>>) -> Result<Json<Value>> {
     let (setup, id) = app
         .run(|db| Ok((db.query_row("SELECT NOT EXISTS(SELECT 1 FROM user)", [], |r| r.get::<_, bool>(0))?, server_id(db)?)))
         .await?;
-    Ok(Json(json!({ "app": "noteheim", "id": id, "version": env!("CARGO_PKG_VERSION"), "needs_setup": setup })))
+    // `dates`: notes from before a device had a server keep their time, see NewMessage.
+    Ok(Json(json!({ "app": "noteheim", "id": id, "version": env!("CARGO_PKG_VERSION"), "needs_setup": setup, "dates": true })))
 }
 
 pub async fn setup(State(app): State<Arc<App>>, headers: HeaderMap, Json(c): Json<Credentials>) -> Result<Response> {

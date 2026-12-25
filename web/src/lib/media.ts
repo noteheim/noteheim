@@ -1,6 +1,7 @@
 import { rgbaToThumbHash, thumbHashToDataURL } from "thumbhash";
 import { fileUrl, headers, thumbUrl, toError, uuid } from "./api";
 import { newKey, openFile, openThumb } from "./crypto";
+import { getUpload } from "./db";
 import type { FileInfo } from "./types";
 
 export interface Prepared {
@@ -104,9 +105,13 @@ async function download(url: string) {
   if (!res.ok) throw await toError(res);
   return res;
 }
-export const loadThumb = async (f: FileInfo) => openThumb(f.key, await (await download(thumbUrl(f.id))).blob());
-export const loadFile = async (f: FileInfo, progress?: (part: number) => void, url = fileUrl(f.id)) =>
-  openFile(f.key, f.size, f.mime, (await download(url)).body!, progress);
+/* Files that aren't on a server, or not yet, are read from this device. */
+export const loadThumb = async (f: FileInfo) =>
+  (await getUpload(f.id))?.thumb ?? openThumb(f.key, await (await download(thumbUrl(f.id))).blob());
+export const loadFile = async (f: FileInfo, progress?: (part: number) => void, url = fileUrl(f.id)) => {
+  const file = (await getUpload(f.id))?.file;
+  return file ? file.slice(0, file.size, f.mime) : openFile(f.key, f.size, f.mime, (await download(url)).body!, progress);
+};
 
 const blurs = new Map<string, string>();
 /** The tiny blurred preview that fills the space until the picture arrives. */

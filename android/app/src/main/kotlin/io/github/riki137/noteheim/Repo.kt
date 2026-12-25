@@ -108,6 +108,9 @@ object Repo {
         atStart = l.messages.size < PAGE
     }
 
+    /** There is no server (yet). */
+    val local get() = me.value?.id == NOBODY.id
+
     /* ---------- Receiving ---------- */
 
     private val wake = MutableSharedFlow<Unit>(extraBufferCapacity = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
@@ -130,6 +133,13 @@ object Repo {
 
     /** The app came to the front. Never trusts a connection from before: the phone may have slept or moved. */
     fun start() {
+        if (local) {
+            complete.value = true
+            Lane.entries.forEach(::pump)
+            ring()
+            scope.launch { addOldPreviews() }
+            return
+        }
         if (!signedIn) return
         network = null
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networks)
@@ -285,12 +295,17 @@ object Repo {
     }
 
     private suspend fun addPreview(m: Message, url: String) {
-        val notes = api.session.notes
+        val notes = if (local) null else api.session.notes
         val preview = try {
             fetchPreview(url)
         } catch (e: IOException) {
             if (System.currentTimeMillis() - (m.edited_at ?: m.created_at) < GIVE_UP) throw e
             null
+        }
+        if (notes == null) {
+            val next = m.copy(preview = preview, seq = m.seq + 1)
+            if (withContext(disk) { db.replace(next) }) show(listOf(next))
+            return
         }
         // The server ignores it if the note has changed in the meantime. The result arrives through the stream.
         api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to notes.seal(m.id, Content(m.body, m.files, preview, m.remind_at)), "seq" to m.seq, "push_at" to pushAt(future(m.remind_at))))
@@ -353,17 +368,19 @@ object Repo {
 
     suspend fun signedIn(session: Session) {
         val before = me.value
+        val key = api.session.key
+        // Only notes from before there was a server come along.
+        if (local && session.me != NOBODY) moveToOutbox()
         // Another account must never see, or send, what the previous one left on this device.
         // The id alone doesn't say it, every server has an account number 1.
-        val key = api.session.key
-        if (before != null && (before.id != session.me!!.id || key.isNotEmpty() && key != session.key)) forget()
+        else if (before != null && (before.id != session.me!!.id || key.isNotEmpty() && key != session.key)) forget()
         api.session = session
         me.value = session.me
         start()
     }
 
     private suspend fun signOut() {
-        runCatching { api.call<Unit>("POST", "/api/logout") }.onFailure { if (it is CancellationException) throw it }
+        if (!local) runCatching { api.call<Unit>("POST", "/api/logout") }.onFailure { if (it is CancellationException) throw it }
         forget()
         api.session = Session(url = api.session.url)
     }
@@ -400,6 +417,8 @@ object Repo {
 
     /** Files left behind when Android ended the app while they were being added. */
     fun tidy(keep: List<String>) {
+        // ponytail: without a server, leftovers stay until there is one. The folder also has the only copies then.
+        if (me.value == null || local) return
         val known = keep.toSet() + outbox.value.flatMap { op -> op.files.map { it.id } }
         val yesterday = System.currentTimeMillis() - 24 * 3600_000
         scope.launch(disk) {
@@ -422,14 +441,14 @@ object Repo {
         pump(lane)
     }
 
-    private fun dequeue(ops: List<Op>) {
+    private fun dequeue(ops: List<Op>, keepFiles: Boolean = false) {
         val gone = ops.mapTo(HashSet()) { it.n }
         val files = ops.flatMap { it.files }
         outbox.update { all -> all.filter { it.n !in gone } }
         progress.update { it - files.mapTo(HashSet()) { f -> f.id } }
         scope.launch(disk) {
             db.remove(ops)
-            for (f in files) {
+            if (!keepFiles) for (f in files) {
                 original(f.id).delete()
                 thumbnail(f.id).delete()
             }
@@ -479,7 +498,7 @@ object Repo {
     }
 
     private fun pump(lane: Lane) {
-        if (!signedIn || !running.add(lane)) return
+        if (!(signedIn || local) || !running.add(lane)) return
         scope.launch {
             try {
                 var attempt = 0
@@ -502,7 +521,7 @@ object Repo {
                     when {
                         job.isCancelled -> {} // deleted while sending
                         e == null -> {
-                            dequeue(listOf(op))
+                            dequeue(listOf(op), keepFiles = local)
                             attempt = 0
                         }
                         e is ApiException && expired(e) -> return@launch
@@ -526,6 +545,7 @@ object Repo {
     }
 
     private suspend fun deliver(op: Op) {
+        if (local) return settle(op)
         val path = "/api/messages/${op.id}"
         if (op.kind == Kind.Delete) {
             api.call<Unit>("DELETE", path)
@@ -541,7 +561,56 @@ object Repo {
         }
         val notes = api.session.notes
         val data = notes.seal(op.id, Content(op.body, op.files, preview(op.body, op.files)))
-        keep(api.call<WireMessage>("PUT", path, obj("data" to data, "files" to op.files.map { it.id })).open(notes))
+        keep(api.call<WireMessage>("PUT", path, obj("data" to data, "files" to op.files.map { it.id }, "created_at" to op.created_at.takeIf { op.moved })).open(notes))
+    }
+
+    /** Without a server this phone has the only copy, so a change is done once it is stored here. Repeating it is harmless. */
+    private suspend fun settle(op: Op) {
+        val old = withContext(disk) { db.get(op.id) }
+        if (op.kind == Kind.Delete) {
+            withContext(disk) {
+                db.remove(op.id)
+                for (f in old?.files.orEmpty()) {
+                    original(f.id).delete()
+                    thumbnail(f.id).delete()
+                }
+            }
+            messages.update { all -> all.filter { it.id != op.id } }
+            return
+        }
+        if ((op.kind == Kind.Create) == (old != null)) return // done already, or deleted
+        val m = when (op.kind) {
+            Kind.Create -> {
+                if (op.files.any { !original(it.id).exists() }) throw ApiException(410, "This file is no longer on the phone. Please add it again.")
+                // Two notes never have the same time, otherwise loadOlder() could skip one of them.
+                val time = if (op.moved) op.created_at else maxOf(op.created_at, (messages.value.lastOrNull()?.created_at ?: 0) + 1)
+                Message(op.id, op.body, time, seq = 1, files = op.files, preview = preview(op.body, op.files))
+            }
+            Kind.Edit -> old!!.copy(body = op.body, edited_at = op.created_at, preview = preview(op.body, old.files), seq = old.seq + 1)
+            else -> old!!.copy(remind_at = op.remind_at, seq = old.seq + 1)
+        }
+        keep(m)
+        addPreviews(listOf(m))
+    }
+
+    /**
+     * This phone got a server. All its notes go back to the outbox, which sends them. If the app is closed before the
+     * sign-in is complete, it starts without a server again and [settle] puts them back.
+     */
+    private suspend fun moveToOutbox() {
+        outbox.first { all -> all.none { it.error == null } } // what was just written is still being stored
+        val now = System.currentTimeMillis()
+        outbox.value = withContext(disk) {
+            db.toOutbox(now)
+            db.outbox()
+        }
+        last = maxOf(last, outbox.value.maxOfOrNull { it.n } ?: 0)
+        messages.value = emptyList()
+        cursor = 0
+        complete.value = false
+        atStart = false
+        checkedOld = false
+        tried.clear() // the versions are counted by the server from now on
     }
 
     private fun preview(body: String, files: List<FileInfo>) = if (files.isEmpty() && onlyLink(body) != null) Preview() else null

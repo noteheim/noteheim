@@ -26,6 +26,9 @@ class PairLink(val server: String, val code: String)
 class Ui : ViewModel() {
     var link by mutableStateOf<PairLink?>(null)
     var expired by mutableStateOf(false)
+
+    /** Without a server: the screen where one is added. */
+    var connecting by mutableStateOf(false)
     val text = TextFieldState()
     val staged = mutableStateListOf<FileInfo>()
     var preparing by mutableIntStateOf(0)

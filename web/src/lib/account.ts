@@ -32,12 +32,14 @@ export interface Status {
   app: string;
   id?: string;
   needs_setup: boolean;
+  dates?: boolean;
 }
 
 export async function status() {
   const s = await api<Status>("GET", "/api/status");
   if (s.app !== "noteheim") throw new ApiError(0, "There is no Noteheim server at this address.");
   if (!s.id) throw new ApiError(0, "This server is too old for this app. Update the server first.");
+  if (store.local && !s.dates) throw new ApiError(0, "This server is too old to keep the dates of your notes. Update the server first.");
   return s;
 }
 const passwordKeys = async (name: string, password: string) => fromPassword((await status()).id!, name, password);

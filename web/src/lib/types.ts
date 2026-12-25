@@ -55,13 +55,19 @@ export interface Op {
   /** Text never waits behind a large upload: each lane is sent in order, independently. */
   lane: "text" | "upload";
   created_at: number;
+  /** Written before this device had a server. The note keeps its time there. */
+  moved?: true;
   /** Set when the server refused it for good. The user decides what happens next. */
   error?: string;
 }
 
 export interface Me {
+  /** 0 without a server. */
   id: number;
   name: string;
   is_admin: boolean;
   thread_id: number;
 }
+
+/** Whoever uses the desktop app without a server. This device has the only copy of the notes. */
+export const NOBODY: Me = { id: 0, name: "", is_admin: false, thread_id: 0 };

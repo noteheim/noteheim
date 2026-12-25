@@ -77,6 +77,8 @@ data class Op(
     /** Text never waits behind a large upload: each lane is sent in order, independently. */
     val lane: Lane,
     val created_at: Long,
+    /** Written before this phone had a server. The note keeps its time there. */
+    val moved: Boolean = false,
     /** Set when the server refused it for good. The user decides what happens next. */
     val error: String? = null,
 )
@@ -86,6 +88,9 @@ data class Op(
 @Serializable enum class Lane { Text, Upload }
 
 @Serializable data class Me(val id: Long, val name: String, val is_admin: Boolean = false)
+
+/** Whoever uses the app without a server. This phone has the only copy of the notes. */
+val NOBODY = Me(0, "")
 
 @Serializable data class Login(
     val user: Me? = null,
@@ -107,7 +112,7 @@ data class Op(
 
 @Serializable data class Received(val received: Long)
 
-@Serializable data class Status(val app: String = "", val id: String? = null, val needs_setup: Boolean = false)
+@Serializable data class Status(val app: String = "", val id: String? = null, val needs_setup: Boolean = false, val dates: Boolean = false)
 
 @Serializable data class Device(val id: Long, val device: String, val last_seen: Long, val current: Boolean)
 
@@ -132,7 +137,20 @@ fun overlay(messages: List<Message>, outbox: List<Op>): List<Message> {
         val body = mine.last { it.kind == Kind.Create || it.kind == Kind.Edit }.body
         Message(op.id, body, op.created_at, files = op.files, remind_at = mine.lastOrNull { it.kind == Kind.Remind }?.remind_at)
     }
-    return stored + waiting
+    // Everything else in the outbox is newer than what the server has.
+    return (stored + waiting).let { all -> if (outbox.any { it.moved }) all.sortedBy { it.created_at } else all }
+}
+
+/** The changes that create these notes on a server, numbered from [n]. */
+fun movedOps(messages: List<Message>, now: Long, n: Long): List<Op> {
+    var next = n
+    return messages.filter { !it.deleted }.flatMap { m ->
+        val lane = if (m.files.isEmpty()) Lane.Text else Lane.Upload
+        val create = Op(next++, Kind.Create, m.id, m.body, m.files, lane = lane, created_at = m.created_at, moved = true)
+        // Other devices would ring again for the ones that are over.
+        val remind = m.remind_at?.takeIf { it > now }?.let { Op(next++, Kind.Remind, m.id, remind_at = it, lane = lane, created_at = now) }
+        listOfNotNull(create, remind)
+    }
 }
 
 private val marks = Regex("\\p{M}+")

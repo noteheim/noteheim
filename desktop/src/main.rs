@@ -107,15 +107,20 @@ impl Source {
     }
 
     fn download(&self, dir: &Path) -> Result<PathBuf> {
-        std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
-        let path = free_path(dir, &self.name);
-        let mut file = File::create(&path).map_err(|e| e.to_string())?;
-        if let Err(e) = self.read(0, self.size, &mut file) {
-            let _ = std::fs::remove_file(&path);
-            return Err(e);
-        }
-        Ok(path)
+        write_new(dir, &self.name, |file| self.read(0, self.size, file))
     }
+}
+
+/// Leaves nothing behind when it fails.
+fn write_new(dir: &Path, name: &str, write: impl FnOnce(&mut File) -> Result<()>) -> Result<PathBuf> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
+    let path = free_path(dir, name);
+    let mut file = File::create(&path).map_err(|e| e.to_string())?;
+    if let Err(e) = write(&mut file) {
+        let _ = std::fs::remove_file(&path);
+        return Err(e);
+    }
+    Ok(path)
 }
 
 fn key_from_hex(s: &str) -> Option<[u8; 32]> {
@@ -165,10 +170,18 @@ fn stream(request: Request<Vec<u8>>) -> Result<HttpResponse<Vec<u8>>> {
 /// Saves to the Downloads folder and shows the file there.
 #[tauri::command(async)]
 fn save_file(app: AppHandle, file: Source) -> Result<()> {
-    let path = file.download(&app.path().download_dir().map_err(|e| e.to_string())?)?;
+    let path = file.download(&downloads(&app)?)?;
+    reveal(&app, path);
+    Ok(())
+}
+
+fn downloads(app: &AppHandle) -> Result<PathBuf> {
+    app.path().download_dir().map_err(|e| e.to_string())
+}
+
+fn reveal(app: &AppHandle, path: PathBuf) {
     // Not every Linux desktop can show a file in its folder. It is saved either way.
     let _ = app.opener().reveal_item_in_dir(path);
-    Ok(())
 }
 
 /// The system decides by the extension what to do with a file, and some start a program: Windows runs a .js, whose type
@@ -187,8 +200,32 @@ fn open_file(app: AppHandle, file: Source) -> Result<()> {
     if !opens_safely(&file.name) {
         return save_file(app, file);
     }
-    let path = file.download(&app.path().app_cache_dir().map_err(|e| e.to_string())?.join("opened"))?;
+    let path = file.download(&opened(&app)?)?;
+    open_path(&app, path)
+}
+
+fn opened(app: &AppHandle) -> Result<PathBuf> {
+    Ok(app.path().app_cache_dir().map_err(|e| e.to_string())?.join("opened"))
+}
+
+fn open_path(app: &AppHandle, path: PathBuf) -> Result<()> {
     app.opener().open_path(path.to_string_lossy(), None::<&str>).map_err(|e| e.to_string())
+}
+
+/// Saves or opens a file that isn't on any server. The page sends its content, and the rest in the headers.
+#[tauri::command(async)]
+fn local_file(app: AppHandle, request: tauri::ipc::Request) -> Result<()> {
+    let tauri::ipc::InvokeBody::Raw(content) = request.body() else { return Err("Not a file".into()) };
+    let header = |name| request.headers().get(name).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let name = percent_encoding::percent_decode_str(header("name")).decode_utf8_lossy();
+    let open = header("open") == "true" && opens_safely(&name);
+    let dir = if open { opened(&app)? } else { downloads(&app)? };
+    let path = write_new(&dir, &name, |file| file.write_all(content).map_err(|e| e.to_string()))?;
+    if open {
+        return open_path(&app, path);
+    }
+    reveal(&app, path);
+    Ok(())
 }
 
 #[tauri::command(async)]
@@ -370,7 +407,7 @@ fn main() {
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(remembered).build())
         .manage(Dropped::default())
         .manage(started)
-        .invoke_handler(tauri::generate_handler![save_file, open_file, open_link, preview, read_file, clipboard_image, ready, notify])
+        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, read_file, clipboard_image, ready, notify])
         .register_asynchronous_uri_scheme_protocol("stream", |_, request, responder| {
             std::thread::spawn(move || {
                 let failed = |_| HttpResponse::builder().status(400).body(Vec::new()).expect("a valid response");
