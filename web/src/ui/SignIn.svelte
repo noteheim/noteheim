@@ -34,6 +34,8 @@
   /** Set while the website checks that this isn't a robot. */
   let checking = $state.raw<{ resolve: (token: string) => void; reject: (e: unknown) => void } | null>(null);
   let devices = $state.raw<Refusal["devices"]>([]);
+  /** The web app of your own server asks only for the name and password. */
+  const branded = $derived(cloud || known || isDesktop || step === "welcome");
   let instead = (_: number) => {};
 
   function go(to: Step) {
@@ -150,7 +152,8 @@
     <div class="column"><WindowControls side="left" /><WindowControls side="right" /></div>
   </header>
 {/if}
-<main>
+<main class={{ branded }}>
+  {#if branded}<div class="brand" aria-hidden="true"><img src="/icon.svg" alt="" />Noteheim</div>{/if}
   <form onsubmit={submit}>
     <img src="/icon.svg" alt="" width="72" height="72" />
     {#if step === "devices"}
@@ -173,8 +176,8 @@
         <button class="primary" type="button" onclick={pair} disabled={busy}>Sign in</button>
       {/if}
     {:else if step === "welcome"}
-      <h1>The chat with yourself that nobody else can read</h1>
-      <p>Send it from your laptop, open it on your phone. Links, photos, that PDF you need at the airport. It's locked before it leaves your device, so we couldn't read it even if we wanted to.</p>
+      <h1 class="name">Noteheim</h1>
+      <p class="about">End-to-end encrypted notes on all your devices</p>
       {#if store.local}<p>The notes on this device will be added to your account.</p>{/if}
       <button class="primary" type="button" onclick={() => useCloud(() => ((goal = "signup"), go("email")))} disabled={busy}>Create free account</button>
       <button class="secondary" type="button" onclick={() => useCloud(() => go("account"))} disabled={busy}>Sign in</button>
@@ -270,5 +273,23 @@
   li button { flex: none; }
   small { display: block; font-size: 13px; color: var(--quiet); }
   .error { color: var(--danger); }
+  .name { font-size: 40px; line-height: 1.1; letter-spacing: -0.03em; }
+  .about { text-wrap: balance; }
+  .brand { display: none; }
+  @media (min-width: 900px) {
+    .branded { grid-template-columns: 1fr 1fr; padding: 0; }
+    .branded form { width: min(100% - 96px, clamp(420px, 27vw, 620px)); padding: 48px 0; gap: 1.1em; font-size: clamp(18px, 1.15vw, 26px); }
+    .branded form > img { display: none; }
+    .branded h1 { font-size: 1.9em; }
+    .branded .name { position: absolute; clip-path: inset(50%); }
+    .branded .about { margin-bottom: 0.4em; font-size: 1.6em; line-height: 1.25; color: var(--ink); }
+    .branded label { font-size: 0.9em; }
+    .branded .small { font-size: 0.85em; }
+    .branded form > :is(.primary, .secondary), .branded .field { min-height: 3em; }
+    .brand { position: relative; place-self: stretch; display: flex; flex-direction: column; justify-content: space-between; isolation: isolate; padding: 3vw 4vw; background: var(--marigold); color: var(--on-marigold); font-size: 9.6vw; line-height: 1; font-weight: 700; letter-spacing: -0.05em; }
+    /* Its background is the same yellow, so only the house is visible. */
+    .brand img { width: 1.5em; margin: -0.2em 0 0 -0.2em; }
+    .brand::before { content: ""; position: absolute; inset: 0; z-index: -1; background: #dd9c0e; mask: url("/staff.svg") center/cover no-repeat; }
+  }
   @media (hover: hover) { .link:hover { color: var(--ink); } }
 </style>

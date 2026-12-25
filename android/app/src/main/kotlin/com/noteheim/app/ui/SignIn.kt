@@ -271,7 +271,6 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
             val title = when {
                 step == Step.Devices -> "Too many devices"
                 link != null -> "Noteheim"
-                step == Step.Welcome -> "The chat with yourself that nobody else can read"
                 step == Step.Account && setup -> "Create your account"
                 step == Step.Account && cloud -> "Sign in"
                 step == Step.Email -> if (goal == CodeKind.signup) "Create free account" else "Forgot password"
@@ -292,7 +291,7 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
                     TextButton(dismiss) { Text("Cancel") }
                 }
                 step == Step.Welcome -> {
-                    Text("Send it from your laptop, open it on your phone. Links, photos, that PDF you need at the airport. It's locked before it leaves your device, so we couldn't read it even if we wanted to.", color = c.quiet)
+                    Text("End-to-end encrypted notes on all your devices", color = c.quiet)
                     if (Repo.local) Text("The notes on this phone will be added to your account.", color = c.quiet)
                     Primary("Create free account", busy) {
                         useCloud {
