@@ -42,16 +42,22 @@ impl Server {
         let child = Self::spawn(&dir, port, &env);
         Self { child, dir, port, env }
     }
-    fn spawn(dir: &PathBuf, port: u16, env: &[(&'static str, String)]) -> Child {
-        let child = Command::new(env!("CARGO_BIN_EXE_noteheim"))
+    /// Doesn't wait until it's listening.
+    fn launch(dir: &PathBuf, port: u16, env: &[(&'static str, String)]) -> Child {
+        Command::new(env!("CARGO_BIN_EXE_noteheim"))
             .envs(env.iter().cloned())
             .env("NOTEHEIM_DATA", dir)
             .env("NOTEHEIM_PORT", port.to_string())
             .stdout(Stdio::null())
             .spawn()
-            .unwrap();
+            .unwrap()
+    }
+    fn spawn(dir: &PathBuf, port: u16, env: &[(&'static str, String)]) -> Child {
+        let child = Self::launch(dir, port, env);
         let t = Instant::now();
-        while TcpStream::connect(("127.0.0.1", port)).is_err() {
+        // An answer, because a connection alone can end in the listener that has picked the port: a process that another
+        // test is just starting keeps it open for a moment.
+        while ureq::get(&format!("http://127.0.0.1:{port}/api/status")).call().is_err() {
             assert!(t.elapsed() < Duration::from_secs(10), "server did not start");
             sleep(Duration::from_millis(10));
         }
@@ -727,12 +733,13 @@ fn a_changed_update_is_never_run() {
 fn goes_back_when_an_update_does_not_start() {
     let program = "#!/bin/sh\necho ran >> \"$NOTEHEIM_DATA/ran\"\nexit 1\n";
     let releases = releases(program, program);
-    let mut server = Server::start_with(releases.env.clone());
-    // Docker starts it again every time.
-    for _ in 0..3 {
+    let mut server = Server::start();
+    server.child.kill().unwrap();
+    server.env = releases.env.clone();
+    // Docker starts it again every time. The broken version may be gone before anybody can connect.
+    for _ in 0..4 {
         eventually("the broken version didn't stop", || server.child.try_wait().unwrap().is_some());
-        server.child = Command::new(env!("CARGO_BIN_EXE_noteheim")).env("NOTEHEIM_DATA", &server.dir).env("NOTEHEIM_PORT", server.port.to_string())
-            .envs(server.env.clone()).stdout(Stdio::null()).spawn().unwrap();
+        server.child = Server::launch(&server.dir, server.port, &server.env);
     }
     eventually("the previous version doesn't go on", || TcpStream::connect(("127.0.0.1", server.port)).is_ok());
     sleep(Duration::from_millis(300)); // it has asked again, and leaves the broken one alone
