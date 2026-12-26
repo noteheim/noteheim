@@ -4,6 +4,7 @@
 
 ### Changed
 - the page of a public link shows the file as a note, with a blurred preview while it loads. A picture at the bottom shows what Noteheim is, in Noteheim Cloud there is more about it and about how the server sees the file
+- macOS shows Noteheim with its name and icon under "Open at Login" in System Settings, instead of an "Item from unidentified developer" in the background items. If you have turned it off, it stays off
 
 ## [0.2.0] - 2026-12-25
 

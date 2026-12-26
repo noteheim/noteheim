@@ -341,30 +341,12 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// macOS starts everything in ~/Library/LaunchAgents at login. This entry opens the app without its window.
-#[cfg(target_os = "macos")]
-fn login_item(exe: &str) -> String {
-    let exe = exe.replace('&', "&amp;").replace('<', "&lt;").replace('>', "&gt;");
-    format!(
-        r#"<?xml version="1.0" encoding="UTF-8"?>
-<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
-<plist version="1.0">
-<dict>
-  <key>Label</key><string>com.noteheim.desktop</string>
-  <key>AssociatedBundleIdentifiers</key><string>com.noteheim.desktop</string>
-  <key>ProgramArguments</key><array><string>{exe}</string><string>--hidden</string></array>
-  <key>RunAtLoad</key><true/>
-  <key>ProcessType</key><string>Interactive</string>
-</dict>
-</plist>
-"#
-    )
-}
-
-/// Added once, the first time the app runs from an Applications folder. Whoever deletes the file or turns it off in
-/// System Settings won't get it back.
+/// Adds the app to "Open at Login" in System Settings, once, the first time it runs from an Applications folder. Whoever
+/// removes it there won't get it back.
 #[cfg(target_os = "macos")]
 fn start_at_login(app: &tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
+    use objc2_foundation::{NSString, NSURL};
+    use objc2_service_management::{SMAppService, SMAppServiceStatus};
     let exe = std::env::current_exe()?;
     let home = app.path().home_dir()?;
     if !exe.starts_with("/Applications") && !exe.starts_with(home.join("Applications")) {
@@ -373,18 +355,42 @@ fn start_at_login(app: &tauri::App) -> std::result::Result<(), Box<dyn std::erro
     let agents = home.join("Library/LaunchAgents");
     // Left by 0.1.0. With both entries the app would start twice and show its window.
     let _ = std::fs::remove_file(agents.join("io.github.riki137.noteheim.plist"));
-    let plist = agents.join("com.noteheim.desktop.plist");
+    // Versions up to 0.2.0 used a launch agent, which System Settings shows without the app's icon and as an "Item from
+    // unidentified developer".
+    let agent = agents.join("com.noteheim.desktop.plist");
     let added = app.path().app_data_dir()?.join("login-item-added");
-    let wanted = login_item(exe.to_str().ok_or("path is not UTF-8")?);
-    // An entry that is still there follows the app when it moves between the two folders.
-    let write = if added.exists() { std::fs::read_to_string(&plist).is_ok_and(|now| now != wanted) } else { true };
-    if write {
-        std::fs::create_dir_all(&agents)?;
-        std::fs::create_dir_all(app.path().app_data_dir()?)?;
-        std::fs::write(&plist, wanted)?;
-        std::fs::write(&added, "")?;
+    let wanted = if agent.exists() {
+        let url = NSURL::fileURLWithPath(&NSString::from_str(agent.to_str().ok_or("path is not UTF-8")?));
+        // SAFETY: a plain call with a valid file URL.
+        let status = unsafe { SMAppService::statusForLegacyURL(&url) };
+        status != SMAppServiceStatus::RequiresApproval // turned off in System Settings
+    } else {
+        !added.exists()
+    };
+    if wanted {
+        // SAFETY: plain calls without arguments.
+        unsafe { SMAppService::mainAppService().registerAndReturnError() }.map_err(|e| e.localizedDescription().to_string())?;
+    }
+    std::fs::create_dir_all(app.path().app_data_dir()?)?;
+    std::fs::write(&added, "")?;
+    if agent.exists() {
+        std::fs::remove_file(&agent)?;
     }
     Ok(())
+}
+
+/// macOS can't pass `--hidden` to a login item, but it says so in the event that opens the app. The event is only there
+/// while the app is starting, so this has to be called from `setup`.
+#[cfg(target_os = "macos")]
+fn opened_at_login() -> bool {
+    use objc2::{msg_send, rc::Retained};
+    use objc2_foundation::{NSAppleEventDescriptor, NSAppleEventManager};
+    const PROP_DATA: u32 = u32::from_be_bytes(*b"prdt"); // keyAEPropData
+    const LOGIN_ITEM: u32 = u32::from_be_bytes(*b"lgit"); // keyAELaunchedAsLogInItem
+    let Some(event) = NSAppleEventManager::sharedAppleEventManager().currentAppleEvent() else { return false };
+    // SAFETY: takes an AEKeyword, which is a u32, and returns a descriptor or nil.
+    let data: Option<Retained<NSAppleEventDescriptor>> = unsafe { msg_send![&*event, paramDescriptorForKeyword: PROP_DATA] };
+    data.is_some_and(|data| data.enumCodeValue() == LOGIN_ITEM)
 }
 
 fn main() {
@@ -420,6 +426,8 @@ fn main() {
             });
         })
         .setup(move |app| {
+            #[cfg(target_os = "macos")]
+            let hidden = hidden || opened_at_login();
             if let Ok(dir) = app.path().app_cache_dir() {
                 let _ = std::fs::remove_dir_all(dir.join("opened"));
             }
@@ -561,19 +569,5 @@ mod tests {
         for bad in ["bytes=10-", "bytes=5-4", "bytes=x-", "bytes=0-18446744073709551615", "items=0-1"] {
             assert_eq!(range(Some(bad), 10), None, "{bad}");
         }
-    }
-
-    #[cfg(target_os = "macos")]
-    #[test]
-    fn login_item_is_a_valid_plist() {
-        let file = std::env::temp_dir().join(format!("noteheim-{}.plist", std::process::id()));
-        std::fs::write(&file, login_item("/Applications/A & <B>.app/Contents/MacOS/noteheim")).unwrap();
-        let out = std::process::Command::new("plutil")
-            .args(["-extract", "ProgramArguments.0", "raw"])
-            .arg(&file)
-            .output()
-            .unwrap();
-        std::fs::remove_file(&file).unwrap();
-        assert_eq!(String::from_utf8_lossy(&out.stdout).trim(), "/Applications/A & <B>.app/Contents/MacOS/noteheim");
     }
 }
