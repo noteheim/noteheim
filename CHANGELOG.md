@@ -3,6 +3,7 @@
 ## [Unreleased]
 
 ### Changed
+- signing in to Noteheim Cloud shows a check for robots after 5 wrong passwords, until somebody signs in with the right one. Guesses of others can't lock you out anymore
 - the page of a public link shows the file as a note, with a blurred preview while it loads. A picture at the bottom shows what Noteheim is, in Noteheim Cloud there is more about it and about how the server sees the file
 - macOS shows Noteheim with its name and icon under "Open at Login" in System Settings, instead of an "Item from unidentified developer" in the background items. If you have turned it off, it stays off
 

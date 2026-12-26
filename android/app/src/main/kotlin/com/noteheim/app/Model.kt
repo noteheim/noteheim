@@ -143,6 +143,8 @@ val NOBODY = Me(0, "")
     val devices: List<Device>? = null,
     /** No device with the key has signed in since the password was reset. */
     val locked: Boolean = false,
+    /** Only after the check for robots, because there were too many wrong passwords. */
+    val human: Boolean = false,
 )
 
 /** Whether a browser of this account is woken up by the server, which needs the times of reminders for it. */

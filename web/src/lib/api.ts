@@ -46,6 +46,8 @@ export interface Refusal {
   devices?: { id: number; device: string; last_seen: number }[];
   /** No device with the key has signed in since the password was reset. */
   locked?: boolean;
+  /** Only after the check for robots, because there were too many wrong passwords. */
+  human?: boolean;
 }
 
 export class ApiError extends Error {

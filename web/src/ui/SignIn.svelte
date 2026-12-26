@@ -95,12 +95,17 @@
     }
   }
   const pair = () => run(() => enter((replace) => claim(pairing, replace)));
-  const signInAgain = (empty = false) => enter((replace) => signIn(name, password, false, { replace, empty }));
 
-  const send = async () => {
-    const human = await new Promise<string>((resolve, reject) => (checking = { resolve, reject })).finally(() => (checking = null));
-    await sendCode(goal, name, human);
-  };
+  const human = () => new Promise<string>((resolve, reject) => (checking = { resolve, reject })).finally(() => (checking = null));
+  const send = async () => sendCode(goal, name, await human());
+  /** After too many wrong passwords, also those of somebody else, the cloud asks for the check. */
+  const login = (first = false, empty = false) =>
+    enter((replace) =>
+      signIn(name, password, first, { replace, empty }).catch(async (e) => {
+        if (!(e instanceof ApiError && e.extra.human)) throw e;
+        return signIn(name, password, first, { replace, empty, human: await human() });
+      }),
+    );
 
   const steps: Partial<Record<Step, () => Promise<unknown>>> = {
     server: async () => {
@@ -111,7 +116,7 @@
       await check();
       go("account");
     },
-    account: () => enter((replace) => signIn(name, password, setup, { replace })),
+    account: () => login(setup),
     email: async () => (await send(), go("code")),
     code: async () => {
       await tryCode(goal, name, code);
@@ -122,13 +127,13 @@
       if (goal === "signup") return enter(() => signIn(name, password, true, { code }));
       await resetPassword(name, code, password);
       go("account");
-      await signInAgain();
+      await login();
     },
   };
   const submit = (e: SubmitEvent) => (e.preventDefault(), void run(steps[step]!));
 
   async function startEmpty() {
-    if (await ui.ask("Delete the notes and files in your account? Without a device that can open them they can't be read anymore.", "Delete all")) void run(() => signInAgain(true));
+    if (await ui.ask("Delete the notes and files in your account? Without a device that can open them they can't be read anymore.", "Delete all")) void run(() => login(false, true));
   }
 
   const forgot = () => ((goal = "reset"), go("email"));

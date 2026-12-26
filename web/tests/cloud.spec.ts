@@ -93,6 +93,24 @@ test("creates an account in the browser @phone", async ({ server, browser }) => 
   await expect(other.getByText("of 1 GB used")).toBeVisible();
 });
 
+test("somebody who guesses passwords can't lock anybody out", async ({ server, browser }) => {
+  test.setTimeout(40_000);
+  const wrong = () => fetch(`${server.url}/api/login`, { method: "POST", headers: { "Content-Type": "application/json", ...address() }, body: JSON.stringify({ name: server.name, auth: "0".repeat(64) }) });
+  for (let i = 0; i < 5; i++) expect((await wrong()).status).toBe(401);
+  expect((await wrong()).status).toBe(403);
+  const page = await visit(browser, server);
+  let checks = 0;
+  await human(page);
+  page.on("request", (r) => void (r.url().endsWith("/human") && checks++));
+  await button(page, "Sign in").click();
+  await page.getByLabel("E-mail").fill(server.name);
+  await page.getByLabel("Password").fill("password1");
+  await button(page, "Sign in").click();
+  await note(page).waitFor({ timeout: 15_000 });
+  expect(checks).toBe(1);
+  expect((await wrong()).status).toBe(401); // counted from the start
+});
+
 test("a forgotten password needs a device with the key or an empty account", async ({ server, browser }) => {
   test.setTimeout(60_000); // every password is made slow to guess, several times here
   const mine = await server.device(browser);
