@@ -2,6 +2,8 @@ package com.noteheim.app.ui
 
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -35,6 +37,8 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.RadioButton
+import androidx.compose.material3.Switch
+import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -42,6 +46,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -52,6 +57,7 @@ import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -103,6 +109,8 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     val me = Repo.me.value ?: return
     val server = Repo.api.session.url
     var page by remember { mutableStateOf(Page.Menu) }
+    /** From which side the page comes. The first one comes with the whole screen. */
+    var side by remember { mutableIntStateOf(0) }
     var devices by remember { mutableStateOf<List<Device>?>(null) }
     var people by remember { mutableStateOf<List<Me>?>(null) }
     var links by remember { mutableStateOf<List<Pair<Share, String>>?>(null) }
@@ -151,7 +159,13 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
         }
         if (page == Page.People) people = Repo.api.call("GET", "/api/users")
     }
+    fun parent(p: Page) = when (p) {
+        Page.Person -> Page.People
+        Page.Leave -> Page.Plan
+        else -> Page.Menu
+    }
     fun go(to: Page) {
+        side = if (to == parent(page)) -1 else 1
         page = to
         qr = null
         old = ""
@@ -160,12 +174,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
         shown = false
         scope.launch { attempt(::load) }
     }
-    fun back() = when (page) {
-        Page.Menu -> close()
-        Page.Person -> go(Page.People)
-        Page.Leave -> go(Page.Plan)
-        else -> go(Page.Menu)
-    }
+    fun back() = if (page == Page.Menu) close() else go(parent(page))
     fun changePassword() = run {
         change(old, fresh)
         go(Page.Menu)
@@ -228,7 +237,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     }
 
     @Composable
-    fun Waiting() = if (failed.isEmpty()) Quiet("Loading…") else Secondary("Try again") { scope.launch { attempt(::load) } }
+    fun Waiting() = if (failed.isEmpty()) Late(300) { Quiet("Loading…") } else Secondary("Try again") { scope.launch { attempt(::load) } }
 
     @Composable
     fun NewPassword(label: String, go: () -> Unit) {
@@ -244,7 +253,13 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
         }
         // Every page starts at its top.
         key(page) {
-            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
+            val here = remember { Animatable(if (side == 0) 1f else 0f) }
+            LaunchedEffect(Unit) { here.animateTo(1f, tween(180)) }
+            val slide = Modifier.graphicsLayer {
+                alpha = here.value
+                translationX = (1 - here.value) * side * 24.dp.toPx()
+            }
+            Column(slide.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
                 when (page) {
                     Page.Menu -> if (Repo.local) {
                         Section("Your notes are only on this phone") {
@@ -441,7 +456,8 @@ private fun UpdateSwitch() {
             Text("Check for updates", color = c.ink)
             Text("Update checks send anonymous stats", color = c.quiet, fontSize = 13.sp)
         }
-        Text(if (on) "On" else "Off", color = c.quiet)
+        // The whole row is what gets pressed.
+        Switch(on, null, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Marigold))
     }
 }
 

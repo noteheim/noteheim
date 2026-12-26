@@ -80,7 +80,7 @@
     {:else if failed}
       <button class="secondary" onclick={load}>Try again</button>
     {:else}
-      <p>Loading…</p>
+      <p class="late">Loading…</p>
     {/if}
   </div>
 </dialog>
@@ -121,7 +121,7 @@
   .notes strong { color: var(--ink); font-weight: 600; }
   .notes .small { font-size: 13px; }
   @media (max-width: 680px) {
-    dialog { width: 100%; height: 100%; max-height: none; margin: 0; border-radius: 0; }
+    dialog { width: 100%; height: 100%; max-height: none; margin: 0; border-radius: 0; animation-name: rise; }
     header { padding-top: calc(8px + env(safe-area-inset-top)); }
     .page { padding-bottom: calc(24px + env(safe-area-inset-bottom)); }
     .plans { grid-template: none / 1fr; gap: 36px; }

@@ -136,7 +136,7 @@ fun PlansDialog(why: String, close: () -> Unit) {
                 if (failed.isNotEmpty()) Text(failed, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, c.danger, fontSize = 15.sp)
                 val all = plans
                 if (all == null) {
-                    if (failed.isEmpty()) Quiet("Loading…") else Secondary("Try again", click = { load() })
+                    if (failed.isEmpty()) Late(300) { Quiet("Loading…") } else Secondary("Try again", click = { load() })
                     return@Column
                 }
                 if (why == "links") Text(all.links, color = c.ink)
@@ -327,7 +327,7 @@ fun FullDialog(close: () -> Unit) {
                         }
                     }
                 }
-            } else if (failed.isEmpty()) Quiet("Loading…")
+            } else if (failed.isEmpty()) Late(300) { Quiet("Loading…") }
             if (failed.isNotEmpty()) Text(failed, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, c.danger, fontSize = 15.sp)
             Row(Modifier.fillMaxWidth(), Arrangement.Center) {
                 if (failed.isNotEmpty() && a == null) TextButton({ run(::load) }) { Text("Try again") }

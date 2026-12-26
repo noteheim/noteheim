@@ -45,3 +45,9 @@ class Ui {
 }
 
 export const ui = new Ui();
+
+/** The next step of the same dialog comes in from the side, by as many pixels. */
+export function slide(el: HTMLElement, from: number) {
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
+  el.animate([{ opacity: 0, transform: `translateX(${from}px)` }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+}

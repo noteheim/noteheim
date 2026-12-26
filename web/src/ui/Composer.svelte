@@ -22,6 +22,15 @@
     if (!ui.editing) localStorage.setItem("draft", text);
   });
 
+  // Older browsers don't know field-sizing, and the text would scroll in a single line.
+  const grows = CSS.supports("field-sizing", "content");
+  $effect(() => {
+    void text;
+    if (grows) return;
+    input.style.height = "0";
+    input.style.height = `${input.scrollHeight}px`;
+  });
+
   // Starting an edit sets the draft aside, and gives it back afterwards.
   let editingId = "";
   $effect(() => {
@@ -213,18 +222,19 @@
   .row { display: flex; align-items: flex-end; padding: 5px 6px; position: relative; }
   textarea { flex: 1; min-width: 0; min-height: 44px; max-height: min(40vh, 320px); padding: 11px 4px; border: 0; outline: 0; background: none; resize: none; field-sizing: content; line-height: 22px; }
   textarea::placeholder { color: var(--quiet); }
-  .send { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--marigold); color: var(--on-marigold); transition: background 0.12s; }
+  .send { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--marigold); color: var(--on-marigold); transition: background-color 0.12s, scale 0.12s; }
+  .send:active:enabled { scale: 0.9; }
   .send:disabled { background: none; color: var(--quiet); cursor: default; }
   .editing { display: flex; align-items: center; gap: 10px; padding: 4px 6px 0 17px; color: var(--link); font-size: 15px; }
   .editing span { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
   ul { display: flex; gap: 8px; margin: 0; padding: 10px 12px 2px; list-style: none; overflow-x: auto; }
-  li { position: relative; flex: none; width: 84px; height: 84px; padding: 8px; border-radius: 10px; background: var(--field); font-size: 12px; line-height: 1.25; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; }
+  li { position: relative; flex: none; width: 84px; height: 84px; padding: 8px; border-radius: 10px; background: var(--field); font-size: 12px; line-height: 1.25; overflow: hidden; display: flex; flex-direction: column; justify-content: flex-end; animation: pop 0.15s ease-out; }
   li img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background-size: cover; }
   li .name { overflow: hidden; overflow-wrap: anywhere; max-height: 3.75em; }
   li .size, .wait { color: var(--quiet); }
   li button { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: rgb(28 35 38 / 0.7); color: #fff; }
-  .picker { position: absolute; right: 8px; bottom: calc(100% + 8px); z-index: 5; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgb(0 0 0 / 0.25); min-height: 400px; min-width: 340px; background: var(--bar); }
+  .picker { position: absolute; right: 8px; bottom: calc(100% + 8px); z-index: 5; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgb(0 0 0 / 0.25); min-height: 400px; min-width: 340px; background: var(--bar); transform-origin: bottom right; animation: pop 0.12s ease-out; }
   .picker :global(emoji-picker) { --background: var(--bar); --border-color: var(--line); --border-size: 0; --input-font-color: var(--ink); --indicator-color: var(--marigold); --outline-color: var(--link); height: 400px; }
-  .drop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: color-mix(in srgb, var(--marigold) 88%, transparent); color: var(--on-marigold); pointer-events: none; }
+  .drop { position: fixed; inset: 0; z-index: 20; display: grid; place-items: center; background: color-mix(in srgb, var(--marigold) 88%, transparent); color: var(--on-marigold); pointer-events: none; animation: appear 0.12s; }
   .drop p { font-size: 28px; font-weight: 650; }
 </style>

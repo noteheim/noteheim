@@ -19,6 +19,11 @@
   const big = $derived(!m.files.length && isBigEmoji(m.body));
   const op = $derived(store.pending(m.id));
   const selecting = $derived(ui.selected.size > 0);
+  /** The note that the menu or the editing is about. */
+  const active = $derived(ui.menu?.message.id === m.id || ui.editing?.id === m.id);
+  /** Just written, here or on another device. The history doesn't move. */
+  // svelte-ignore state_referenced_locally
+  const fresh = Math.abs(Date.now() - m.created_at) < 2000;
   const time = $derived(new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
 
   function reminder(at: number) {
@@ -72,7 +77,7 @@
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article
   id="m-{m.id}"
-  class={{ selected: ui.selected.has(m.id), flash: ui.highlight === m.id, selecting }}
+  class={{ selected: ui.selected.has(m.id), flash: ui.highlight === m.id, selecting, active, fresh }}
   onclickcapture={clickCapture}
   onpointerdown={() => (selection = String(getSelection()))}
   oncontextmenu={(e) => {
@@ -111,7 +116,7 @@
     {/each}
     <div class="text">
       {#if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{/if}<span class="stamp">
-        {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span title="Waiting to be saved"><Icon name="clock" size={13} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
+        {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
       </span>
     </div>
     {#if op?.error}
@@ -123,7 +128,8 @@
 </article>
 
 <style>
-  article { display: flex; justify-content: flex-end; align-items: center; gap: 2px; padding: 2px 12px; }
+  article { display: flex; justify-content: flex-end; align-items: center; gap: 2px; padding: 2px 12px; transition: background-color 0.12s; }
+  .fresh .bubble { animation: rise 0.2s cubic-bezier(0.2, 0.9, 0.3, 1); }
   .bubble { position: relative; max-width: min(480px, 86%); min-width: 0; padding: 7px 11px; border-radius: 14px 14px 4px 14px; background: var(--note); overflow-wrap: anywhere; }
   .text { white-space: pre-wrap; }
   /* The site stays inline, so the time fits next to it. */
@@ -165,9 +171,10 @@
   .failed { color: var(--danger); }
   .problem { clear: both; padding-top: 6px; font-size: 14px; color: var(--danger); }
   .problem button { text-decoration: underline; font-weight: 600; }
-  .more { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: var(--quiet); opacity: 0; }
-  .more:focus-visible { opacity: 1; }
+  .more { width: 32px; height: 32px; display: grid; place-items: center; border-radius: 50%; color: var(--quiet); opacity: 0; transition: opacity 0.1s; }
+  .more:focus-visible, .active .more { opacity: 1; }
   .selecting { cursor: pointer; user-select: none; }
+  .active { background: color-mix(in srgb, var(--marigold) 14%, transparent); }
   .selected { background: color-mix(in srgb, var(--marigold) 26%, transparent); }
   .flash { animation: flash 1.6s ease-out; }
   @keyframes flash { from { background: color-mix(in srgb, var(--marigold) 45%, transparent); } }

@@ -5,7 +5,7 @@
   import { store } from "../lib/store.svelte";
   import { ago } from "../lib/text";
   import { NOBODY } from "../lib/types";
-  import { ui } from "../lib/ui.svelte";
+  import { slide, ui } from "../lib/ui.svelte";
   import Human from "./Human.svelte";
   import WindowControls from "./WindowControls.svelte";
 
@@ -38,7 +38,10 @@
   const branded = $derived(cloud || known || isDesktop || step === "welcome");
   let instead = (_: number) => {};
 
+  const order: Step[] = ["welcome", "server", "account", "email", "code", "password", "devices"];
+  let form: HTMLElement;
   function go(to: Step) {
+    if (to !== step) slide(form, order.indexOf(to) < order.indexOf(step) ? -24 : 24);
     step = to;
     error = code = "";
     locked = shown = false;
@@ -159,7 +162,7 @@
 {/if}
 <main class={{ branded }}>
   {#if branded}<div class="brand" aria-hidden="true"><img src="/icon.svg" alt="" />Noteheim</div>{/if}
-  <form onsubmit={submit}>
+  <form bind:this={form} aria-busy={busy} onsubmit={submit}>
     <img src="/icon.svg" alt="" width="72" height="72" />
     {#if step === "devices"}
       <h1>Too many devices</h1>
