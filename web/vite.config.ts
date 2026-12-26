@@ -15,7 +15,7 @@ function finish(): Plugin {
       const files = readdirSync(dist, { recursive: true, withFileTypes: true })
         .filter((f) => f.isFile())
         .map((f) => join(f.parentPath, f.name).slice(dist.length + 1));
-      const shell = files.filter((f) => f !== "sw.js" && !/emoji.*\.json$|icon-|\.map$/.test(f));
+      const shell = files.filter((f) => f !== "sw.js" && !/emoji.*\.json$|icon-|\.webp$|\.map$/.test(f));
       const hash = createHash("sha256");
       for (const f of shell.sort()) hash.update(f).update(readFileSync(join(dist, f)));
       const list = shell.map((f) => (f === "index.html" ? "/" : `/${f}`));

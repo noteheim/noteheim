@@ -23,8 +23,8 @@ export const createShare = async (f: FileInfo) =>
   (await api<{ token: string }>("PUT", `/api/files/${f.id}/share`, { data: new Notes(f.key).seal("share", { body: "", files: [f] }) })).token;
 
 /** For whoever got the link. Throws something else than ApiError and TypeError when the key is wrong. */
-export async function openShare(token: string, key: string): Promise<{ file: FileInfo; report?: string }> {
+export async function openShare(token: string, key: string): Promise<{ file: FileInfo; data: string; report?: string }> {
   // The cloud also says where to write about illegal files.
   const { data, report } = await api<{ data: string; report?: string }>("GET", `/api/shares/${token}`);
-  return { file: { ...new Notes(key).open("share", data).files[0], key }, report };
+  return { file: { ...new Notes(key).open("share", data).files[0], key }, data, report };
 }
