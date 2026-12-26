@@ -2,7 +2,7 @@
   import { ApiError, SITE } from "../lib/api";
 
   /**
-   * Turnstile, which keeps robots away from sign-ups. It runs on the website and not here, so the script of somebody
+   * Turnstile, which keeps robots away from sign-ups and passwords. It runs on the website and not here, so the script of somebody
    * else never gets near the key.
    */
   let { resolve, reject }: { resolve: (token: string) => void; reject: (e: unknown) => void } = $props();

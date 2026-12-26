@@ -19,12 +19,12 @@ suspend fun status(): Status {
 
 private suspend fun passwordKeys(name: String, password: String) = fromPassword(status().id!!, name, password)
 
-/** [code] is from the e-mail, [replace] is a device to sign out because there are too many, [empty] erases notes that no device can read anymore. */
-suspend fun signIn(name: String, password: String, setup: Boolean, code: String? = null, replace: Long? = null, empty: Boolean = false) {
+/** [code] is from the e-mail, [replace] is a device to sign out because there are too many, [empty] erases notes that no device can read anymore, [human] is from the check for robots. */
+suspend fun signIn(name: String, password: String, setup: Boolean, code: String? = null, replace: Long? = null, empty: Boolean = false, human: String? = null) {
     val keys = passwordKeys(name, password)
     val path = if (setup) "/api/setup" else "/api/login"
     suspend fun login(legacy: String?) =
-        Repo.api.call<Login>("POST", path, obj("name" to name.trim(), "auth" to keys.auth, "legacy" to legacy, "device" to device, "native" to true, "code" to code, "replace" to replace))
+        Repo.api.call<Login>("POST", path, obj("name" to name.trim(), "auth" to keys.auth, "legacy" to legacy, "device" to device, "native" to true, "code" to code, "replace" to replace, "human" to human))
     var login = login(null)
     if (login.legacy != null) login = login(legacyHash(password, login.legacy))
     accept(login) { mine ->

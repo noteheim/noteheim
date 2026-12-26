@@ -57,12 +57,14 @@ interface More {
   replace?: number;
   /** Erases the notes, which no device can read anymore. */
   empty?: boolean;
+  /** From the check for robots, when the cloud wants one. */
+  human?: string;
 }
 
-export async function signIn(name: string, password: string, setup: boolean, { code, replace, empty }: More = {}): Promise<SignedIn> {
+export async function signIn(name: string, password: string, setup: boolean, { code, replace, empty, human }: More = {}): Promise<SignedIn> {
   const { auth, wrap } = await passwordKeys(name, password);
   const path = setup ? "/api/setup" : "/api/login";
-  const body = { name, auth, device: deviceName(), native: isDesktop, code, replace };
+  const body = { name, auth, device: deviceName(), native: isDesktop, code, replace, human };
   let s = await api<Session>("POST", path, body);
   if (s.legacy) s = await api<Session>("POST", path, { ...body, legacy: await legacyHash(password, s.legacy) });
   accept(s);

@@ -186,14 +186,7 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
             }
         }
     }
-    fun submit() = run { enter { signIn(name, password, setup, replace = it) } }
-    fun startEmpty() {
-        ask = Question("Delete the notes and files in your account? Without a device that can open them they can't be read anymore.", "Delete all") {
-            run { enter { signIn(name, password, false, replace = it, empty = true) } }
-        }
-    }
-
-    suspend fun send() {
+    suspend fun human(): String {
         val human = CompletableDeferred<String>()
         checking = human
         val token = try {
@@ -201,9 +194,25 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
         } finally {
             checking = null
         }
-        if (token.isEmpty()) throw ApiException(0, "The check for robots couldn't be loaded. Check your connection.")
-        sendCode(goal, name, token)
+        return token.ifEmpty { throw ApiException(0, "The check for robots couldn't be loaded. Check your connection.") }
     }
+    /** After too many wrong passwords, also those of somebody else, the cloud asks for the check. */
+    suspend fun login(first: Boolean = false, empty: Boolean = false) = enter {
+        try {
+            signIn(name, password, first, replace = it, empty = empty)
+        } catch (e: ApiException) {
+            if (!e.extra.human) throw e
+            signIn(name, password, first, replace = it, empty = empty, human = human())
+        }
+    }
+    fun submit() = run { login(setup) }
+    fun startEmpty() {
+        ask = Question("Delete the notes and files in your account? Without a device that can open them they can't be read anymore.", "Delete all") {
+            run { login(empty = true) }
+        }
+    }
+
+    suspend fun send() = sendCode(goal, name, human())
     fun email() = run {
         send()
         go(Step.Code)
@@ -220,7 +229,7 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
         } else {
             resetPassword(name, code, password)
             go(Step.Account)
-            enter { signIn(name, password, false, replace = it) }
+            login()
         }
     }
 
@@ -392,7 +401,7 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
 }
 
 /**
- * Turnstile, which keeps robots away from sign-ups. It is a page of the website, and all it can do here is to hand
+ * Turnstile, which keeps robots away from sign-ups and passwords. It is a page of the website, and all it can do here is to hand
  * over its token. An empty one means that it couldn't be loaded.
  */
 @SuppressLint("SetJavaScriptEnabled")
