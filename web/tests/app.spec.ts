@@ -474,3 +474,46 @@ test("text and files from the share menu land in the composer", async ({ server,
   await expect(note(page)).toHaveValue("shared text");
   await expect(page.getByRole("button", { name: "Remove shared.txt" })).toBeVisible();
 });
+
+test("the text field grows with the note also in browsers without field-sizing", async ({ server, browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await page.addInitScript(() => {
+    const { supports } = CSS;
+    CSS.supports = (...a: string[]) => a[0] !== "field-sizing" && supports.apply(CSS, a as [string]);
+  });
+  await page.goto(server.url);
+  await server.signIn(page);
+  const height = () => note(page).evaluate((t) => t.style.height);
+  await expect.poll(height).toBe("44px");
+  await note(page).fill("a\nb\nc\nd");
+  await expect.poll(height).toBe("110px");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect.poll(height).toBe("44px");
+});
+
+test("a picture follows the finger and the next one takes its place", async ({ server, browser }) => {
+  const page = await server.device(browser);
+  await deliver(page, "drop", ["png", "png"]);
+  await expect(page.getByRole("button", { name: /^Remove/ })).toHaveCount(2);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(saved(page)).toHaveCount(1);
+  await page.getByRole("button", { name: "Open p0.png" }).click();
+  const stage = page.locator("dialog .stage");
+  // Not every browser lets a page create touches, and only these two numbers are read.
+  const touch = (type: string, x: number) =>
+    stage.evaluate((el, [type, clientX]) => {
+      const touches = [{ clientX, clientY: 300 }];
+      el.dispatchEvent(Object.assign(new Event(type as string, { bubbles: true }), { touches: type === "touchend" ? [] : touches, changedTouches: touches }));
+    }, [type, x] as const);
+  const swipe = async (to: number) => {
+    await touch("touchstart", 300);
+    await touch("touchmove", to);
+    await expect(stage).toHaveCSS("translate", `${to - 300}px`);
+    await touch("touchend", to);
+    await expect(stage).toHaveCSS("translate", "none");
+  };
+  await swipe(280);
+  await expect(page.getByRole("dialog", { name: "p0.png" })).toBeVisible();
+  await swipe(180);
+  await expect(page.getByRole("dialog", { name: "p1.png" })).toBeVisible();
+});

@@ -11,7 +11,7 @@
   import { store } from "../lib/store.svelte";
   import { stop } from "../lib/sync";
   import { ago } from "../lib/text";
-  import { ui } from "../lib/ui.svelte";
+  import { slide, ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 
   let { signedOut }: { signedOut: () => void } = $props();
@@ -22,6 +22,7 @@
   type Page = keyof typeof titles;
 
   let dialog: HTMLDialogElement;
+  let content: HTMLElement;
   let page = $state<Page>("");
   let sessions = $state.raw<Session[] | null>(null);
   let users = $state.raw<User[] | null>(null);
@@ -70,8 +71,11 @@
       links = shares.map((s) => ({ ...s, name: names.get(s.file_id) ?? "A file that isn't on this device yet" }));
     }
   }
+  const parent = (p: Page): Page => (p === "person" ? "people" : p === "leave" ? "plan" : "");
   function go(to: Page) {
     dialog.focus(); // the button that was pressed is about to disappear
+    slide(content, to === parent(page) ? -24 : 24);
+    content.scrollTop = 0;
     page = to;
     qr = old = fresh = name = "";
     shown = false;
@@ -193,7 +197,7 @@
   {#if isDesktop}
     <button class="row" role="switch" aria-checked={checking ?? false} onclick={switchUpdates} disabled={checking === null}>
       <span>Check for updates<small>{checking === null ? "Turned off on this computer" : "Update checks send anonymous stats"}</small></span>
-      <span class="state">{checking ? "On" : "Off"}</span>
+      <span class="switch"></span>
     </button>
   {/if}
 {/snippet}
@@ -203,7 +207,7 @@
 {/snippet}
 
 {#snippet waiting()}
-  {#if failed}<button class="secondary" onclick={() => attempt(load)}>Try again</button>{:else}<p>Loading…</p>{/if}
+  {#if failed}<button class="secondary" onclick={() => attempt(load)}>Try again</button>{:else}<p class="late">Loading…</p>{/if}
 {/snippet}
 
 {#snippet newPassword(label: string)}
@@ -213,11 +217,11 @@
 
 <dialog aria-labelledby="settings-title" tabindex="-1" {@attach open} onclose={() => (ui.settings = false)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
   <header>
-    {#if page}<button class="icon-button" aria-label="Back" onclick={() => go(page === "person" ? "people" : page === "leave" ? "plan" : "")}><Icon name="back" /></button>{/if}
+    {#if page}<button class="icon-button" aria-label="Back" onclick={() => go(parent(page))}><Icon name="back" /></button>{/if}
     <h1 id="settings-title">{titles[page]}</h1>
     <button class="icon-button" aria-label="Close" onclick={() => dialog.close()}><Icon name="close" /></button>
   </header>
-  <div class="page">
+  <div class="page" bind:this={content}>
     {#if page === "devices"}
       <section>
         <h2>{isTouch ? "Add another device" : "Add your phone"}</h2>
@@ -285,7 +289,7 @@
         {/if}
       </section>
     {:else if page === "person"}
-      <form onsubmit={addUser}>
+      <form aria-busy={busy} onsubmit={addUser}>
         <p>They sign in at <span class="address">{at.host}</span> with this name and password.</p>
         <label>Name <input class="field" bind:value={name} autocomplete="off" autocapitalize="off" spellcheck="false" maxlength="64" required {@attach focus} /></label>
         {@render newPassword("Password")}
@@ -293,7 +297,7 @@
         {@render problem()}
       </form>
     {:else if page === "password"}
-      <form onsubmit={changePassword}>
+      <form aria-busy={busy} onsubmit={changePassword}>
         <input type="text" value={store.me?.name} autocomplete="username" hidden />
         <label>Current password <input class="field" type="password" bind:value={old} autocomplete="current-password" required {@attach focus} /></label>
         {@render newPassword("New password")}
@@ -329,7 +333,7 @@
         <section>{@render problem()}{@render waiting()}</section>
       {/if}
     {:else if page === "leave"}
-      <form onsubmit={leave}>
+      <form aria-busy={busy} onsubmit={leave}>
         <p>This deletes all your notes and files from Noteheim and from this device, and signs out your other devices.{#if account?.paid}&nbsp;Your plan is cancelled too and the rest of it isn't paid back.{/if} It can't be undone.</p>
         <input type="text" value={store.me?.name} autocomplete="username" hidden />
         <label>Password <input class="field" type="password" bind:value={old} autocomplete="current-password" required {@attach focus} /></label>
@@ -357,7 +361,7 @@
         {#if !isDesktop}
           <button class="row" role="switch" aria-checked={store.push} onclick={() => run(() => setPush(!store.push))} disabled={busy || !canPush}>
             <span>Reminders when Noteheim is closed<small>{canPush ? "Wakes up this device. The server will know the times of your reminders" : "Needs HTTPS, and on an iPhone the app on the Home Screen"}</small></span>
-            <span class="state">{store.push ? "On" : "Off"}</span>
+            <span class="switch"></span>
           </button>
         {/if}
         {@render updateRow()}
@@ -384,7 +388,12 @@
   nav { margin: 8px -20px 0; }
   .row { width: 100%; min-height: 60px; padding: 8px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border-top: 1px solid var(--line); }
   .row :global(svg) { flex: none; color: var(--quiet); }
-  .state { flex: none; color: var(--quiet); }
+  .switch { flex: none; width: 40px; height: 24px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--quiet) 45%, transparent); transition: background 0.15s; }
+  .switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); transition: translate 0.15s; }
+  [aria-checked="true"] .switch { background: var(--marigold); }
+  [aria-checked="true"] .switch::before { translate: 16px 0; }
+  .row:disabled .switch { opacity: 0.5; }
+  .row:active:enabled { background: var(--field); }
   .row:focus-visible { outline-offset: -2px; }
   p { margin: 0; font-size: 15px; color: var(--quiet); overflow-wrap: anywhere; }
   p.danger { scroll-margin-bottom: 16px; color: var(--danger); }
@@ -414,7 +423,7 @@
     .row:hover { background: var(--field); }
   }
   @media (max-width: 520px) {
-    dialog { width: 100%; height: 100%; max-height: none; margin: 0; border-radius: 0; }
+    dialog { width: 100%; height: 100%; max-height: none; margin: 0; border-radius: 0; animation-name: rise; }
     header { padding-top: calc(8px + env(safe-area-inset-top)); }
     .page { padding-bottom: calc(8px + env(safe-area-inset-bottom)); }
   }

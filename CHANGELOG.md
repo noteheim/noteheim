@@ -5,9 +5,16 @@
 ### Changed
 - the page of a public link shows the file as a note, with a blurred preview while it loads. A picture at the bottom shows what Noteheim is, in Noteheim Cloud there is more about it and about how the server sees the file
 - macOS shows Noteheim with its name and icon under "Open at Login" in System Settings, instead of an "Item from unidentified developer" in the background items. If you have turned it off, it stays off
+- new notes slide in, and menus, dialogs, Settings and pictures open with a short animation. The system's setting for less motion turns it off
+- buttons and rows react to a press, also on a phone. On and off in Settings is a switch
+- the note whose menu is open, or which is being edited, is highlighted
+- in the web app on a phone, pictures follow the finger when you swipe between them
+- "Loading…" shows only when it takes a while, and a spinner is on the button while you sign in or change the password
 
 ### Fixed
 - plans in a small window of the macOS and Linux apps don't cover the window buttons anymore
+- the text field grows with a longer note also in older browsers, where it stayed one line high
+- a page in Settings opens at its top, and not where the previous one was scrolled to
 
 ## [0.2.0] - 2026-12-25
 

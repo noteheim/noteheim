@@ -11,6 +11,16 @@ import android.net.Uri
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -53,6 +63,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
@@ -232,7 +243,11 @@ fun Main(ui: Ui) {
 
     // Your own new message always scrolls into view. One from another device doesn't move what you are reading.
     val newest = messages.firstOrNull()?.id
-    LaunchedEffect(newest) { if (list.firstVisibleItemIndex <= 1 && !list.isScrollInProgress) list.scrollToItem(0) }
+    // Before the list is measured with it, so that the others move up to make room.
+    DisposableEffect(newest) {
+        if (list.firstVisibleItemIndex <= 1 && !list.isScrollInProgress) list.requestScrollToItem(0)
+        onDispose { }
+    }
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 25 } to list.layoutInfo.totalItemsCount }
             .distinctUntilChanged().filter { it.first }.collect { Repo.loadOlder() }
@@ -339,12 +354,12 @@ fun Main(ui: Ui) {
             Stream(ui, messages, list, if (covered) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, found.getOrNull(index)?.id, query.text.toString(), ::open) { ids -> delete(ids) }
             FloatingDay(list, messages)
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 3 } }
-            if (away) {
-                SmallFloatingActionButton(
-                    { scope.launch { list.scrollToItem(0) } },
-                    Modifier.align(Alignment.BottomEnd).padding(12.dp),
-                    containerColor = c.bar, contentColor = c.ink,
-                ) { Icon(Icons.down.value, "Go to the newest message") }
+            ToNewest(away, Modifier.align(Alignment.BottomEnd)) {
+                scope.launch {
+                    // Only the end of a long way is worth watching.
+                    if (list.firstVisibleItemIndex > 15) list.scrollToItem(15)
+                    list.animateScrollToItem(0)
+                }
             }
             Notice(Modifier.align(Alignment.BottomCenter))
             if (covered) Matches(found, index, query.text.toString(), complete, ::pick)
@@ -352,7 +367,8 @@ fun Main(ui: Ui) {
         Composer(ui) { scope.launch { list.scrollToItem(0) } }
     }
 
-    ui.viewing?.let { first ->
+    AnimatedContent(ui.viewing, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "viewer") { first ->
+        if (first == null) return@AnimatedContent
         val waiting = outbox.mapTo(HashSet()) { it.id }
         val gallery = messages.asReversed().filter { it.id !in waiting }.flatMap { m -> m.files.filter { it.isVisual } }
         Viewer(gallery.ifEmpty { listOf(first) }, first) { ui.viewing = null }
@@ -361,7 +377,9 @@ fun Main(ui: Ui) {
     val full by Repo.full.collectAsState()
     if (full) FullDialog { Repo.full.value = false }
     ui.plans?.let { PlansDialog(it) { ui.plans = null } }
-    if (ui.settings) Settings(ui, ui::clear, { ui.connecting = true }) { ui.settings = false }
+    AnimatedVisibility(ui.settings, enter = fadeIn(tween(150)) + slideInHorizontally(tween(200)) { it / 10 }, exit = fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { it / 10 }) {
+        Settings(ui, ui::clear, { ui.connecting = true }) { ui.settings = false }
+    }
 }
 
 @Composable
@@ -377,7 +395,7 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
         reverseLayout = true, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
         itemsIndexed(messages, { _, m -> m.id }) { i, m ->
-            Column(Modifier.widthIn(max = 760.dp)) {
+            Column(Modifier.animateItem(tween(180), tween(180), tween(120)).widthIn(max = 760.dp)) {
                 val previous = messages.getOrNull(i + 1)
                 if (previous == null || day(previous.created_at) != day(m.created_at)) Day(m.created_at)
                 val op = ops[m.id]
@@ -389,7 +407,7 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
                     plans = { ui.plans = "" },
                 )
                 CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "") {
-                    Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight, actions)
+                    Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id, actions)
                 }
                 if (ui.menu?.first?.id == m.id) {
                     Box(Modifier.align(Alignment.End).padding(end = 16.dp)) { Menu(ui, m, ui.menu?.second, op == null, open, delete) }
@@ -460,6 +478,14 @@ fun copy(context: Context, text: String) {
 @Composable
 private fun Title(text: String, modifier: Modifier) = Text(text, modifier, LocalPalette.current.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
 
+@Composable
+private fun ToNewest(show: Boolean, modifier: Modifier, click: () -> Unit) {
+    val c = LocalPalette.current
+    AnimatedVisibility(show, modifier, fadeIn(tween(150)) + scaleIn(tween(150), .8f), fadeOut(tween(150)) + scaleOut(tween(150), .8f)) {
+        SmallFloatingActionButton(click, Modifier.padding(12.dp), containerColor = c.bar, contentColor = c.ink) { Icon(Icons.down.value, "Go to the newest message") }
+    }
+}
+
 /** What Repo.notice says. It leaves by itself, or when it's touched. */
 @Composable
 private fun Notice(modifier: Modifier) {
@@ -479,13 +505,17 @@ private fun Notice(modifier: Modifier) {
 
 /** Only worth mentioning when it takes a while. */
 @Composable
-private fun Connecting() {
+private fun Connecting() = Late(1000) { Text("Connecting…", color = LocalPalette.current.quiet, fontSize = 14.sp) }
+
+/** What isn't worth a flash if it's over sooner. */
+@Composable
+fun Late(wait: Long, content: @Composable () -> Unit) {
     var show by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) {
-        delay(1000)
+        delay(wait)
         show = true
     }
-    if (show) Text("Connecting…", color = LocalPalette.current.quiet, fontSize = 14.sp)
+    if (show) content()
 }
 
 /** The matches over the top of the chat, one line each. */
@@ -594,7 +624,7 @@ private fun FloatingDay(list: LazyListState, messages: List<Message>) {
         show = list.isScrollInProgress
     }
     val time = top
-    if (show && time != null) Box(Modifier.padding(top = 6.dp)) { DayPill(time) }
+    AnimatedVisibility(show && time != null, Modifier.padding(top = 6.dp), fadeIn(tween(120)), fadeOut(tween(200))) { if (time != null) DayPill(time) }
 }
 
 /** Five staff lines, the one decoration in the app. The same curve as web/public/staff.svg. */

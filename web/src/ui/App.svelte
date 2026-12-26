@@ -65,6 +65,6 @@
 <style>
   .toast {
     position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); translate: -50% 0; z-index: 30;
-    max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 10px; background: #1c2326; color: #fff; font-size: 15px; width: max-content;
+    max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 10px; background: #1c2326; color: #fff; font-size: 15px; width: max-content; animation: rise 0.2s cubic-bezier(0.2, 0.9, 0.3, 1);
   }
 </style>

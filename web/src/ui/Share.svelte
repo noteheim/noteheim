@@ -47,7 +47,7 @@
       <p>Anyone with the link will be able to open this file without signing in. You can revoke it at any time.</p>
       {#if !server.cloud}<p>It will lead to <span class="host">{host}</span>, so they have to be able to reach that address.</p>{/if}
     {:else if !failed}
-      <p>Loading…</p>
+      <p class="late">Loading…</p>
     {/if}
     {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
     <div class="buttons">

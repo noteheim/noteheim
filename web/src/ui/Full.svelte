@@ -81,7 +81,7 @@
       {#if next}<div class="choices more">{@render choice("home", next.button, `${next.space} for ${next.price}, and nothing has to go.`, upgrade)}</div>{/if}
     {:else}
       <h1 id="full-title">Your space is full</h1>
-      {#if !failed}<p>Loading…</p>{/if}
+      {#if !failed}<p class="late">Loading…</p>{/if}
     {/if}
     {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
     <div class="end">
@@ -104,6 +104,7 @@
   .choices button { width: 100%; display: flex; gap: 14px; padding: 14px 16px; text-align: left; }
   .choices button + button { border-top: 1px solid var(--line); }
   .choices button:focus-visible { outline-offset: -3px; }
+  .choices button:active:enabled { opacity: 0.7; }
   .choices button:disabled { opacity: 0.5; cursor: default; }
   .choices button > :global(svg) { flex: none; color: var(--quiet); }
   .choices strong { display: block; font-weight: 600; }

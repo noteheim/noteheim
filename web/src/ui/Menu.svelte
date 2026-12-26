@@ -40,9 +40,12 @@
 
   /** Opens next to the pointer, moved as needed to stay on the screen. */
   function place(el: HTMLElement) {
-    const { width, height } = el.getBoundingClientRect();
-    el.style.left = `${Math.max(8, Math.min(x, innerWidth - width - 8))}px`;
-    el.style.top = `${Math.max(8, y + height > innerHeight - 8 ? y - height : y)}px`;
+    const { offsetWidth: width, offsetHeight: height } = el;
+    const left = Math.max(8, Math.min(x, innerWidth - width - 8));
+    const top = Math.max(8, y + height > innerHeight - 8 ? y - height : y);
+    el.style.left = `${left}px`;
+    el.style.top = `${top}px`;
+    el.style.transformOrigin = `${x - left}px ${y - top}px`; // it grows out of the pointer
     const before = document.activeElement as HTMLElement | null;
     el.querySelector("button")!.focus({ focusVisible: false } as FocusOptions);
     return () => before?.isConnected && before.focus();
@@ -69,9 +72,9 @@
 
 <style>
   .backdrop { position: fixed; inset: 0; z-index: 10; }
-  .menu { position: absolute; min-width: 190px; padding: 6px; border-radius: 12px; background: var(--bar); box-shadow: 0 4px 24px rgb(0 0 0 / 0.28); }
+  .menu { position: absolute; min-width: 190px; padding: 6px; border-radius: 12px; background: var(--bar); box-shadow: 0 4px 24px rgb(0 0 0 / 0.28); animation: pop 0.12s ease-out; }
   button { width: 100%; min-height: 40px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-radius: 8px; text-align: left; font-size: 15px; }
-  button:hover, button:focus-visible { background: var(--field); outline: none; }
+  button:hover, button:active, button:focus-visible { background: var(--field); outline: none; }
   .danger { color: var(--danger); }
   @media (pointer: coarse) { button { min-height: 46px; font-size: 16px; } }
 </style>

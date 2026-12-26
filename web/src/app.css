@@ -25,15 +25,36 @@ button { border: 0; background: none; padding: 0; cursor: pointer; touch-action:
 :focus-visible { outline: 2px solid var(--link); outline-offset: 2px; }
 a { color: var(--link); }
 mark { background: var(--marigold); color: var(--on-marigold); }
+input, textarea { caret-color: var(--link); }
+::selection { background: color-mix(in srgb, var(--marigold) 45%, transparent); }
 .icon-button { width: 44px; height: 44px; flex: none; display: grid; place-items: center; border-radius: 50%; color: var(--quiet); }
 .primary { background: var(--marigold); color: var(--on-marigold); font-weight: 600; min-height: 44px; padding: 0 18px; border-radius: 10px; }
 .primary:disabled, .secondary:disabled { opacity: 0.5; cursor: default; }
 .secondary { background: var(--field); min-height: 40px; padding: 0 14px; border-radius: 10px; }
 .danger { color: var(--danger); }
+.icon-button, .primary, .secondary { transition: background-color 0.12s, opacity 0.12s, scale 0.12s; }
+/* The desktop apps on macOS and Linux have their own way of showing it, see shell.css. */
+:root:not(.macos, .linux) :is(.icon-button, .primary, .secondary):active:not(:disabled) { scale: 0.95; }
 .field { display: block; width: 100%; height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--field); }
 @media (hover: hover) {
   .icon-button:hover { background: var(--field); color: var(--ink); }
+  .primary:hover:enabled { background: color-mix(in srgb, var(--on-marigold) 8%, var(--marigold)); }
+  .secondary:hover:enabled { background: color-mix(in srgb, currentColor 8%, var(--field)); }
+}
+
+/* Things come in quickly and leave at once. Only opacity and transforms move, which costs no layout. */
+@keyframes appear { from { opacity: 0; } }
+@keyframes pop { from { opacity: 0; scale: 0.95; } }
+@keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+@keyframes spin { to { transform: rotate(1turn); } }
+dialog { animation: pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1); }
+dialog::backdrop { animation: appear 0.18s; }
+/* Usually it's here sooner than anyone could read this. */
+.late { animation: appear 0.2s 0.3s both; }
+.busy::before, form[aria-busy="true"] > button:not([type="button"])::before {
+  content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -2.7px;
+  border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite;
 }
 @media (prefers-reduced-motion: reduce) {
-  * { animation: none !important; transition: none !important; }
+  *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
 }

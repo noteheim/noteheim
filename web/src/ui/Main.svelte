@@ -289,7 +289,7 @@
       </label>
     {:else}
       <h1 class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Noteheim{#if !store.online && !store.local}<small role="status">{navigator.onLine ? "Connecting…" : "Offline"}</small>{/if}</h1>
-      {#if ui.update}<button class="primary update" title="Noteheim {ui.update} is here" onclick={installUpdate} disabled={ui.updating}>{ui.updating ? "Updating…" : "Update"}</button>{/if}
+      {#if ui.update}<button class={["primary", "update", { busy: ui.updating }]} title="Noteheim {ui.update} is here" onclick={installUpdate} disabled={ui.updating}>{ui.updating ? "Updating…" : "Update"}</button>{/if}
       <button class="icon-button" aria-label="Search" onclick={() => (searching = true)}><Icon name="search" /></button>
       <button class="icon-button" aria-label="Settings" onclick={() => (ui.settings = true)}><Icon name="settings" /></button>
     {/if}
@@ -333,9 +333,7 @@
       {/if}
     </div>
   {/if}
-  {#if away}
-    <button class="icon-button jump" aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
-  {/if}
+  <button class={["icon-button", "jump", { away }]} aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
 </div>
 
 <Composer />
@@ -355,13 +353,7 @@
   .brand { display: flex; align-items: center; gap: 10px; padding-left: 8px; }
   /* Only worth mentioning when it takes a while. */
   h1 small { font-size: 14px; font-weight: 400; color: var(--quiet); animation: appear 0.2s 1s both; }
-  @keyframes appear { from { opacity: 0; } }
   .update { flex: none; min-height: 34px; margin-right: 6px; padding: 0 14px; font-size: 15px; }
-  .update:disabled::before {
-    content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -2.7px;
-    border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite;
-  }
-  @keyframes spin { to { transform: rotate(1turn); } }
   .stage { flex: 1; min-height: 0; position: relative; background: var(--canvas); overflow: hidden; }
   /* Five staff lines, the one decoration in the app. */
   .stage::before {
@@ -380,7 +372,7 @@
   /* The browser's own date field, invisible over the icon. */
   .calendar input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
   .calendar input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
-  .results { position: absolute; z-index: 2; inset: 0 0 auto; max-height: 45%; overflow: hidden auto; overscroll-behavior: contain; background: var(--bar); border-radius: 0 0 14px 14px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.18); }
+  .results { position: absolute; z-index: 2; inset: 0 0 auto; max-height: 45%; overflow: hidden auto; overscroll-behavior: contain; background: var(--bar); border-radius: 0 0 14px 14px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.18); animation: appear 0.12s; }
   .results ul { margin: 0; padding: 0; list-style: none; }
   .results li + li { border-top: 1px solid var(--line); }
   .results button { display: flex; align-items: baseline; gap: 14px; width: 100%; min-height: 46px; padding: 11px 16px; text-align: left; }
@@ -388,10 +380,12 @@
   .results button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .results time { flex: none; font-size: 13px; color: var(--quiet); }
   .results [aria-current="true"] { background: color-mix(in srgb, var(--marigold) 26%, transparent); }
+  .results button:active { background: var(--field); }
   .results p { margin: 0; padding: 14px 16px; color: var(--quiet); }
   @media (hover: hover) { .results button:not([aria-current="true"]):hover { background: var(--field); } }
   /* A phone has room for the date only until something is found. */
   @media (max-width: 480px) { .spare { display: none; } }
   .empty { margin: 30vh auto 0; max-width: 30ch; text-align: center; color: var(--quiet); }
-  .jump { position: absolute; right: 14px; bottom: 12px; background: var(--bar); box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); }
+  .jump { position: absolute; right: 14px; bottom: 12px; background: var(--bar); box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); visibility: hidden; opacity: 0; scale: 0.8; transition: 0.15s; transition-property: opacity, scale, visibility, background-color; }
+  .away { visibility: visible; opacity: 1; scale: 1; }
 </style>
