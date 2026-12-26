@@ -176,7 +176,13 @@ test("a public link opens one file without an account until it is revoked @phone
   const visitor = await (await browser.newContext()).newPage();
   visitor.context().on("request", (r) => requests.push(r.url() + (r.postData() ?? "")));
   await visitor.goto(link);
-  await expect(visitor.getByRole("heading")).toHaveText("secret-name.html");
+  await expect(visitor.getByRole("heading", { level: 1 })).toHaveText("secret-name.html");
+  // On a server of your own it is only a picture and a line at the bottom.
+  await expect(visitor.getByRole("link", { name: "Shared with Noteheim" })).toHaveCount(CLOUD ? 0 : 1);
+  await expect(visitor.getByRole("heading", { level: 2 })).toHaveCount(CLOUD ? 2 : 0);
+  await expect(visitor.getByRole("link", { name: "Create free account" })).toHaveCount(CLOUD ? 2 : 0);
+  // What chats show instead of the link. The app itself has no such preview.
+  expect((await (await visitor.request.get(link)).text()).includes("og:title")).toBe(!!CLOUD);
   await expect(visitor.getByText("secret-caption")).toHaveCount(0);
   const [download] = await Promise.all([visitor.waitForEvent("download"), visitor.getByRole("button", { name: "Download" }).click()]);
   expect(download.suggestedFilename()).toBe("secret-name.html");

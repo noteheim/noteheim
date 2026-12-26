@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- the page of a public link shows the file as a note, with a blurred preview while it loads. A picture at the bottom shows what Noteheim is, in Noteheim Cloud there is more about it and about how the server sees the file
+
 ## [0.2.0] - 2026-12-25
 
 ### Added

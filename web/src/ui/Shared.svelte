@@ -1,6 +1,7 @@
 <script lang="ts">
-  import { ApiError } from "../lib/api";
-  import { formatSize, loadFile } from "../lib/media";
+  import type { Snippet } from "svelte";
+  import { ApiError, CLOUD, SITE } from "../lib/api";
+  import { blur, formatSize, loadFile } from "../lib/media";
   import { openShare } from "../lib/share";
   import type { FileInfo } from "../lib/types";
   import Icon from "./Icon.svelte";
@@ -12,7 +13,17 @@
   // does, if people share videos that are too long for that.
   const PREVIEW_LIMIT = 50 * 1024 * 1024;
 
+  /** The rest of the page is about Noteheim. On a server of your own it is only a picture and a friendly line at the bottom. */
+  const cloud = location.origin === CLOUD;
+  if (cloud) {
+    // The website's font and its pictures are next to the app only in the cloud, see scripts/build.ts in noteheim-cloud.
+    document.fonts.add(new FontFace("Familjen Grotesk", "url(/familjen-grotesk.woff2)", { weight: "400 700", display: "swap" }));
+    for (const m of document.querySelectorAll<HTMLMetaElement>('meta[name="theme-color"]')) m.content = "#f6b21b";
+  }
+
   let f = $state.raw<FileInfo | null>(null);
+  /** What the server has instead of the name. */
+  let sealed = $state("");
   let report = $state("");
   let error = $state("");
   let retry = $state(false);
@@ -24,6 +35,9 @@
 
   // Someone else chose the type. Only these are shown, because they can't run a script. SVG could, in a new tab.
   const kind = $derived(f && /^(?:(image)\/(?!svg)|(video)\/|(audio)\/)/.exec(f.mime.toLowerCase())?.slice(1).find(Boolean));
+  /** Its place is there before the file is. */
+  const preview = $derived(!!f && !!kind && !broken && (!!url || f.size <= PREVIEW_LIMIT));
+  const sized = $derived(preview && f?.width && f.height ? `aspect-ratio: ${f.width} / ${f.height}; --ratio: ${f.width / f.height}; --width: ${f.width}px` : "");
   const gone = "This link doesn't work. It was revoked, or the file was deleted.";
 
   async function open() {
@@ -33,6 +47,7 @@
     try {
       const shared = await openShare(token, key);
       f = shared.file;
+      sealed = shared.data;
       report = shared.report ?? "";
     } catch (e) {
       // Without an answer from our server it is a TypeError or a timeout. Anything else means the key doesn't fit.
@@ -75,43 +90,154 @@
   }
 </script>
 
-<main>
-  <div class="card">
-    {#if f}
-      {#if url && kind && !broken}
-        {#if kind === "image"}<img class="preview" src={url} alt={f.name} onerror={() => (broken = true)} />
-        {:else if kind === "video"}
-          <!-- svelte-ignore a11y_media_has_caption -->
-          <video class="preview" src={url} controls playsinline onerror={() => (broken = true)}></video>
-        {:else}<audio src={url} controls onerror={() => (broken = true)}></audio>{/if}
+{#snippet picture()}<img src={url} alt={f!.name} onerror={() => (broken = true)} />{/snippet}
+<!-- svelte-ignore a11y_media_has_caption -->
+{#snippet video()}<video src={url} controls playsinline onerror={() => (broken = true)}></video>{/snippet}
+{#snippet frame(media: Snippet)}
+  <div class="preview" style:background-image={f!.thumbhash && `url("${blur(f!.thumbhash)}")`}><div class={{ sized }} style={sized}>{#if url}{@render media()}{/if}</div></div>
+{/snippet}
+
+<main class={{ cloud }}>
+  {#if cloud}
+    <header><a class="logo" href={SITE}><img src="/mark.svg" alt="" width="34" height="34" />Noteheim</a><a href="/">Create free account</a></header>
+  {/if}
+  <section class="stage">
+    <div class={["note", { media: preview && kind !== "audio" }]}>
+      {#if f}
+        {#if preview && kind === "image"}
+          {@render frame(picture)}
+        {:else if preview && kind === "video"}
+          {@render frame(video)}
+        {/if}
+        <div class="file">
+          {#if !preview || kind === "audio"}<span class="badge" aria-hidden="true">{f.name.split(".").at(-1)!.slice(0, 4).toLowerCase()}</span>{/if}
+          <div class="meta"><h1>{f.name}</h1><p>{formatSize(f.size)}</p></div>
+          <button class="primary" onclick={save} disabled={part !== null}>
+            <Icon name="download" size={20} />{part === null ? "Download" : `Downloading ${Math.floor(part * 100)}%`}
+          </button>
+        </div>
+        {#if preview && kind === "audio" && url}<audio src={url} controls onerror={() => (broken = true)}></audio>{/if}
+        {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
+      {:else if error}
+        <p class="error" role="alert">{error}</p>
+        {#if retry}<button class="primary" onclick={open}>Try again</button>{/if}
+      {:else}
+        <p>Loading…</p>
       {/if}
-      <div>
-        <h1>{f.name}</h1>
-        <p>{formatSize(f.size)}</p>
+    </div>
+    {#if report}<a class="under" href="mailto:{report}?subject=Report%20a%20file&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about this file, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this file</a>{/if}
+  </section>
+  {#if cloud}
+    <section class="pitch">
+      <h2>Now send something to yourself</h2>
+      <div class="about">
+        <div>
+          <p>Whoever sent you this link uses Noteheim, a chat with yourself that nobody else can read. Send a photo, a link or a PDF from your laptop and open it on your phone.</p>
+          <p class="small">Links for other people, like this one, are in the <a href="{SITE}/#plans">paid plans</a>.</p>
+        </div>
+        <div class="start"><a class="button" href="/">Create free account</a><a href="{SITE}/download">Android, Windows, macOS and Linux apps</a></div>
       </div>
-      <button class="primary" onclick={save} disabled={part !== null}>
-        <Icon name="download" size={20} />{part === null ? "Download" : `Downloading ${Math.floor(part * 100)}%`}
-      </button>
-      {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
-    {:else if error}
-      <p role="alert">{error}</p>
-      {#if retry}<button class="secondary" onclick={open}>Try again</button>{/if}
-    {:else}
-      <p>Loading…</p>
+      <img src="/devices.webp" srcset="/devices-1200.webp 1200w, /devices.webp 2400w" sizes="(max-width: 860px) 118vw, min(100vw, 1160px)" loading="lazy" width="2400" height="1200" alt="The same chat with notes, photos and files is open on a laptop and on an Android phone" />
+    </section>
+    {#if sealed}
+      <section class="ours">
+        <div>
+          <h2>You can open this file. We can't.</h2>
+          <p>The key is in your link, after the #. Browsers never send that part to a server, so we don't have it.</p>
+        </div>
+        <div>
+          <h3>The name of the file on our server</h3>
+          <p class="sealed">{sealed.slice(0, 180)}</p>
+        </div>
+      </section>
     {/if}
-  </div>
-  <footer><img src="/icon.svg" alt="" width="20" height="20" />Shared with Noteheim, end-to-end encrypted{#if report}<a href="mailto:{report}?subject=Report%20a%20file&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about this file, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this file</a>{/if}</footer>
+    <footer><a href={SITE}>noteheim.com</a><a href="{SITE}/terms">Terms</a><a href="{SITE}/privacy">Privacy</a><a href="https://github.com/noteheim/noteheim">Source code</a></footer>
+  {:else}
+    <a class="friendly" href={SITE}>
+      <img class="icon" src="/icon.svg" alt="" width="56" height="56" />
+      <span><b>Shared with Noteheim</b>A free chat with yourself, on all your devices. <u>See more</u></span>
+      <img class="devices" src="/devices-cut.webp" alt="" width="880" height="493" />
+    </a>
+  {/if}
 </main>
 
 <style>
-  main { flex: 1; min-height: 0; display: flex; flex-direction: column; align-items: center; gap: 24px; overflow: auto; padding: 24px; background: var(--bar); }
-  .card { width: min(100%, 720px); margin: auto; display: grid; gap: 16px; justify-items: center; text-align: center; }
-  .card > * { max-width: 100%; }
-  .preview { max-height: 65dvh; border-radius: 10px; object-fit: contain; }
-  audio { width: 420px; }
-  h1 { margin: 0; font-size: 20px; font-weight: 650; overflow-wrap: anywhere; }
-  p { margin: 0; color: var(--quiet); }
-  p.danger { color: var(--danger); }
-  .primary { display: flex; align-items: center; gap: 8px; font-variant-numeric: tabular-nums; }
-  footer { flex: none; display: flex; flex-wrap: wrap; justify-content: center; align-items: center; gap: 8px; font-size: 13px; color: var(--quiet); }
+  main { --side: max(20px, calc((100% - 1160px) / 2)); flex: 1; min-height: 0; display: flex; flex-direction: column; overflow: auto; background: var(--canvas); }
+  main > * { flex: none; }
+  h1, h2, h3, p { margin: 0; }
+
+  .stage { position: relative; z-index: 0; flex: 1 0 auto; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 16px; padding: 40px 20px 28px; }
+  .stage::before { content: ""; position: absolute; inset: 0; z-index: -1; background: var(--staff); mask: url("/staff.svg") center/cover no-repeat; }
+  /* The file looks like a note in the app. */
+  .note { width: min(100%, 460px); overflow: hidden; border-radius: 22px 22px 6px 22px; background: var(--note); overflow-wrap: anywhere; }
+  .note p { color: var(--quiet-on-note); }
+  .note > p { padding: 16px 20px; }
+  .note > .error { font-size: 18px; color: var(--ink); }
+  .note > .error + .primary { margin: 0 20px 20px; }
+  .note p.danger { padding-top: 0; color: var(--danger); }
+  /* The picture decides the width, but there is always space for the button. */
+  .media { width: fit-content; min-width: min(100%, 340px); max-width: 100%; }
+  .preview { display: grid; place-items: center; background: center/cover no-repeat; }
+  .preview :is(img, video) { display: block; max-width: 100%; max-height: 54dvh; }
+  .sized { width: min(100vw - 40px, 1000px, 54dvh * var(--ratio), var(--width)); max-width: 100%; }
+  /* The blur stays only next to a narrow picture and not behind a transparent one. */
+  .sized :is(img, video) { width: 100%; height: 100%; max-height: none; object-fit: contain; background: var(--note); }
+  .file { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 14px 16px; }
+  .badge { flex: none; width: 54px; height: 54px; display: grid; place-items: center; border-radius: 12px; background: var(--marigold); color: var(--on-marigold); font-size: 15px; font-weight: 650; }
+  .media .file { width: 0; min-width: 100%; }
+  .meta { flex: 1 1 150px; min-width: 0; }
+  h1 { font-size: 18px; line-height: 1.3; font-weight: 650; }
+  .meta p { font-size: 14px; }
+  .file .primary { display: flex; align-items: center; justify-content: center; gap: 8px; font-variant-numeric: tabular-nums; }
+  audio { display: block; width: calc(100% - 32px); margin: 0 16px 16px; }
+  .under { font-size: 14px; color: var(--quiet); }
+  .friendly { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 0 20px max(24px, env(safe-area-inset-bottom)); background: var(--bar); color: var(--quiet); font-size: 16px; line-height: 1.5; text-decoration: none; }
+  .friendly .icon { flex: none; margin-top: 24px; }
+  .friendly span { max-width: 240px; padding-top: 24px; text-wrap: balance; }
+  .friendly b { display: block; margin-bottom: 4px; font-size: 21px; line-height: 1.3; font-weight: 650; color: var(--ink); }
+  .friendly u { color: var(--link); white-space: nowrap; }
+  main:not(.cloud) .stage { padding-bottom: 60px; }
+  /* It looks out of the strip. */
+  .friendly .devices { position: relative; width: min(100%, 360px); height: auto; margin: -28px 0 0 40px; }
+
+  /* Like noteheim.com. */
+  .cloud .stage { min-height: 58dvh; }
+  header, .pitch, .ours, footer { font: 18px/1.5 "Familjen Grotesk", system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif; }
+  header, .pitch { background: var(--marigold); color: var(--on-marigold); --link: var(--on-marigold); }
+  header { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 14px var(--side); font-weight: 600; }
+  header a { text-decoration: none; }
+  header a:hover { text-decoration: underline; }
+  .logo { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 22px; letter-spacing: -0.02em; }
+  h2 { font-size: clamp(40px, 6.4vw, 84px); line-height: 0.98; font-weight: 700; letter-spacing: -0.04em; text-wrap: balance; }
+  .pitch { padding: 64px var(--side) 0; overflow: hidden; }
+  .about { display: grid; grid-template-columns: 1fr auto; align-items: end; gap: 28px 64px; margin-top: 28px; }
+  .about p { max-width: 54ch; font-size: 21px; line-height: 1.4; text-wrap: pretty; }
+  .about .small { margin-top: 12px; font-size: 16px; }
+  .start { display: grid; gap: 12px; justify-items: center; font-size: 16px; }
+  .button { width: 100%; min-height: 56px; display: grid; place-items: center; padding: 0 28px; border-radius: 12px; background: var(--on-marigold); color: #fff; font-size: 19px; font-weight: 600; text-decoration: none; }
+  .button:hover { background: #000; }
+  .pitch img { display: block; width: 100%; height: auto; margin-top: 32px; mask-image: linear-gradient(90deg, transparent, #000 6% 94%, transparent); }
+  .ours { display: grid; grid-template-columns: 1fr 1fr; gap: 40px 64px; align-items: center; padding: 88px var(--side); background: #1c2326; color: #98a5aa; }
+  .ours h2 { font-size: clamp(36px, 4.6vw, 60px); line-height: 1.05; color: #e8edee; }
+  .ours h2 + p { max-width: 48ch; margin-top: 20px; }
+  h3 { margin-bottom: 12px; font-size: 16px; font-weight: 600; color: #e8edee; }
+  .sealed { font: 500 clamp(17px, 1.8vw, 24px)/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; color: var(--marigold); overflow-wrap: anywhere; }
+  footer { display: flex; flex-wrap: wrap; gap: 8px 28px; padding: 28px var(--side); font-size: 16px; background: var(--bar); }
+  @media (max-width: 860px) {
+    .pitch { padding-top: 44px; }
+    .about, .ours { grid-template-columns: 1fr; }
+    .start { justify-items: stretch; text-align: center; }
+    .pitch img { width: 118vw; max-width: none; margin-inline: -9vw; }
+    .ours { padding-block: 64px; }
+  }
+  @media (max-width: 760px) {
+    .friendly { flex-wrap: wrap; row-gap: 0; }
+    /* The margins fill the row, so the text is always under it. */
+    .friendly .devices { order: -1; margin-inline: calc((100% - min(100%, 360px)) / 2); }
+    .friendly span { max-width: min(240px, 100% - 72px); }
+  }
+  @media (max-width: 480px) {
+    header { font-size: 16px; white-space: nowrap; }
+    .file .primary { flex: 1 0 100%; }
+  }
 </style>
