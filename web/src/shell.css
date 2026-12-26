@@ -15,11 +15,19 @@
   & dialog:focus-visible { outline: 0; }
   & dialog .page p, & dialog label, & dialog dd, & .description, & .editing, & .menu button, & .toast, & main label { font-size: inherit; }
 
-  /* Even in a small window, Settings are a dialog in it and not a page of their own. */
-  & dialog[aria-labelledby="settings-title"] {
+  /* Even in a small window, Settings and Plans are a dialog in it and not a page of their own, which would be under the window buttons. */
+  & dialog:is([aria-labelledby="settings-title"], [aria-labelledby="plans-title"]) {
+    --top: clamp(56px, 12dvh, 100px);
     width: min(100% - 32px, 460px); height: fit-content; max-height: calc(100dvh - 2 * var(--top)); margin: var(--top) auto auto;
     & header { padding-top: 8px; }
     & .page { flex-basis: auto; padding-bottom: 8px; }
+  }
+  & dialog[aria-labelledby="plans-title"] {
+    --top: clamp(56px, 8dvh, 72px);
+    width: min(100% - 32px, 860px);
+    & .page { padding-bottom: 24px; }
+  }
+  & dialog[aria-labelledby="settings-title"] {
     & nav { margin: 8px 0 12px; border-radius: 12px; overflow: hidden; background: var(--card); }
     & nav .row:first-child { border-top: 0; }
   }
@@ -84,7 +92,7 @@
   & dialog::backdrop { background: rgb(0 0 0 / 0.2); }
   & dialog h1 { font-size: 15px; }
   & dialog h2 { font-size: 13px; }
-  & dialog .row { min-height: 44px; padding: 6px 12px; }
+  & dialog button.row { min-height: 44px; padding: 6px 12px; }
   & dialog[role="alertdialog"] {
     width: min(100% - 32px, 260px); padding: 18px 16px 16px;
     & p { font-weight: 600; }
@@ -186,7 +194,7 @@
   & dialog h1 { margin: 0 0 0 34px; font-size: inherit; font-weight: 700; text-align: center; }
   & dialog header .icon-button + h1 { margin-left: 0; }
   & dialog h2 { font-size: inherit; font-weight: 700; }
-  & dialog .row { min-height: 50px; padding: 6px 12px; }
+  & dialog button.row { min-height: 50px; padding: 6px 12px; }
   & dialog nav { box-shadow: 0 0 0 1px rgb(0 0 6 / 0.03), 0 1px 3px 1px rgb(0 0 6 / 0.07), 0 2px 6px 2px rgb(0 0 6 / 0.03); }
   & dialog[role="alertdialog"] {
     padding: 32px 24px 24px; border-radius: 18px;
