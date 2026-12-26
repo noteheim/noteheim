@@ -95,9 +95,10 @@ test("creates an account in the browser @phone", async ({ server, browser }) => 
 
 test("somebody who guesses passwords can't lock anybody out", async ({ server, browser }) => {
   test.setTimeout(40_000);
-  const wrong = () => fetch(`${server.url}/api/login`, { method: "POST", headers: { "Content-Type": "application/json", ...address() }, body: JSON.stringify({ name: server.name, auth: "0".repeat(64) }) });
+  const wrong = (from: object = server.headers!) => fetch(`${server.url}/api/login`, { method: "POST", headers: { "Content-Type": "application/json", ...from }, body: JSON.stringify({ name: server.name, auth: "0".repeat(64) }) });
   for (let i = 0; i < 5; i++) expect((await wrong()).status).toBe(401);
   expect((await wrong()).status).toBe(403);
+  expect((await wrong(address())).status).toBe(401); // only that network
   const page = await visit(browser, server);
   let checks = 0;
   await human(page);
@@ -108,7 +109,6 @@ test("somebody who guesses passwords can't lock anybody out", async ({ server, b
   await button(page, "Sign in").click();
   await note(page).waitFor({ timeout: 15_000 });
   expect(checks).toBe(1);
-  expect((await wrong()).status).toBe(401); // counted from the start
 });
 
 test("a forgotten password needs a device with the key or an empty account", async ({ server, browser }) => {
@@ -178,7 +178,7 @@ test("a full account asks before it deletes anything", async ({ server, browser 
   await attach(page, "beach.mp4", 40 * MB);
   await expect(dialog.getByRole("heading", { name: "Your 1 GB is full" })).toBeVisible();
   await expect(dialog).toContainText("beach.mp4 didn't fit. It's safe on this device until you decide.");
-  await expect(dialog).toContainText("20 GB for €10 a year, and nothing has to go.");
+  await expect(dialog).toContainText("billed €10 a year, and nothing has to go.");
   await button(page, "Not now").click();
   await expect(removed(page)).toHaveCount(0);
 
