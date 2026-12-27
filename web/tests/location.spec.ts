@@ -38,13 +38,18 @@ test("locations are read strictly and noise is not a move", ({ browserName }) =>
 
 /** Every device is at the same place, and there is no real map. */
 async function device(server: Server, browser: Browser, here = { latitude: 48.14861, longitude: 17.1077, accuracy: 8 }) {
-  const page = await server.device(browser);
+  const page = await server.device(browser, isolated);
   await prepare(page);
   await page.context().grantPermissions(["geolocation"]);
   await page.context().setGeolocation(here);
-  return Object.assign(page, { sent: sent(page) });
+  const list = sent(page);
+  await page.reload(); // so that it also hears the connection that was opened while signing in
+  await page.getByLabel("Note", { exact: true }).waitFor();
+  return Object.assign(page, { sent: list });
 }
 const tiles: string[] = [];
+/** With a service worker, WebKit's requests wouldn't get to prepare(), and the tests would load maps from the real server. */
+const isolated = { serviceWorkers: "block" } as const;
 const prepare = (page: Page) =>
   page.context().route("https://tile.openstreetmap.org/**", (r) => (tiles.push(r.request().url()), r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ddd"/></svg>' })));
 
@@ -102,7 +107,7 @@ test("a live location leaves the device only while somebody looks", async ({ ser
   expect(a.sent.join()).not.toMatch(/48\.1|geo:/);
   await expect(bubbles(b)).toContainText("just now");
   const link = () => bubbles(b).getByRole("link", { name: "Open in maps" }).last().getAttribute("href");
-  await expect.poll(link).toContain("48.15");
+  await expect.poll(link, { timeout: 10_000 }).toContain("48.15"); // positions are at least 5 s apart
   // It moves, and the other device follows. It never sends its own place.
   await a.context().setGeolocation({ latitude: 48.16, longitude: 17.1077, accuracy: 8 });
   await expect.poll(link, { timeout: 20_000 }).toContain("48.16");
@@ -152,7 +157,7 @@ test("anyone with the link follows a live location until it ends", async ({ serv
   await a.getByRole("button", { name: "Close" }).click();
   expect(a.sent).toEqual([]);
 
-  const guest = await (await browser.newContext()).newPage();
+  const guest = await (await browser.newContext(isolated)).newPage();
   await prepare(guest);
   await guest.goto(url);
   await expect(guest.getByText("Live location")).toBeVisible();
@@ -178,7 +183,7 @@ test("a link to a place opens it, and can be revoked in the settings", async ({ 
   await a.getByRole("button", { name: "Create link" }).click();
   const url = await a.getByRole("textbox", { name: "Public link" }).inputValue();
   await a.getByRole("button", { name: "Close" }).click();
-  const guest = await (await browser.newContext()).newPage();
+  const guest = await (await browser.newContext(isolated)).newPage();
   await prepare(guest);
   await guest.goto(url);
   await expect(guest.getByText("Accurate to about 8 m")).toBeVisible();
