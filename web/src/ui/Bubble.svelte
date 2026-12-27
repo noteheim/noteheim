@@ -1,13 +1,17 @@
 <script lang="ts">
   import { formatSize, isVisual } from "../lib/media";
-  import { canOpen, open, openLink, play, save } from "../lib/platform";
+  import { canOpen, open, openLink, save } from "../lib/platform";
+  import { isLive } from "../lib/geo";
+  import { current, isHere, look, stopLive, whileSeen } from "../lib/live.svelte";
   import { store } from "../lib/store.svelte";
   import { retry } from "../lib/sync";
   import { isBigEmoji, onlyLink, parse, split } from "../lib/text";
   import type { FileInfo, Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
+  import Audio from "./Audio.svelte";
   import Icon from "./Icon.svelte";
   import Picture from "./Picture.svelte";
+  import Place from "./Place.svelte";
 
   /** `search` is set on the match that the search is showing. */
   let { message: m, search = "" }: { message: Message; search?: string } = $props();
@@ -17,6 +21,10 @@
   const parts = $derived(parse(m.body));
   const link = $derived(m.preview?.title ? onlyLink(m.body) : null);
   const big = $derived(!m.files.length && isBigEmoji(m.body));
+  const place = $derived(m.files.length ? null : current(m));
+  /** Shared by another device, which sends it only while somebody looks. */
+  const looking = $derived(!store.local && store.online && isLive(place) && !isHere(m.id));
+  const watch = (el: Element) => whileSeen(el, () => look(m.id));
   const op = $derived(store.pending(m.id));
   const selecting = $derived(ui.selected.size > 0);
   /** The note that the menu or the editing is about. */
@@ -96,7 +104,7 @@
   <button class="more" aria-label="Message options" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menu({ clientX: r.left, clientY: r.bottom, target: e.currentTarget }); }}>
     <Icon name="more" size={20} />
   </button>
-  <div class={["bubble", { big, media: visuals.length, many: visuals.length > 1, bare: visuals.length && !m.body && !others.length }]}>
+  <div class={["bubble", { big, place, media: visuals.length, many: visuals.length > 1, bare: visuals.length && !m.body && !others.length }]}>
     {#if visuals.length}
       <div class={["album", { single: visuals.length === 1 }]}>
         {#each visuals as f, i (f.id)}
@@ -105,17 +113,23 @@
       </div>
     {/if}
     {#each others as f (f.id)}
+      {const gone = $derived(store.removed.has(f.id))}
+      {#if f.waveform && !gone}
+        <div class="file" data-file={f.id}><Audio file={f} here={!!op} note={(store.progress[f.id] ?? 1) < 1 ? badge(f) : ""} /></div>
+      {:else}
       <div class="file" data-file={f.id}>
         <button class="open" onclick={() => openFile(f)} title={canOpen(f) ? "Open" : "Save"}>
           <span class="badge">{badge(f)}</span>
-          <span class="meta"><span class="name">{@render marked(f.name)}</span><span class="size">{store.removed.has(f.id) ? "Removed to make space" : formatSize(f.size)}</span></span>
+          <span class="meta"><span class="name">{@render marked(f.name)}</span><span class="size">{gone ? "Removed to make space" : formatSize(f.size)}</span></span>
         </button>
-        {#if !op && !store.removed.has(f.id)}<button class="icon-button" aria-label="Save {f.name}" onclick={() => save(f)}><Icon name="download" size={20} /></button>{/if}
+        {#if !op && !gone}<button class="icon-button" aria-label="Save {f.name}" onclick={() => save(f)}><Icon name="download" size={20} /></button>{/if}
       </div>
-      {#if f.mime.startsWith("audio/") && !op && !store.removed.has(f.id)}<audio controls preload="none" {@attach play(f)}></audio>{/if}
+      {#if f.mime.startsWith("audio/") && !op && !gone}<Audio file={f} />{/if}
+      {/if}
     {/each}
+    {#if place}<div class="card" {@attach looking && watch}><Place {place} waiting={looking} stop={() => stopLive(m.id, m.body)} /></div>{/if}
     <div class="text">
-      {#if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{/if}<span class="stamp">
+      {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{/if}<span class="stamp">
         {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
       </span>
     </div>
@@ -144,10 +158,12 @@
   .media .text { width: 0; min-width: 100%; }
   .many { width: min(400px, 86%); }
   .media:not(.bare) .album { margin: -7px -11px 7px; width: calc(100% + 22px); max-width: none; }
+  .place { width: min(320px, 86%); overflow: hidden; }
+  .card :global(.map) { margin: -7px -11px 8px; }
   .stamp { float: right; display: inline-flex; align-items: center; gap: 4px; margin: 7px -3px -3px 12px; font-size: 12px; line-height: 16px; color: var(--quiet-on-note); white-space: nowrap; user-select: none; }
   .stamp > span { display: inline-flex; }
   .reminder { gap: 2px; margin-right: 4px; }
-  .file ~ .text > .stamp:only-child { margin-top: 0; }
+  .file ~ .text > .stamp:only-child, .place .stamp { margin-top: 0; }
   .big { background: none; }
   .big .text { font-size: 48px; line-height: 1.15; text-align: right; }
   .big .stamp, .bare .stamp { padding: 1px 7px; border-radius: 10px; background: rgb(28 35 38 / 0.62); color: #fff; }
@@ -167,7 +183,6 @@
   .meta { min-width: 0; display: grid; }
   .name { font-weight: 550; overflow: hidden; text-overflow: ellipsis; display: -webkit-box; -webkit-line-clamp: 2; line-clamp: 2; -webkit-box-orient: vertical; }
   .size { font-size: 13px; color: var(--quiet-on-note); }
-  audio { display: block; width: 300px; max-width: 100%; height: 40px; margin: 4px 0; }
   .failed { color: var(--danger); }
   .problem { clear: both; padding-top: 6px; font-size: 14px; color: var(--danger); }
   .problem button { text-decoration: underline; font-weight: 600; }

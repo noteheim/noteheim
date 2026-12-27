@@ -18,7 +18,7 @@ use tauri::{
     http::{Request, Response as HttpResponse},
     ipc::Response,
     utils::config::BackgroundThrottlingPolicy,
-    webview::PageLoadEvent,
+    webview::{PageLoadEvent, PermissionKind, PermissionResponse},
     AppHandle, Emitter, Manager, State, WebviewUrl, WebviewWindowBuilder,
 };
 use tauri_plugin_opener::OpenerExt;
@@ -419,6 +419,11 @@ fn main() {
         .manage(started)
         .manage(update::Found::default())
         .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, read_file, clipboard_image, ready, notify, update::updates, update::set_updates, update::check_update, update::install_update])
+        // Linux refuses everything nobody answers. The system still asks where it has its own question.
+        .on_permission_request(|_, kind| match kind {
+            PermissionKind::Microphone | PermissionKind::Geolocation => PermissionResponse::Allow,
+            _ => PermissionResponse::Default,
+        })
         .register_asynchronous_uri_scheme_protocol("stream", |_, request, responder| {
             std::thread::spawn(move || {
                 let failed = |_| HttpResponse::builder().status(400).body(Vec::new()).expect("a valid response");

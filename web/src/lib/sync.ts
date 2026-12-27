@@ -5,6 +5,7 @@ import type { Prepared } from "./media";
 import { warn } from "./limits";
 import { fetchPreview } from "./platform";
 import * as reminders from "./reminders";
+import { parsePlace, written } from "./geo";
 import { store } from "./store.svelte";
 import { onlyLink } from "./text";
 import type { FileInfo, Me, Message, Op, WireMessage } from "./types";
@@ -61,12 +62,27 @@ export async function start(me: Me) {
   void follow();
 }
 
-interface Batch {
+interface Batch extends Signals {
   messages: WireMessage[];
   cursor: number;
   reset: boolean;
   /** Only from the cloud, which waits until it's asked for the rest. */
   more?: boolean;
+}
+
+/** About a live location, passed on by the server from other devices and from visitors of a public link. It keeps nothing of it. */
+interface Signals {
+  watch?: { id: string; first: boolean };
+  live?: { id: string; data: string };
+}
+let heard = (_: Signals) => {};
+export const setSignalHandler = (f: typeof heard) => (heard = f);
+let socket: WebSocket | undefined;
+/** If it gets lost, the next one follows soon. */
+export function signal(what: keyof Signals, id: string, content: object) {
+  if (store.local) return;
+  if (!server.cloud) return void api("POST", `/api/messages/${id}/${what}`, content).catch(() => {});
+  if (socket?.readyState === WebSocket.OPEN) socket.send(JSON.stringify({ [what]: { id, ...content } }));
 }
 
 async function follow() {
@@ -79,6 +95,7 @@ async function follow() {
       lastByte = Date.now();
       await (server.cloud ? overSocket : overStream)(stream.signal, (batch) => {
         receive(batch);
+        heard(batch);
         attempt = 0;
         if (!store.online) {
           store.online = true;
@@ -123,7 +140,7 @@ async function overStream(signal: AbortSignal, got: (batch: Batch) => void) {
 async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
   const url = `${(server.url || location.origin).replace(/^http/, "ws")}/api/events?since=${cursor}`;
   // It can't send headers. The desktop app has no cookie, so its token goes where the protocols are.
-  const ws = new WebSocket(url, server.token ? ["noteheim", server.token] : []);
+  const ws = (socket = new WebSocket(url, server.token ? ["noteheim", server.token] : []));
   const ping = setInterval(() => ws.readyState === ws.OPEN && ws.send("ping"), PING);
   let opened = false;
   try {
@@ -136,6 +153,7 @@ async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
         try {
           const m = JSON.parse(data);
           if (m.messages) got(m);
+          if (m.watch || m.live) heard(m);
           if (m.more) ws.send("more");
           if (m.limit) warn(m.limit.kind, m.limit.left, m.limit.until);
           if (m.removed) store.markRemoved(m.removed);
@@ -302,6 +320,7 @@ export async function stop() {
   store.me = null;
   setKey("");
   reminders.forget();
+  localStorage.removeItem("live");
   store.outbox = [];
   store.reset();
   await db.clear();
@@ -339,12 +358,20 @@ export function send(body: string, prepared: Prepared[] = []) {
     return info;
   });
   if (!body && !files.length) return;
-  enqueue({ kind: "create", id: uuid(), body, files, lane: files.length ? "upload" : "text" });
+  const id = uuid();
+  enqueue({ kind: "create", id, body, files, lane: files.length ? "upload" : "text" });
+  return id;
 }
 
 export function edit(id: string, body: string) {
   // A change to a message that is still being sent has to wait for it, in the same lane.
   enqueue({ kind: "edit", id, body, files: [], lane: store.pending(id)?.lane ?? "text" });
+}
+
+/** Something the app has found out about a note, see Op.quiet. */
+export function amend(id: string, body: string) {
+  dequeue(store.outbox.filter((o) => o.id === id && o.quiet)); // only the newest counts
+  enqueue({ kind: "edit", quiet: true, id, body, files: [], lane: store.pending(id)?.lane ?? "text" });
 }
 
 /** Null removes the reminder. */
@@ -454,6 +481,7 @@ async function change(op: Op) {
   if (!m) throw new ApiError(404, "This note no longer exists.");
   const edited = op.kind === "edit";
   while (!m.deleted) {
+    if (op.quiet && written(m.body, op) === m.body) break; // somebody has written something in the meantime
     if (m.files.some((f) => !f.key)) throw new Error("The server is still encrypting this note from version 0.1");
     if (!edited && m.body === UNREADABLE) throw new ApiError(400, UNREADABLE); // would replace what is there
     const { files } = m;
@@ -463,11 +491,13 @@ async function change(op: Op) {
     const data = notes!.seal(op.id, content);
     // A new reminder is sent even if it's due already, because this device may have been offline until now.
     const push_at = await reminders.pushAt(edited ? future(m.remind_at) : op.remind_at);
-    const now: WireMessage = await api("PATCH", `/api/messages/${op.id}`, { data, seq: m.seq, edited, push_at });
+    const now: WireMessage = await api("PATCH", `/api/messages/${op.id}`, { data, seq: m.seq, edited: edited && !op.quiet, push_at });
     m = await keep(now);
-    if (now.data === data) return;
+    if (now.data === data) break;
     // Another device has changed the note in the meantime. Again, with what it says now.
   }
+  // The public link to a live location ends with it. There may be none, or the server is older than such links.
+  if (op.quiet && parsePlace(op.body)?.live) await api("DELETE", `/api/messages/${op.id}/share`).catch((e) => { if (!(e instanceof ApiError && [404, 405].includes(e.status))) throw e; });
 }
 
 /* ---------- Without a server ---------- */
@@ -495,7 +525,10 @@ async function settle(op: Op) {
   } else {
     m = { ...old!, seq: old!.seq! + 1 };
     if (op.kind === "remind") m.remind_at = op.remind_at;
-    else Object.assign(m, { body: op.body, edited_at: op.created_at, preview: preview(op.body, m.files) });
+    else {
+      const body = written(m.body, op);
+      Object.assign(m, { body, ...(!op.quiet && { edited_at: op.created_at }), ...(body !== m.body && { preview: preview(body, m.files) }) });
+    }
   }
   if (!running) throw new Error("moveToOutbox() may not see it anymore"); // the note stays in the outbox
   if (!(await db.saveMessages([m]))) throw new Error("The note couldn't be stored");

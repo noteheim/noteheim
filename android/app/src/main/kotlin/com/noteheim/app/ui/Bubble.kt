@@ -129,7 +129,15 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
                         Column((if (visuals.isEmpty()) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(horizontal = 11.dp, vertical = 7.dp)) {
-                            for (f in others) FileCard(f, op == null, progress[f.id], f.id in removed, Modifier.press(f)) { actions.saveFile(f) }
+                            for (f in others) {
+                                val gone = f.id in removed
+                                val memo = f.waveform != null && !gone
+                                if (!memo) FileCard(f, op == null, progress[f.id], gone, Modifier.press(f)) { actions.saveFile(f) }
+                                if (memo || f.mime.startsWith("audio/") && op == null && !gone) {
+                                    val sending = progress[f.id]?.takeIf { memo && it < 1 }?.let { "${(it * 100).toInt()}%" }.orEmpty()
+                                    Box(Modifier.combinedClickable(onClick = { if (selecting) actions.tap() }, onLongClick = { actions.press(f) })) { Audio(f, !selecting, sending) }
+                                }
+                            }
                             val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
                             val link = remember(m) { if (m.preview?.title.isNullOrEmpty()) null else onlyLink(m.body) }
                             if (big) {

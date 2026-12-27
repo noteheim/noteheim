@@ -1,17 +1,23 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { blur, formatSize, isVideo, prepare, type Prepared } from "../lib/media";
+  import { blur, formatDuration, formatSize, isVideo, prepare, type Prepared } from "../lib/media";
   import { isTouch, nativeClipboardImage, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
+  import { parsePlace } from "../lib/geo";
   import { store } from "../lib/store.svelte";
   import { edit, send } from "../lib/sync";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
+  import Memo from "./Memo.svelte";
+  import Popup from "./Popup.svelte";
 
   let text = $state(localStorage.getItem("draft") ?? "");
   let staged = $state.raw<{ p: Prepared; url: string }[]>([]);
   let preparing = $state(0);
   let dragging = $state(false);
   let picker = $state(false);
+  let recording = $state(false);
+  /** Where the menu of the plus is open. */
+  let adding = $state.raw<{ x: number; y: number } | null>(null);
   let input: HTMLTextAreaElement;
   let chooser: HTMLInputElement;
   let draft = "";
@@ -99,7 +105,7 @@
       e.stopPropagation();
       ui.editing = null;
     } else if (e.key === "ArrowUp" && !text && !staged.length) {
-      const last = store.visible.findLast((m) => m.body);
+      const last = store.visible.findLast((m) => m.body && !parsePlace(m.body));
       if (last) (e.preventDefault(), (ui.editing = last));
     }
   }
@@ -128,7 +134,7 @@
 
   // Typing anywhere starts a note.
   function typeAnywhere(e: KeyboardEvent) {
-    if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey || elsewhere() || ui.menu || ui.selected.size) return;
+    if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey || elsewhere() || recording || adding || ui.menu || ui.selected.size) return;
     if (e.key === " " && document.activeElement?.matches("button, a, audio, video")) return;
     input.focus();
   }
@@ -192,25 +198,30 @@
       <ul>
         {#each staged as { p, url } (p.info.id)}
           <li title={p.info.name}>
-            {#if url}<img src={url} alt="" style:background-image="url({blur(p.info.thumbhash)})" />{:else}<span class="name">{p.info.name}</span><span class="size">{formatSize(p.info.size)}</span>{/if}
+            {#if url}<img src={url} alt="" style:background-image="url({blur(p.info.thumbhash)})" />{:else}<span class="name">{p.info.name}</span><span class="size">{p.info.duration ? formatDuration(p.info.duration) : formatSize(p.info.size)}</span>{/if}
             <button aria-label="Remove {p.info.name}" onclick={() => unstage(p.info.id)}><Icon name="close" size={14} /></button>
           </li>
         {/each}
         {#if preparing}<li class="wait">Reading…</li>{/if}
       </ul>
     {/if}
-    <div class="row">
-      <button class="icon-button" aria-label="Add files" onclick={() => chooser.click()}><Icon name="attach" /></button>
+    <div class={["row", { recording }]}>
+      <button class={["icon-button", "add", { adding }]} aria-label="Add" aria-haspopup="menu" aria-expanded={!!adding} onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); adding = { x: r.left, y: r.top - 6 }; }}><Icon name="plus" /></button>
+      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["pin", "Location", () => (ui.locating = true)]]} />{/if}
       <input bind:this={chooser} type="file" multiple hidden onchange={() => (add([...chooser.files!]), (chooser.value = ""))} />
-      <textarea bind:this={input} bind:value={text} rows="1" placeholder={staged.length ? "Add a caption" : "Write a note"} aria-label="Note" enterkeyhint={isTouch ? "enter" : "send"} {onkeydown}></textarea>
+      <textarea bind:this={input} bind:value={text} rows="1" placeholder={staged.length ? "Add a caption" : "Write a note"} aria-label="Note" enterkeyhint={isTouch ? "enter" : "send"} {onkeydown} onbeforeinput={(e) => recording && e.preventDefault()}></textarea>
       {#if !isTouch}
         <button class="icon-button" aria-label="Emoji" aria-expanded={picker} onclick={() => (picker = !picker)}><Icon name="emoji" /></button>
         {#if picker}<div class="picker" {@attach emoji}></div>{/if}
       {/if}
+      {#if recording || !(ready || preparing || text.trim() || ui.editing)}
+        <Memo bind:recording keep={(p) => (staged = [...staged, { p, url: "" }])} />
+      {:else}
       <!-- mousedown would move the focus and close the phone's keyboard -->
       <button class="send" aria-label={ui.editing ? "Save changes" : "Save"} disabled={ui.editing ? !text.trim() && !ui.editing.files.length : !ready} onmousedown={(e) => e.preventDefault()} onclick={submit}>
         <Icon name={ui.editing ? "check" : "send"} />
       </button>
+      {/if}
     </div>
   </div>
 </footer>
@@ -220,8 +231,13 @@
   :global(.keyboard) footer { padding-bottom: 0; }
   .column { max-width: 760px; margin: 0 auto; }
   .row { display: flex; align-items: flex-end; padding: 5px 6px; position: relative; }
+  /* The text field stays there and focused. Otherwise the phone's keyboard would close and move the microphone from under the finger. */
+  .recording > textarea { opacity: 0; }
+  .recording > :is(.icon-button, .picker) { visibility: hidden; }
   textarea { flex: 1; min-width: 0; min-height: 44px; max-height: min(40vh, 320px); padding: 11px 4px; border: 0; outline: 0; background: none; resize: none; field-sizing: content; line-height: 22px; }
   textarea::placeholder { color: var(--quiet); }
+  .add :global(svg) { transition: rotate 0.15s; }
+  .adding :global(svg) { rotate: 45deg; }
   .send { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--marigold); color: var(--on-marigold); transition: background-color 0.12s, scale 0.12s; }
   .send:active:enabled { scale: 0.9; }
   .send:disabled { background: none; color: var(--quiet); cursor: default; }

@@ -235,4 +235,15 @@ class LogicTest {
         val stuck = op(1, Kind.Create, "n").copy(files = files, need = sealedSize(5000))
         assertEquals(listOf("big", "next"), waitingFiles(listOf(stuck, op(2, Kind.Create, "m"))).map { it.id })
     }
+
+    @Test
+    fun waveOfAMemoKeepsItsLoudestMoments() {
+        val levels = MutableList(960) { .1f }.apply { this[25] = .5f }
+        val wave = shrink(levels)
+        assertEquals(BARS, wave.size)
+        assertEquals(1f, wave[1], .001f)
+        assertEquals(.2f, wave[0], .001f)
+        assertEquals(BARS, shrink(emptyList()).size)
+        assertEquals(BARS, shrink(listOf(1f)).size)
+    }
 }

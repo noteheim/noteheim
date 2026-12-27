@@ -55,7 +55,7 @@
   <div class="page">
     {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
     {#if plans}
-      {#if ui.plans === "links"}<p class="why">{plans.links}</p>{/if}
+      {#if ui.plans && plans[ui.plans]}<p class="why">{plans[ui.plans]}</p>{/if}
       <div class="plans" style:--rows={plans.rows.length + 4}>
         {#each plans.plans as p, i (p.id)}
           <section class={[p.id, { mine: p.id === mine }]} aria-labelledby="plan-{p.id}">

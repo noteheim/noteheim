@@ -4,6 +4,7 @@
   import { addPerson, changePassword as change, createPairCode, deleteAccount } from "../lib/account";
   import { api, ApiError, isDesktop, server, setServer } from "../lib/api";
   import { getAccount, getPlans, manage, nextPlan, setFull, type Account, type Plans } from "../lib/cloud";
+  import { parsePlace } from "../lib/geo";
   import { formatSize, formatSpace } from "../lib/media";
   import { isTouch, setUpdates, updates } from "../lib/platform";
   import { canPush, setPush } from "../lib/reminders";
@@ -68,7 +69,8 @@
     if (page === "links") {
       const [shares, notes] = await Promise.all([listShares(), store.all()]);
       const names = new Map(notes.flatMap((m) => m.files.map((f) => [f.id, f.name])));
-      links = shares.map((s) => ({ ...s, name: names.get(s.file_id) ?? "A file that isn't on this device yet" }));
+      const places = new Map(notes.map((m) => [m.id, parsePlace(m.body)?.live ? "a live location" : "a location"]));
+      links = shares.map((s) => ({ ...s, name: (s.file_id ? names.get(s.file_id) : places.get(s.message_id)) ?? "something that isn't on this device yet" }));
     }
   }
   const parent = (p: Page): Page => (p === "person" ? "people" : p === "leave" ? "plan" : "");
@@ -121,7 +123,7 @@
   }
   async function revoke(s: Share & { name: string }) {
     if (!(await ui.ask(`Revoke the link to ${s.name}? It stops working for everyone who has it.`, "Revoke"))) return;
-    await run(async () => (await revokeShare(s.file_id), await load()));
+    await run(async () => (await revokeShare(s), await load()));
   }
   async function removeUser(u: User) {
     if (!(await ui.ask(`Remove ${u.name} and delete all their notes and files?`, "Remove"))) return;
@@ -202,6 +204,13 @@
   {/if}
 {/snippet}
 
+{#snippet mapsRow()}
+  <button class="row" role="switch" aria-checked={ui.maps} onclick={() => ((ui.maps = !ui.maps), localStorage.setItem("maps", ui.maps ? "always" : "tap"))}>
+    <span>Show maps right away<small>{ui.maps ? "OpenStreetMap sees your IP address and the area of the map" : "Only after you tap one"}</small></span>
+    <span class="switch"></span>
+  </button>
+{/snippet}
+
 {#snippet problem()}
   {#if failed}<p class="danger" role="alert" {@attach reveal}>{failed}</p>{/if}
 {/snippet}
@@ -257,12 +266,12 @@
       </section>
     {:else if page === "links"}
       <section>
-        <p>Anyone with one of these links can open its file without signing in. To make one, choose "Public link" in the menu of a file.</p>
+        <p>Anyone with one of these links can open its file or location without signing in. To make one, choose "Public link" in the menu of a file or location.</p>
         {@render problem()}
         {#if links}
           <ul>
             {#each links as s (s.token)}
-              <li><span>{s.name}<small>Created {ago(s.created_at)}</small></span>
+              <li><span class="shared">{s.name}<small>Created {ago(s.created_at)}</small></span>
                 <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
             {:else}
               <li>There are no public links.</li>
@@ -347,6 +356,7 @@
         <button class="primary" onclick={setUpSync}>Set up sync</button>
       </section>
       <nav>
+        {@render mapsRow()}
         {@render updateRow()}
         <button class="row danger" onclick={deleteAll} disabled={busy}>Delete all notes on this device</button>
       </nav>
@@ -355,7 +365,7 @@
       <nav>
         {#if server.cloud}{@render row("plan", "Your space, and what happens when it's full")}{/if}
         {@render row("devices", isTouch ? "Add another device, or sign one out" : "Add your phone, or sign out a device")}
-        {@render row("links", "Files you shared, and revoking them")}
+        {@render row("links", "Files and locations you shared, and revoking them")}
         {#if store.me?.is_admin}{@render row("people", "Who can use this server")}{/if}
         {@render row("password", "Signs out your other devices")}
         {#if !isDesktop}
@@ -364,6 +374,7 @@
             <span class="switch"></span>
           </button>
         {/if}
+        {@render mapsRow()}
         {@render updateRow()}
         <button class="row danger" onclick={signOut} disabled={busy}>Sign out</button>
       </nav>
@@ -401,6 +412,7 @@
   li { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 40px; }
   li span { min-width: 0; overflow-wrap: anywhere; }
   li button { flex: none; }
+  .shared::first-letter { text-transform: uppercase; }
   small { display: block; font-size: 13px; color: var(--quiet); }
   form { padding: 8px 0 16px; display: grid; gap: 12px; justify-items: start; }
   label { width: 100%; display: grid; gap: 4px; font-size: 14px; }

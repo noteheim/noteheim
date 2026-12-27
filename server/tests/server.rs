@@ -508,6 +508,73 @@ fn a_public_link_works_until_it_is_revoked() {
     assert!(gone(&second));
 }
 
+#[test]
+fn live_locations_pass_through_and_are_never_stored() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    me.call("POST", "/api/users", json!({ "name": "eve", "auth": auth("password1") }));
+    let (phone, laptop, eve) = (&me, server.client("/api/login", "me"), server.client("/api/login", "eve"));
+    let id = phone.send("start");
+    let post = |c: &Client, what: &str, body: Value| c.call("POST", &format!("/api/messages/{id}/{what}"), body).0;
+    let seq = || phone.list("")[0]["seq"].as_i64().unwrap();
+    let cursor = seq();
+    let mut on_phone = phone.events(cursor).unwrap();
+    let mut on_laptop = laptop.events(cursor).unwrap();
+    let mut on_eve = eve.events(0).unwrap();
+    (on_phone.next(), on_laptop.next(), on_eve.next());
+
+    // It reaches the other devices of the account and nobody else, as an event that older apps ignore.
+    assert_eq!(post(&laptop, "watch", json!({ "first": true })), 204);
+    let e = on_phone.next().unwrap();
+    assert_eq!((&e["watch"], &e["messages"], &e["cursor"]), (&json!({ "id": id, "first": true }), &json!([]), &json!(cursor)));
+    assert_eq!(post(phone, "live", json!({ "data": "place-1" })), 204);
+    assert_eq!(on_laptop.next().unwrap()["live"], json!({ "id": id, "data": "place-1" }));
+    assert_eq!(post(phone, "live", json!({ "data": "x".repeat(1025) })), 400);
+    assert_eq!(ureq::post(&format!("{}/api/messages/{id}/live", me.base)).send_json(json!({ "data": "x" })).unwrap_err().into_response().unwrap().status(), 401);
+
+    // A link, first refused to others.
+    let path = format!("/api/messages/{id}/share");
+    let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
+    let link = |c: &Client, data: &str, until: Value| c.call("PUT", &path, json!({ "data": data, "until": until }));
+    assert_eq!((link(&eve, "x", Value::Null).0, link(phone, "", Value::Null).0, link(phone, &"x".repeat(17000), Value::Null).0), (404, 400, 400));
+    let token = link(phone, "sealed", json!(now() + 60_000)).1["token"].as_str().unwrap().to_string();
+    let get = |path: &str| ureq::get(&format!("{}/api/shares/{token}{path}", me.base)).timeout(Duration::from_secs(5)).call(); // signed out
+    assert_eq!(get("").unwrap().into_json::<Value>().unwrap(), json!({ "data": "sealed" }));
+    assert!(get("/file").is_err());
+    let shares = phone.call("GET", "/api/shares", Value::Null).1;
+    assert_eq!((&shares[0]["file_id"], &shares[0]["message_id"], &shares[0]["token"]), (&json!(""), &json!(id), &json!(token)));
+    assert_eq!(eve.call("GET", "/api/shares", Value::Null).1, json!([]));
+
+    // A visit counts as looking, gets the positions and nothing else, and ends with the link.
+    let mut visit = BufReader::new(get("/live").unwrap().into_reader()).lines().map_while(Result::ok).filter_map(|l| l.strip_prefix("data: ").map(String::from));
+    assert_eq!(on_phone.next().unwrap()["watch"], json!({ "id": id, "first": true }));
+    phone.send("a secret note");
+    assert_eq!(eve.call("POST", &format!("/api/messages/{id}/live"), json!({ "data": "forged" })).0, 204);
+    post(phone, "live", json!({ "data": "place-2" }));
+    assert_eq!(visit.next().unwrap(), r#"{"live":"place-2"}"#);
+    assert_eq!(link(phone, "changed", json!(now() + 50_000)).1["token"], json!(token), "one link for a note");
+    assert_eq!(phone.call("DELETE", &path, Value::Null).0, 204);
+    assert_eq!((visit.next().unwrap(), visit.next()), (r#"{"over":true}"#.into(), None));
+    assert!(get("").is_err() && get("/live").is_err());
+
+    // Over, even if the device can't say so.
+    let token = link(phone, "sealed", json!(now() + 300)).1["token"].as_str().unwrap().to_string();
+    let get = |path: &str| ureq::get(&format!("{}/api/shares/{token}{path}", me.base)).timeout(Duration::from_secs(5)).call();
+    assert!(get("").is_ok());
+    sleep(Duration::from_millis(400));
+    assert!(get("").is_err() && get("/live").is_err());
+    assert_eq!(phone.call("GET", "/api/shares", Value::Null).1, json!([]));
+    // A place that stays has a link without an end, but nothing to follow. It goes away with the note.
+    link(phone, "sealed", Value::Null);
+    assert!(get("").is_ok() && get("/live").is_err());
+    phone.call("DELETE", &format!("/api/messages/{id}"), Value::Null);
+    assert!(get("").is_err());
+    let disk: Vec<u8> = ["noteheim.db", "noteheim.db-wal"].iter().flat_map(|f| std::fs::read(server.dir.join(f)).unwrap_or_default()).collect();
+    assert!(!disk.windows(6).any(|w| w == b"place-"));
+    let hers = eve.send("hers");
+    assert_eq!(on_eve.next().unwrap()["messages"][0]["id"], json!(hers), "nothing before it");
+}
+
 /// Answers one request like a browser maker's push service, and returns its headers and body.
 fn push_service(listener: &TcpListener, status: &str) -> (String, Vec<u8>) {
     let (mut tcp, _) = listener.accept().unwrap();

@@ -1,6 +1,7 @@
 import { key } from "./account";
 import { api, ApiError, isDesktop } from "./api";
 import * as db from "./db";
+import { readable } from "./geo";
 import { notify } from "./platform";
 import { store } from "./store.svelte";
 import type { Message } from "./types";
@@ -43,7 +44,7 @@ export function forget() {
 }
 
 /** What a notification says. The service worker has the same rule. */
-const text = (m: Message) => (m.preview?.title || m.body || m.files.map((f) => f.name).join(", ")).slice(0, 300);
+const text = (m: Message) => (m.preview?.title || readable(m.body) || m.files.map((f) => f.name).join(", ")).slice(0, 300);
 
 /** Rings what is due, also what was missed in the last week while the app was closed. Never what is older than this sign-in. */
 function ring() {

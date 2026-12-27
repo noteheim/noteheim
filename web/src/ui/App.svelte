@@ -2,6 +2,7 @@
   import { key as current, setKey, type SignedIn } from "../lib/account";
   import { api, isDesktop } from "../lib/api";
   import { checkForUpdate } from "../lib/platform";
+  import { resumeLive } from "../lib/live.svelte";
   import { store } from "../lib/store.svelte";
   import { moveToOutbox, setSignedOutHandler, start, stop } from "../lib/sync";
   import type { Me } from "../lib/types";
@@ -19,6 +20,7 @@
     if (signIn || !store.me) return;
     await store.load();
     void start(store.me);
+    void resumeLive();
     if (store.local) return;
     // Renews the cookie and picks up a changed name. Not needed to show anything.
     void api<Me>("GET", "/api/me").then((me) => (store.me = me), () => {});

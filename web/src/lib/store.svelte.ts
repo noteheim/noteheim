@@ -1,5 +1,6 @@
 import { newKey } from "./crypto";
 import * as db from "./db";
+import { written } from "./geo";
 import type { Me, Message, Op } from "./types";
 
 const PAGE = 100;
@@ -39,15 +40,16 @@ class Store {
       const ops = this.ops.get(m.id);
       if (!ops) list.push(m);
       else if (!ops.some((o) => o.kind === "delete")) {
-        const edit = ops.findLast((o) => o.kind === "edit");
+        const body = ops.reduce(written, m.body);
+        const edit = ops.findLast((o) => o.kind === "edit" && !o.quiet);
         const remind = ops.findLast((o) => o.kind === "remind");
-        list.push({ ...m, ...(edit && { body: edit.body, edited_at: edit.created_at, preview: null }), ...(remind && { remind_at: remind.remind_at }) });
+        list.push({ ...m, ...(body !== m.body && { body, preview: null }), ...(edit && { edited_at: edit.created_at }), ...(remind && { remind_at: remind.remind_at }) });
       }
     }
     for (const o of this.outbox) {
       if (o.kind !== "create" || known.has(o.id)) continue;
       const ops = this.ops.get(o.id)!;
-      const { body } = ops.findLast((x) => x.kind === "create" || x.kind === "edit")!;
+      const body = ops.reduce(written, o.body);
       const remind_at = ops.findLast((x) => x.kind === "remind")?.remind_at;
       list.push({ id: o.id, body, created_at: o.created_at, edited_at: null, deleted: false, files: o.files, remind_at });
     }

@@ -25,7 +25,7 @@ use tower_http::services::ServeFile;
 
 const ABANDONED: Duration = Duration::from_secs(24 * 3600);
 const MAX_THUMB: usize = 512 * 1024;
-const MAX_SHARE: usize = 16 * 1024;
+pub const MAX_SHARE: usize = 16 * 1024;
 
 /// Ids become file names, so only a canonical UUID is accepted.
 pub fn check_id(id: &str) -> Result<()> {
@@ -245,14 +245,16 @@ pub async fn unshare(State(app): State<Arc<App>>, user: User, Path(id): Path<Str
     .await
 }
 
-/// The account's public links, newest first.
+/// The account's public links, newest first. The ones to notes have no file.
 pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<Value>>> {
     app.run(move |db| {
         let mut q = db.prepare(
             "SELECT s.token, s.file_id, m.id, s.created_at FROM share s JOIN message_file f ON f.file_id = s.file_id
-             JOIN message m ON m.n = f.message_n WHERE m.user_id = ? ORDER BY s.created_at DESC",
+             JOIN message m ON m.n = f.message_n WHERE m.user_id = ?1
+             UNION ALL SELECT s.token, '', m.id, s.created_at FROM note_share s JOIN message m ON m.n = s.message_n
+             WHERE m.user_id = ?1 AND coalesce(s.until > ?2, 1) ORDER BY 4 DESC",
         )?;
-        let rows = q.query_map([user.id], |r| {
+        let rows = q.query_map(params![user.id, now()], |r| {
             Ok(json!({ "token": r.get::<_, String>(0)?, "file_id": r.get::<_, String>(1)?,
                 "message_id": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)? }))
         })?;
@@ -265,7 +267,14 @@ pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<
 pub async fn shared(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Response> {
     let data: String = app
         .run(move |db| {
-            db.query_row("SELECT data FROM share WHERE token = ?", [token], |r| r.get(0)).optional()?.ok_or_else(Error::not_found)
+            db.query_row(
+                "SELECT data FROM share WHERE token = ?1
+                 UNION ALL SELECT data FROM note_share WHERE token = ?1 AND coalesce(until > ?2, 1)",
+                params![token, now()],
+                |r| r.get(0),
+            )
+            .optional()?
+            .ok_or_else(Error::not_found)
         })
         .await?;
     Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "data": data }))).into_response())

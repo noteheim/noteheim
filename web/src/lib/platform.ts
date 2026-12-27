@@ -1,6 +1,7 @@
 import { ui } from "./ui.svelte";
 import { fileUrl, isDesktop, server } from "./api";
 import { setMeta } from "./db";
+import { mapsLink, type Place } from "./geo";
 import { loadFile } from "./media";
 import { store } from "./store.svelte";
 import type { FileInfo, Preview } from "./types";
@@ -46,12 +47,12 @@ function streamUrl(f: FileInfo): string | null {
 /** Bigger ones are not downloaded a second time just to find out that the browser can't play them. */
 const RETRY_LIMIT = 200 * 1024 * 1024;
 
-/** For <video> and <audio>. */
-export const play = (f: FileInfo) => (el: HTMLMediaElement) => {
+/** For <video> and <audio>. `here`: the file isn't on the server yet. */
+export const play = (f: FileInfo, here = false) => (el: HTMLMediaElement) => {
   let url = "";
   let gone = false;
   const whole = () => loadFile(f).then((b) => void (gone || (el.src = url = URL.createObjectURL(b))), () => {});
-  const stream = streamUrl(f);
+  const stream = here ? null : streamUrl(f);
   if (stream) {
     el.addEventListener("error", () => gone || f.size > RETRY_LIMIT || void whole(), { once: true });
     el.src = stream;
@@ -107,6 +108,44 @@ export async function open(f: FileInfo) {
     tab?.close();
     failed(f);
   }
+}
+
+/* ---------- Location ---------- */
+
+type Fix = { lat: number; lon: number; acc: number };
+
+/** Follows where this device is, until the returned function is called. `denied`: it won't get better by waiting. */
+export function locate(found: (f: Fix) => void, failed: (text: string, denied: boolean) => void): () => void {
+  const refused = `Noteheim isn't allowed to use your location. You can change it in the ${isDesktop ? "privacy settings of this computer" : "browser's settings for this page"}.`;
+  if (shell === "macos") {
+    // The webview on a Mac has no location, so the app asks the system.
+    const ask = () => invoke("locate").then((f: Fix) => found(f), (e) => failed(e === "denied" ? refused : "Your location can't be found.", e === "denied"));
+    void ask();
+    const timer = setInterval(ask, 10_000);
+    return () => clearInterval(timer);
+  }
+  if (!isSecureContext || !navigator.geolocation) {
+    const text = isSecureContext ? "This browser can't find your location." : "Browsers find your location only on https:// addresses. Open Noteheim with HTTPS or use one of the apps.";
+    queueMicrotask(() => failed(text, true));
+    return () => {};
+  }
+  const id = navigator.geolocation.watchPosition(
+    ({ coords: c }) => found({ lat: c.latitude, lon: c.longitude, acc: c.accuracy }),
+    (e) => (e.code === e.PERMISSION_DENIED ? failed(refused, true) : failed("Your location can't be found. It may help to go outside or to turn on Wi-Fi.", false)),
+    { enableHighAccuracy: true, maximumAge: 5000, timeout: 30_000 },
+  );
+  return () => navigator.geolocation.clearWatch(id);
+}
+
+/** Tiles of the map, see Map.svelte. The desktop app loads them itself, because their server wants to know which app it is. */
+export const tileUrl = (z: number, x: number, y: number) =>
+  isDesktop ? (window as any).__TAURI__.core.convertFileSrc(`${z}/${x}/${y}`, "tile") : `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+
+/** Apple's maps on Apple's devices, whatever is there on Android, and a page elsewhere. */
+export function mapsUrl(p: Place) {
+  const at = `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
+  if (/iPhone|iPad|Mac/.test(navigator.userAgent)) return `https://maps.apple.com/?ll=${at}&q=${at}`;
+  return /Android/.test(navigator.userAgent) ? `geo:${at}?q=${at}` : mapsLink(p);
 }
 
 export function openLink(e: MouseEvent, url: string) {

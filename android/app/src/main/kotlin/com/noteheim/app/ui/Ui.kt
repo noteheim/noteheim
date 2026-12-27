@@ -53,6 +53,9 @@ class Ui : ViewModel() {
     private var restored = false
     val ready get() = if (editing != null) text.text.isNotBlank() || editing!!.files.isNotEmpty() else preparing == 0 && (text.text.isNotBlank() || staged.isNotEmpty())
 
+    /** Nothing to save, so there is a microphone instead of the button for it. */
+    val empty get() = editing == null && preparing == 0 && text.text.isBlank() && staged.isEmpty()
+
     fun restore(prefs: SharedPreferences) {
         if (restored) return
         restored = true

@@ -115,9 +115,11 @@ test("sound and video play from any point without downloading everything", async
   await write(page, "");
   const audio = page.locator("audio");
   await expect(audio).toBeAttached();
+  await expect(page.getByTitle("Saved", { exact: true })).toHaveCount(1);
+  await page.getByRole("button", { name: "Play sound.wav" }).click();
+  await expect(audio).toHaveAttribute("src", /./);
   const src = await audio.evaluate((a: HTMLAudioElement) => a.src);
   expect(src).toContain("/files/");
-  await audio.evaluate((a: HTMLAudioElement) => (a.preload = "metadata"));
   await expect.poll(() => audio.evaluate((a: HTMLAudioElement) => Math.round(a.duration))).toBe(10);
   await audio.evaluate((a: HTMLAudioElement) => new Promise((r) => ((a.onseeked = r), (a.currentTime = 7))));
   expect(await audio.evaluate((a: HTMLAudioElement) => a.error)).toBeNull();
@@ -132,6 +134,7 @@ test("everything works on a plain http:// address too", async ({ server, browser
   await attach(a, "sound.wav", "audio/wav", wav());
   await write(a, "a sound");
   await expect(bubbles(b)).toHaveCount(2);
+  await b.getByRole("button", { name: "Play sound.wav" }).click();
   await expect.poll(() => b.locator("audio").evaluate((x: HTMLAudioElement) => x.src)).toContain("blob:");
 
   const [download] = await Promise.all([b.waitForEvent("download"), b.getByRole("button", { name: "Save page.html" }).click()]);

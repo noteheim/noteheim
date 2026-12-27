@@ -16,6 +16,8 @@ data class FileInfo(
     val duration: Double? = null,
     val thumbhash: String? = null,
     val has_thumb: Boolean = false,
+    /** Of a voice memo: how loud it is from start to end, 48 bytes in Base64. */
+    val waveform: String? = null,
     /** Decrypts the file and its thumbnail. Empty for files that were added in version 0.1. */
     val key: String = "",
 ) {

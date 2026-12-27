@@ -6,10 +6,14 @@ class Ui {
   selected = $state.raw<Set<string>>(new Set());
   menu = $state.raw<{ message: Message; file?: FileInfo; x: number; y: number } | null>(null);
   viewing = $state.raw<FileInfo | null>(null);
-  /** The file whose public link is open. */
-  sharing = $state.raw<FileInfo | null>(null);
-  /** The table of plans is open, "links" when somebody wanted a public link. */
-  plans = $state.raw<"" | "links" | null>(null);
+  /** The file or location whose public link is open. */
+  sharing = $state.raw<FileInfo | Message | null>(null);
+  /** The table of plans is open, "links" when somebody wanted a public link, "live" a long live location. */
+  plans = $state.raw<"" | "links" | "live" | null>(null);
+  /** The question which location to send is open. */
+  locating = $state(false);
+  /** Maps are there right away, and not only after a tap. */
+  maps = $state(localStorage.getItem("maps") !== "tap");
   /** The question what to do when the account's space is full. */
   full = $state(false);
   settings = $state(false);
