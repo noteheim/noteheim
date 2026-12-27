@@ -35,7 +35,7 @@ suspend fun setFull(full: String) = Repo.api.call<Unit>("PATCH", "/api/account",
  * [soon] is shown instead of the buttons while plans can't be bought.
  */
 @Serializable
-data class Plans(val plans: List<Plan>, val rows: List<Row>, val notes: List<Note>, val small: String, val links: String, val soon: String = "") {
+data class Plans(val plans: List<Plan>, val rows: List<Row>, val notes: List<Note>, val small: String, val links: String, val live: String = "", val soon: String = "") {
     @Serializable data class Plan(val id: String, val name: String, val price: String, val space: String, val note: String, val button: String)
     @Serializable data class Row(val name: String, val values: List<String>)
     @Serializable data class Note(val title: String, val text: String)

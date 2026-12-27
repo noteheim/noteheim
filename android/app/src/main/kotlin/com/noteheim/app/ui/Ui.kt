@@ -16,6 +16,7 @@ import androidx.lifecycle.viewModelScope
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Message
 import com.noteheim.app.Repo
+import com.noteheim.app.Shareable
 import com.noteheim.app.json
 import com.noteheim.app.prepare
 import kotlinx.coroutines.launch
@@ -38,11 +39,11 @@ class Ui : ViewModel() {
     var selected by mutableStateOf<Set<String>>(emptySet())
     var menu by mutableStateOf<Pair<Message, FileInfo?>?>(null)
     var viewing by mutableStateOf<FileInfo?>(null)
-    /** The file whose public link is open. */
-    var sharing by mutableStateOf<FileInfo?>(null)
+    /** The file or location whose public link is open. */
+    var sharing by mutableStateOf<Shareable?>(null)
     var settings by mutableStateOf(false)
 
-    /** The plans are open, and why: "links" if someone on the free one wanted a public link. */
+    /** The plans are open, and why: "links" if someone on the free one wanted a public link, "live" for a long live location. */
     var plans by mutableStateOf<String?>(null)
     var highlight by mutableStateOf("")
 

@@ -271,7 +271,7 @@
         {#if links}
           <ul>
             {#each links as s (s.token)}
-              <li><span class="shared">{s.name}<small>Created {ago(s.created_at)}</small></span>
+              <li><span class="shared">{s.file_id ? s.name : s.name[0].toUpperCase() + s.name.slice(1)}<small>Created {ago(s.created_at)}</small></span>
                 <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
             {:else}
               <li>There are no public links.</li>

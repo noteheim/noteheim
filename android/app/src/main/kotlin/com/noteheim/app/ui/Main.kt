@@ -105,11 +105,17 @@ import androidx.compose.ui.unit.sp
 import com.noteheim.app.ApiException
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Kind
+import com.noteheim.app.Live
 import com.noteheim.app.Message
 import com.noteheim.app.Repo
+import com.noteheim.app.Shareable
 import com.noteheim.app.Updates
+import com.noteheim.app.coordinates
+import com.noteheim.app.isLive
+import com.noteheim.app.mapsLink
 import com.noteheim.app.openFile
 import com.noteheim.app.overlay
+import com.noteheim.app.readable
 import java.io.IOException
 import java.util.Calendar
 import java.util.Date
@@ -313,7 +319,7 @@ fun Main(ui: Ui) {
                 IconButton({ ui.selected = emptySet() }) { Icon(Icons.close.value, "Cancel selection") }
                 Title("${ui.selected.size} selected", Modifier.weight(1f))
                 IconButton({
-                    copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { it.body })
+                    copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { readable(it.body) })
                     ui.selected = emptySet()
                 }) { Icon(Icons.copy.value, "Copy text") }
                 IconButton({ delete(ui.selected) }) { Icon(Icons.trash.value, "Delete") }
@@ -427,15 +433,23 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
     DropdownMenu(true, { ui.menu = null }) {
         val target = file ?: m.files.singleOrNull()
         val link = remember(m.body) { Regex("""https?://[^\s<>"]+""").find(m.body)?.value?.let(::trimLink) }
-        if (m.body.isNotEmpty()) Item(Icons.copy, if (link == m.body) "Copy link" else "Copy text", choose { copy(context, m.body) })
+        val place = if (m.files.isEmpty()) Live.current(m) else null
+        val live = isLive(place)
+        val share = { x: Shareable -> choose { if (Repo.me.value?.plan == "free") ui.plans = "links" else ui.sharing = x } }
+        if (place != null) {
+            if (live) Item(Icons.stop, "Stop sharing", choose { Live.stop(m.id) })
+            Item(Icons.copy, "Copy coordinates", choose { copy(context, coordinates(place)) })
+            Item(Icons.pin, "Copy maps link", choose { copy(context, mapsLink(place)) })
+            if (sent && (place.live == null || live) && !Repo.local) Item(Icons.link, "Public link", share(m))
+        } else if (m.body.isNotEmpty()) Item(Icons.copy, if (link == m.body) "Copy link" else "Copy text", choose { copy(context, m.body) })
         if (link != null && link != m.body) Item(Icons.copy, "Copy link", choose { copy(context, link) })
         if (sent && target != null && target.id !in Repo.removed.value) {
             Item(Icons.file, "Open", choose { open(target) })
             Item(Icons.download, "Save file", choose { save(context, target) })
-            if (!Repo.local) Item(Icons.link, "Public link", choose { if (Repo.me.value?.plan == "free") ui.plans = "links" else ui.sharing = target })
+            if (!Repo.local) Item(Icons.link, "Public link", share(target))
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })
-        Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
+        if (place == null) Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
         Item(Icons.bell, if (planned(m) != null) "Change reminder" else "Remind me", choose { remind(context, m) })
         Item(Icons.select, "Select", choose { ui.toggle(m.id) })
         Item(Icons.trash, "Delete", choose { delete(listOf(m.id)) }, danger = true)
@@ -554,7 +568,7 @@ private fun Matches(found: List<Message>, index: Int, query: String, complete: B
 
 /** One line that starts shortly before the match. */
 fun snippet(m: Message, query: String): String {
-    val all = listOfNotNull(m.preview?.title, m.preview?.description, m.body) + m.files.map { it.name }
+    val all = listOfNotNull(m.preview?.title, m.preview?.description, readable(m.body)) + m.files.map { it.name }
     val s = all.filter { it.isNotEmpty() }.joinToString(" ").replace(Regex("\\s+"), " ")
     val from = (matches(s, query).firstOrNull()?.first ?: 0) - 24
     return if (from > 0) "…" + s.substring(s.indexOf(' ', from) + 1).take(240) else s.take(240)

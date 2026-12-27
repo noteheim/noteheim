@@ -21,7 +21,7 @@ async function open(context: BrowserContext, server: Server, before?: string) {
       if (command === "local_file") w.files.push({ ...options.headers, size: args.byteLength });
       return command === "preview" ? { title: "A page", description: "" } : null;
     };
-    w.__TAURI__ = { core: { invoke }, event: { listen: async () => {} } };
+    w.__TAURI__ = { core: { invoke, convertFileSrc: (path: string) => `https://tile.openstreetmap.org/${path}` }, event: { listen: async () => {} } };
   }, before);
   await page.goto(server.url);
   return page;
@@ -221,4 +221,25 @@ test("notes go to another server only from a device without one", async ({ serve
     await second.stop();
     rmSync(second.dir, { recursive: true, force: true });
   }
+});
+
+test("a live location without an account never leaves the device", async ({ server, browser }) => {
+  const context = await browser.newContext({ serviceWorkers: "block", permissions: ["geolocation"], geolocation: { latitude: 48.14861, longitude: 17.1077, accuracy: 8 } });
+  await context.route("https://tile.openstreetmap.org/**", (r) => r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
+  const app = await open(context, server);
+  await app.getByRole("button", { name: "Use without an account" }).click();
+  await note(app).waitFor();
+  const requests: string[] = [];
+  app.on("request", (r) => /\/api\//.test(r.url()) && requests.push(r.url()));
+  await app.getByRole("button", { name: "Add", exact: true }).click();
+  await app.getByRole("menuitem", { name: "Location" }).click();
+  await app.getByRole("button", { name: "15 min" }).click();
+  await expect(bubbles(app)).toContainText("Updated just now");
+  await expect(saved(app)).toHaveCount(1);
+  await bubbles(app).locator("strong").click({ button: "right" });
+  await expect(app.getByRole("menuitem", { name: "Copy maps link" })).toBeVisible();
+  await expect(app.getByRole("menuitem", { name: "Public link" })).toHaveCount(0);
+  await app.getByRole("menuitem", { name: "Stop sharing" }).click();
+  await expect(bubbles(app)).toContainText("Ended");
+  expect(requests).toEqual([]);
 });

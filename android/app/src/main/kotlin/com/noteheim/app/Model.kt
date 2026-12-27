@@ -20,7 +20,7 @@ data class FileInfo(
     val waveform: String? = null,
     /** Decrypts the file and its thumbnail. Empty for files that were added in version 0.1. */
     val key: String = "",
-) {
+) : Shareable {
     fun withKey() = if (key.isEmpty()) copy(key = newKey()) else this
 
     val isVideo get() = mime.startsWith("video/")
@@ -41,7 +41,7 @@ data class Message(
     val preview: Preview? = null,
     /** When to remind, in ms. */
     val remind_at: Long? = null,
-)
+) : Shareable
 
 @Serializable data class Preview(val title: String = "", val description: String = "")
 
@@ -81,6 +81,8 @@ data class Op(
     val created_at: Long,
     /** Written before this phone had a server. The note keeps its time there. */
     val moved: Boolean = false,
+    /** An edit by the app and not by a person: the end of a live location. It never replaces what somebody wrote, and isn't marked as an edit. */
+    val quiet: Boolean = false,
     /** Set when the server refused it for good. The user decides what happens next. */
     val error: String? = null,
     /** The cloud has no space for it. This many bytes are needed. */
@@ -128,7 +130,13 @@ val NOBODY = Me(0, "")
     /** Files that were deleted to make space. */
     val removed: List<String>? = null,
     val plan: String? = null,
+    /** About a live location, passed on from other devices and from visitors of a public link. The server keeps nothing of it. */
+    val watch: Watch? = null,
+    val live: Position? = null,
 )
+
+@Serializable data class Watch(val id: String, val first: Boolean = false)
+@Serializable data class Position(val id: String, val data: String)
 
 /** Fair use: what there is too much of, how many are left, and when it goes on. */
 @Serializable data class Limit(val kind: String, val left: Long = 0, val until: Long)
@@ -171,13 +179,14 @@ fun overlay(messages: List<Message>, outbox: List<Op>): List<Message> {
     val stored = messages.mapNotNull { m ->
         val mine = ops[m.id] ?: return@mapNotNull m
         if (mine.any { it.kind == Kind.Delete }) return@mapNotNull null
-        val edited = mine.lastOrNull { it.kind == Kind.Edit }?.let { m.copy(body = it.body, edited_at = it.created_at, preview = null) } ?: m
+        val body = mine.fold(m.body, ::written)
+        val by = mine.lastOrNull { it.kind == Kind.Edit && !it.quiet }
+        val edited = if (by == null && body == m.body) m else m.copy(body = body, edited_at = by?.created_at ?: m.edited_at, preview = null)
         mine.lastOrNull { it.kind == Kind.Remind }?.let { edited.copy(remind_at = it.remind_at) } ?: edited
     }
     val waiting = outbox.filter { it.kind == Kind.Create && it.id !in known }.map { op ->
         val mine = ops.getValue(op.id)
-        val body = mine.last { it.kind == Kind.Create || it.kind == Kind.Edit }.body
-        Message(op.id, body, op.created_at, files = op.files, remind_at = mine.lastOrNull { it.kind == Kind.Remind }?.remind_at)
+        Message(op.id, mine.fold(op.body, ::written), op.created_at, files = op.files, remind_at = mine.lastOrNull { it.kind == Kind.Remind }?.remind_at)
     }
     // Everything else in the outbox is newer than what the server has.
     return (stored + waiting).let { all -> if (outbox.any { it.moved }) all.sortedBy { it.created_at } else all }

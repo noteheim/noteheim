@@ -3,7 +3,7 @@
   import { parsePlace } from "../lib/geo";
   import { copy } from "../lib/platform";
   import { createShare, idsOf, listShares, revokeShare, shareLink, type Shareable } from "../lib/share";
-    import { ui } from "../lib/ui.svelte";
+  import { ui } from "../lib/ui.svelte";
 
   let { of: f }: { of: Shareable } = $props();
   const place = $derived("body" in f ? parsePlace(f.body) : null);

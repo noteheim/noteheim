@@ -23,17 +23,23 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noteheim.app.FileInfo
+import com.noteheim.app.Message
 import com.noteheim.app.Repo
+import com.noteheim.app.Shareable
 import com.noteheim.app.createShare
-import com.noteheim.app.listShares
+import com.noteheim.app.findShare
+import com.noteheim.app.parsePlace
 import com.noteheim.app.revokeShare
 import com.noteheim.app.shareLink
 import kotlinx.coroutines.launch
 
-/** Makes, copies and revokes the public link of a file. */
+/** Makes, copies and revokes the public link of a file or a location. */
 @Composable
-fun ShareDialog(f: FileInfo, close: () -> Unit) {
+fun ShareDialog(x: Shareable, close: () -> Unit) {
     val c = LocalPalette.current
+    val place = (x as? Message)?.let { parsePlace(it.body) }
+    val live = place?.live != null
+    val kind = if (place == null) "file" else "location"
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     var loaded by remember { mutableStateOf(false) }
@@ -56,23 +62,23 @@ fun ShareDialog(f: FileInfo, close: () -> Unit) {
         }
     }
     fun load() = run {
-        token = listShares().find { it.file_id == f.id }?.token
+        token = findShare(x)?.token
         loaded = true
     }
     LaunchedEffect(Unit) { load() }
 
-    val link = token?.let { shareLink(f, it) }
+    val link = token?.let { shareLink(x, it) }
     AlertDialog(
         close,
         title = { Text("Public link", fontSize = 20.sp) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                Text(f.name, color = c.ink, fontSize = 16.sp)
+                Text(if (x is FileInfo) x.name else if (live) "Live location" else "Location", color = c.ink, fontSize = 16.sp)
                 if (link != null) {
                     SelectionContainer { Text(link, color = c.link, fontSize = 14.sp) }
-                    Text("Anyone with this link can open the file without signing in, until you revoke it.", color = c.quiet, fontSize = 15.sp)
+                    Text(if (live) "Anyone with this link can follow this location without signing in, until it ends or you revoke it." else "Anyone with this link can open the $kind without signing in, until you revoke it.", color = c.quiet, fontSize = 15.sp)
                 } else if (loaded) {
-                    Text("Anyone with the link will be able to open this file without signing in. You can revoke it at any time.", color = c.quiet, fontSize = 15.sp)
+                    Text("Anyone with the link will be able to ${if (live) "follow this location until it ends," else "open this $kind"} without signing in. You can revoke it at any time.", color = c.quiet, fontSize = 15.sp)
                     if (!Repo.api.session.cloud) Text("It will lead to ${Repo.api.session.url}, so they have to be able to reach that address.", color = c.quiet, fontSize = 15.sp)
                 } else if (failed.isEmpty()) {
                     Late(300) { Text("Loading…", color = c.quiet, fontSize = 15.sp) }
@@ -84,7 +90,7 @@ fun ShareDialog(f: FileInfo, close: () -> Unit) {
             if (link != null) {
                 TextButton({ copy(context, link) }) { Text("Copy link", color = c.link) }
             } else if (loaded) {
-                TextButton({ run { token = createShare(f) } }, enabled = !busy) { Text("Create link", color = c.link) }
+                TextButton({ run { token = createShare(x) } }, enabled = !busy) { Text("Create link", color = c.link) }
             } else if (failed.isNotEmpty()) {
                 TextButton(::load) { Text("Try again", color = c.link) }
             }
@@ -94,7 +100,7 @@ fun ShareDialog(f: FileInfo, close: () -> Unit) {
                 TextButton({
                     ask = Question("Revoke this link? It stops working for everyone who has it.", "Revoke") {
                         run {
-                            revokeShare(f.id)
+                            revokeShare(x)
                             token = null
                         }
                     }

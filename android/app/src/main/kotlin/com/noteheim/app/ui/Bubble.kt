@@ -73,6 +73,7 @@ import com.noteheim.app.blur
 import com.noteheim.app.formatDuration
 import com.noteheim.app.fileSource
 import com.noteheim.app.formatSize
+import com.noteheim.app.parsePlace
 import com.noteheim.app.thumbSource
 import java.util.Date
 import kotlin.math.ceil
@@ -96,6 +97,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
     val visuals = remember(m.files) { m.files.filter { it.isVisual } }
     val others = remember(m.files) { m.files.filterNot { it.isVisual } }
     val parts = remember(m.body, c, selecting) { parse(m.body, c, links = !selecting) }
+    val place = remember(m.body, m.files) { m.files.isEmpty() && parsePlace(m.body) != null }
     val big = remember(m.body) { m.files.isEmpty() && isBigEmoji(m.body) }
     val bare = visuals.isNotEmpty() && m.body.isEmpty() && others.isEmpty()
 
@@ -116,6 +118,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
             // The picture decides the width and the caption wraps under it.
             val width = when {
                 visuals.size > 1 -> Modifier.width(minOf(limit, 400.dp))
+                place -> Modifier.width(minOf(limit, 320.dp))
                 visuals.size == 1 -> Modifier.width(pictureWidth(visuals[0], limit))
                 else -> Modifier.widthIn(max = limit)
             }
@@ -126,9 +129,10 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
             ) {
                 Column {
                     if (visuals.isNotEmpty()) Album(visuals, progress, removed) { f -> Modifier.press(f) }
+                    if (place) PlaceCard(m, selecting, actions.tap) { actions.press(null) }
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
-                        Column((if (visuals.isEmpty()) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(horizontal = 11.dp, vertical = 7.dp)) {
+                        Column((if (visuals.isEmpty() && !place) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
                             for (f in others) {
                                 val gone = f.id in removed
                                 val memo = f.waveform != null && !gone
@@ -140,7 +144,8 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                             }
                             val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
                             val link = remember(m) { if (m.preview?.title.isNullOrEmpty()) null else onlyLink(m.body) }
-                            if (big) {
+                            if (place) Box(Modifier.align(Alignment.End)) { stamp() }
+                            else if (big) {
                                 Text(m.body.trim(), Modifier.align(Alignment.End), fontSize = 46.sp, lineHeight = 54.sp)
                                 Box(Modifier.align(Alignment.End)) { stamp() }
                             } else if (link != null) {

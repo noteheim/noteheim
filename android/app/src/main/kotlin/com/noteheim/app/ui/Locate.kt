@@ -1,0 +1,146 @@
+package com.noteheim.app.ui
+
+import android.Manifest.permission.POST_NOTIFICATIONS
+import android.content.Intent
+import android.location.LocationManager
+import android.net.Uri
+import android.os.Build
+import android.provider.Settings
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestMultiplePermissions
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.heading
+import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.core.location.LocationManagerCompat
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import com.noteheim.app.Live
+import com.noteheim.app.PLACE
+import com.noteheim.app.Place
+import com.noteheim.app.Repo
+import com.noteheim.app.allowed
+import com.noteheim.app.formatPlace
+import com.noteheim.app.locate
+import com.noteheim.app.metres
+import kotlinx.coroutines.delay
+
+/** Where this phone is, and whether to send it once or for a while. */
+@Composable
+fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
+    val c = LocalPalette.current
+    val context = LocalContext.current
+    var place by remember { mutableStateOf<Place?>(null) }
+    var may by remember { mutableStateOf(allowed(context)) }
+    var on by remember { mutableStateOf(true) }
+    var answered by rememberSaveable { mutableStateOf(false) }
+    var late by remember { mutableStateOf(false) }
+    var minutes by rememberSaveable { mutableIntStateOf(0) }
+
+    val ask = rememberLauncherForActivityResult(RequestMultiplePermissions()) {
+        may = allowed(context)
+        answered = true
+    }
+    LaunchedEffect(Unit) { if (!may && !answered) ask.launch(PLACE) }
+    // Also after coming back from the settings.
+    LifecycleResumeEffect(Unit) {
+        may = allowed(context)
+        on = LocationManagerCompat.isLocationEnabled(context.getSystemService(LocationManager::class.java))
+        onPauseOrDispose { }
+    }
+    // Followed while the question is open, because the first position is often the worst.
+    LaunchedEffect(may, on) { if (may && on) locate(context, 1000).collect { place = it } }
+    LaunchedEffect(may, on) {
+        late = false
+        delay(30_000)
+        late = may && on
+    }
+
+    fun begin() {
+        Live.start(context, place ?: return, minutes * 60_000L)
+        sent()
+        close()
+    }
+    // Without the permission it still works, only the notification with the button to stop it is missing.
+    val notify = rememberLauncherForActivityResult(RequestPermission()) { begin() }
+    fun live(m: Int) {
+        if (m > 60 && Repo.me.value?.plan == "free") return plans()
+        minutes = m
+        if (Build.VERSION.SDK_INT >= 33) notify.launch(POST_NOTIFICATIONS) else begin()
+    }
+
+    Dialog(close) {
+        Surface(shape = RoundedCornerShape(24.dp), color = c.bar) {
+            Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
+                val inside = Modifier.padding(horizontal = 20.dp)
+                Text("Location", inside.semantics { heading() }, c.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
+                val p = place
+                val problem = when {
+                    p != null -> null
+                    !may -> if (answered) "Noteheim isn't allowed to see your location. You can change that in the phone's settings." else ""
+                    !on -> "Location is turned off on this phone."
+                    late -> "Your location can't be found. It works better near a window or outside."
+                    else -> null
+                }
+                if (p != null) PlaceMap(p, Modifier)
+                else Box(Modifier.fillMaxWidth().height(180.dp).background(c.field).padding(horizontal = 20.dp), Alignment.Center) {
+                    if (problem == null) Late(300) { Quiet("Finding your location…") }
+                    else Text(problem, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, c.quiet, fontSize = 15.sp, textAlign = TextAlign.Center)
+                }
+                if (p?.acc != null) Box(inside) { Quiet("Accurate to about ${metres(p.acc)}") }
+                Column(inside, Arrangement.spacedBy(12.dp)) {
+                    Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) {
+                        if (!may && answered && p == null) Primary("Open settings") {
+                            context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
+                        } else if (!on && p == null) Primary("Turn on location") {
+                            runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
+                        } else Primary("Send this location", p == null) {
+                            Repo.send(formatPlace(p!!))
+                            sent()
+                            close()
+                        }
+                    }
+                    Text("Share live location for", Modifier.padding(top = 4.dp), c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        for ((m, label) in listOf(15 to "15 min", 60 to "1 hour", 480 to "8 hours")) Box(Modifier.weight(1f)) { Secondary(label, p == null, Modifier.fillMaxWidth()) { live(m) } }
+                    }
+                    Text(
+                        (if (Repo.local) "It is updated as you move" else "Your other devices see where you are, and so does anyone you give a public link to") + ". It goes on with the screen off.",
+                        color = c.quiet, fontSize = 13.sp, lineHeight = 18.sp,
+                    )
+                }
+                TextButton(close, Modifier.align(Alignment.End).padding(horizontal = 12.dp)) { Text("Cancel", color = c.link) }
+            }
+        }
+    }
+}

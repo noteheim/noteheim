@@ -88,6 +88,7 @@ import com.noteheim.app.formatSpace
 import com.noteheim.app.getAccount
 import com.noteheim.app.getPlans
 import com.noteheim.app.listShares
+import com.noteheim.app.parsePlace
 import com.noteheim.app.manage
 import com.noteheim.app.revokeShare
 import com.noteheim.app.setFull
@@ -148,7 +149,10 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     }
     suspend fun load() {
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
-        if (page == Page.Links) links = listShares().map { it to (Repo.file(it.message_id, it.file_id)?.name ?: "A file that isn't on this phone yet") }
+        if (page == Page.Links) links = listShares().map { s ->
+            val name = if (s.file_id.isNotEmpty()) Repo.file(s.message_id, s.file_id)?.name else Repo.find(s.message_id)?.let { if (parsePlace(it.body)?.live != null) "a live location" else "a location" }
+            s to (name ?: "something that isn't on this phone yet")
+        }
         if (page == Page.Plan) {
             account = getAccount()
             plans = try {
@@ -269,6 +273,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                                 setUpSync()
                             }
                         }
+                        MapSwitch()
                         UpdateSwitch()
                         Item("Delete all notes on this phone") {
                             ask = Question("Delete all notes and files on this phone? There is no other copy of them.", "Delete all") {
@@ -281,9 +286,10 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { Quiet("Signed in to $server as ${me.name}") }
                         if (cloud) Item("Plan", "Your space, and what happens when it's full") { go(Page.Plan) }
                         Item("Devices", "Add another device, or sign one out") { go(Page.Devices) }
-                        Item("Public links", "Files you shared, and revoking them") { go(Page.Links) }
+                        Item("Public links", "Files and locations you shared, and revoking them") { go(Page.Links) }
                         if (me.is_admin) Item("People", "Who can use this server") { go(Page.People) }
                         Item("Change password", "Signs out your other devices") { go(Page.Password) }
+                        MapSwitch()
                         UpdateSwitch()
                         Item("Sign out", click = ::signOut)
                     }
@@ -323,15 +329,15 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                     }
 
                     Page.Links -> Section {
-                        Quiet("Anyone with one of these links can open its file without signing in. To make one, hold a file and choose \"Public link\".")
+                        Quiet("Anyone with one of these links can open its file or location without signing in. To make one, hold a file or location and choose \"Public link\".")
                         Problem()
                         val all = links
                         if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)
                         for ((share, name) in all.orEmpty()) {
-                            Entry(name, "Created ${seen(share.created_at)}", "Revoke", busy) {
+                            Entry(if (share.file_id.isEmpty()) name.replaceFirstChar(Char::uppercase) else name, "Created ${seen(share.created_at)}", "Revoke", busy) {
                                 ask = Question("Revoke the link to $name? It stops working for everyone who has it.", "Revoke") {
                                     run {
-                                        revokeShare(share.file_id)
+                                        revokeShare(share)
                                         load()
                                     }
                                 }
@@ -445,16 +451,27 @@ private fun Item(title: String, detail: String? = null, click: () -> Unit) {
 
 @Composable
 private fun UpdateSwitch() {
-    val c = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     if (!remember { Updates.possible(context) }) return
     var on by remember { mutableStateOf(Updates.on(context)) }
+    Toggle("Check for updates", "Update checks send anonymous stats", on) { on = it; scope.launch { Updates.switch(context, it) } }
+}
+
+@Composable
+private fun MapSwitch() {
+    val context = LocalContext.current
+    Toggle("Show maps right away", if (Maps.always) "OpenStreetMap sees your IP address and the area of the map" else "Only after you tap one", Maps.always) { Maps.set(context, it) }
+}
+
+@Composable
+private fun Toggle(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) {
+    val c = LocalPalette.current
     HorizontalDivider(color = c.staff)
-    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) { on = it; scope.launch { Updates.switch(context, it) } }.heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Check for updates", color = c.ink)
-            Text("Update checks send anonymous stats", color = c.quiet, fontSize = 13.sp)
+            Text(title, color = c.ink)
+            Text(detail, color = c.quiet, fontSize = 13.sp)
         }
         // The whole row is what gets pressed.
         Switch(on, null, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Marigold))
@@ -502,8 +519,9 @@ fun ShowPassword(shown: Boolean, change: (Boolean) -> Unit) =
 fun Quiet(text: String) = Text(text, color = LocalPalette.current.quiet, fontSize = 15.sp)
 
 @Composable
-fun Secondary(label: String, disabled: Boolean = false, click: () -> Unit) = Button(
+fun Secondary(label: String, disabled: Boolean = false, modifier: Modifier = Modifier, click: () -> Unit) = Button(
     click,
+    modifier,
     enabled = !disabled,
     shape = RoundedCornerShape(12.dp),
     colors = ButtonDefaults.buttonColors(LocalPalette.current.field, LocalPalette.current.ink),
@@ -518,7 +536,7 @@ fun Entry(title: String, detail: String?, action: String?, busy: Boolean, run: (
             Text(title, color = c.ink)
             if (detail != null) Text(detail, color = c.quiet, fontSize = 13.sp)
         }
-        if (action != null) Secondary(action, busy, run)
+        if (action != null) Secondary(action, busy, click = run)
     }
 }
 

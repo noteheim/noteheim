@@ -14,6 +14,7 @@ import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import coil3.SingletonImageLoader
+import com.noteheim.app.ui.Maps
 import com.noteheim.app.ui.onlyLink
 import com.noteheim.app.ui.say
 import kotlinx.coroutines.CancellationException
@@ -105,6 +106,8 @@ object Repo {
         loading = FutureTask {
             api = Api(app.getSharedPreferences("app", Context.MODE_PRIVATE))
             db = Db(app)
+            Live.load(app)
+            Maps.load(app)
             // Files waiting since version 0.1 have no key yet. It has to stay the same for an upload to continue.
             val outbox = db.outbox().map { op ->
                 if (op.files.all { it.key.isNotEmpty() }) op else op.copy(files = op.files.map(FileInfo::withKey)).also(db::put)
@@ -136,6 +139,8 @@ object Repo {
     private suspend fun pause(ms: Long) = withTimeoutOrNull(ms) { wake.first() }
     private fun backoff(attempt: Int) = (min(30_000.0, 500.0 * (1L shl min(attempt, 10))) * Random.nextDouble(0.75, 1.25)).toLong()
 
+    /** The app is on the screen. */
+    val front = MutableStateFlow(false)
     private var following: Job? = null
     private var network: Network? = null
     private val networks = object : ConnectivityManager.NetworkCallback() {
@@ -152,6 +157,7 @@ object Repo {
 
     /** The app came to the front. Never trusts a connection from before: the phone may have slept or moved. */
     fun start() {
+        front.value = true
         scope.launch { Updates.check(context) }
         if (me.value != null) scope.launch(Dispatchers.IO) { db.index() }
         if (local) {
@@ -159,22 +165,37 @@ object Repo {
             Lane.entries.forEach(::pump)
             ring()
             scope.launch { addOldPreviews() }
+            Live.resume(context)
             return
         }
         if (!signedIn) return
+        hangUp()
         network = null
         context.getSystemService(ConnectivityManager::class.java).registerDefaultNetworkCallback(networks)
         connect()
         Lane.entries.forEach(::pump)
         wake.tryEmit(Unit)
         ring()
+        Live.resume(context)
     }
 
-    fun stop() {
+    private fun hangUp() {
         following ?: return
         following?.cancel()
         following = null
         context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks)
+    }
+
+    /** The app left the screen. While it shares a live location it has to hear when somebody looks. */
+    fun stop() {
+        front.value = false
+        if (Live.here.value == null) rest()
+    }
+
+    /** The end of a live location, maybe with the app closed. */
+    fun rest() {
+        if (front.value || following == null) return
+        hangUp()
         if (outbox.value.any { it.error == null }) SendWorker.schedule(context)
         SyncWorker.schedule(context)
     }
@@ -225,7 +246,10 @@ object Repo {
         fun got(batch: Batch): Boolean {
             val messages = open(batch.messages.orEmpty())
             if (!batch.reset && messages.isNotEmpty()) db.save(messages, "cursor" to batch.cursor)
-            scope.launch { receive(batch, messages) }
+            scope.launch {
+                receive(batch, messages)
+                Live.heard(batch)
+            }
             return more(batch)
         }
         if (api.session.cloud) return overSocket(::got)
@@ -244,7 +268,7 @@ object Repo {
     private suspend fun overSocket(got: (Batch) -> Boolean) {
         val texts = Channel<String>(Channel.UNLIMITED)
         val opened = AtomicBoolean()
-        val socket = api.sockets.newWebSocket(
+        val ws = api.sockets.newWebSocket(
             Request.Builder().url(api.url("/api/events?since=$cursor")).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) = opened.set(true)
@@ -262,11 +286,14 @@ object Repo {
                 }
             },
         )
+        socket = ws
         try {
             for (text in texts) {
                 val m = json.decodeFromString<Batch>(text)
-                if (m.messages != null && !withContext(Dispatchers.IO) { got(m) }) return
-                if (m.more) socket.send("more")
+                if (m.messages != null) {
+                    if (!withContext(Dispatchers.IO) { got(m) }) return
+                } else Live.heard(m)
+                if (m.more) ws.send("more")
                 m.limit?.let(::warn)
                 m.removed?.let(::markRemoved)
                 m.plan?.let { plan ->
@@ -280,7 +307,25 @@ object Repo {
             if (!opened.get()) api.call<Unit>("GET", "/api/me")
             throw e
         } finally {
-            socket.close(1000, null)
+            ws.close(1000, null)
+        }
+    }
+
+    private var socket: WebSocket? = null
+
+    /** About a live location, for whoever shares or watches it. If it gets lost, the next one follows soon. */
+    fun signal(what: String, id: String, vararg content: Pair<String, Any?>) {
+        if (!signedIn) return
+        if (api.session.cloud) {
+            socket?.send("${obj(what to obj("id" to id, *content))}")
+            return
+        }
+        scope.launch {
+            try {
+                api.call<Unit>("POST", "/api/messages/$id/$what", obj(*content))
+            } catch (_: IOException) {
+            } catch (_: ApiException) {
+            }
         }
     }
 
@@ -291,7 +336,7 @@ object Repo {
 
     /** Says it once a day, not for every note that has to wait, and only while somebody is looking. */
     fun warn(l: Limit) = scope.launch {
-        if (following == null) return@launch
+        if (!front.value) return@launch
         val now = System.currentTimeMillis()
         val prefs = context.getSharedPreferences("said", Context.MODE_PRIVATE)
         val key = "${l.kind} ${if (l.left > 0) "soon" else "now"}"
@@ -525,7 +570,8 @@ object Repo {
     fun leave() = scope.launch { signOut() }
 
     private suspend fun forget() {
-        stop()
+        Live.forget()
+        hangUp()
         forgetShowing()
         sending.values.forEach { it.cancel() }
         me.value = null
@@ -572,10 +618,10 @@ object Repo {
     private val running = HashSet<Lane>()
     private val sending = HashMap<String, Job>()
 
-    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null) {
+    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false) {
         val now = System.currentTimeMillis()
         last = maxOf(last + 1, now * 1000)
-        val op = Op(last, kind, id, body, files, remindAt, lane, now)
+        val op = Op(last, kind, id, body, files, remindAt, lane, now, quiet = quiet)
         outbox.update { it + op }
         scope.launch(disk) { db.put(op) }
         pump(lane)
@@ -595,14 +641,22 @@ object Repo {
         }
     }
 
-    fun send(body: String, files: List<FileInfo> = emptyList()) {
-        if (body.isEmpty() && files.isEmpty()) return
-        enqueue(Kind.Create, UUID.randomUUID().toString(), body, files, if (files.isEmpty()) Lane.Text else Lane.Upload)
+    /** Returns the id of the new note. */
+    fun send(body: String, files: List<FileInfo> = emptyList()): String {
+        val id = UUID.randomUUID().toString()
+        if (body.isNotEmpty() || files.isNotEmpty()) enqueue(Kind.Create, id, body, files, if (files.isEmpty()) Lane.Text else Lane.Upload)
+        return id
     }
 
     fun edit(id: String, body: String) {
         // A change to a message that is still being sent has to wait for it, in the same lane.
         enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text)
+    }
+
+    /** Something the app has found out about a note, see [Op.quiet]. */
+    fun amend(id: String, body: String) {
+        dequeue(outbox.value.filter { it.id == id && it.quiet }) // only the newest counts
+        enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, quiet = true)
     }
 
     /** Null removes the reminder. */
@@ -684,7 +738,7 @@ object Repo {
                         }
                         else -> {
                             val failed = op.copy(error = e.message, need = if (e.extra.full) e.extra.need else 0, big = e.extra.big)
-                            if (e.extra.full && following != null) full.value = true
+                            if (e.extra.full && front.value) full.value = true
                             outbox.update { all -> all.map { if (it.n == op.n) failed else it } }
                             withContext(disk) { db.put(failed) }
                         }
@@ -738,7 +792,10 @@ object Repo {
                 val time = if (op.moved) op.created_at else maxOf(op.created_at, (messages.value.lastOrNull()?.created_at ?: 0) + 1)
                 Message(op.id, op.body, time, seq = 1, files = op.files, preview = preview(op.body, op.files))
             }
-            Kind.Edit -> old!!.copy(body = op.body, edited_at = op.created_at, preview = preview(op.body, old.files), seq = old.seq + 1)
+            Kind.Edit -> {
+                val body = written(old!!.body, op)
+                old.copy(body = body, edited_at = if (op.quiet) old.edited_at else op.created_at, preview = if (body == old.body) old.preview else preview(body, old.files), seq = old.seq + 1)
+            }
             else -> old!!.copy(remind_at = op.remind_at, seq = old.seq + 1)
         }
         keep(m)
@@ -788,17 +845,24 @@ object Repo {
         val edited = op.kind == Kind.Edit
         var m = messages.value.find { it.id == op.id } ?: withContext(disk) { db.get(op.id) } ?: throw ApiException(404, "This note no longer exists.")
         while (!m.deleted) {
+            if (op.quiet && written(m.body, op) == m.body) break // somebody has written something in the meantime
             if (!edited && m.body == UNREADABLE) throw ApiException(400, UNREADABLE) // would replace what is there
             if (m.files.any { it.key.isEmpty() }) throw IOException("the server is still encrypting this note from version 0.1")
             val content = if (edited) Content(op.body, m.files, preview(op.body, m.files), m.remind_at) else Content(m.body, m.files, m.preview, op.remind_at)
             val data = notes.seal(op.id, content)
             // A new reminder is sent even if it's due already, because this phone may have been offline until now.
             val pushAt = pushAt(if (edited) future(m.remind_at) else op.remind_at)
-            val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", obj("data" to data, "seq" to m.seq, "edited" to edited, "push_at" to pushAt))
+            val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", obj("data" to data, "seq" to m.seq, "edited" to (edited && !op.quiet), "push_at" to pushAt))
             m = now.open(notes)
             keep(m)
-            if (now.data == data) return
+            if (now.data == data) break
             // Another device has changed the note in the meantime. Again, with what it says now.
+        }
+        // The public link to a live location ends with it. There may be none, or the server is older than such links.
+        if (op.quiet && parsePlace(op.body)?.live != null) try {
+            api.call<Unit>("DELETE", "/api/messages/${op.id}/share")
+        } catch (e: ApiException) {
+            if (e.status != 404 && e.status != 405) throw e
         }
     }
 
