@@ -2,10 +2,10 @@ import { isDesktop } from "./api";
 import { prepare } from "./media";
 import { pack } from "./wave";
 
-/** AAC plays everywhere, also on older iPhones. The others are for browsers that can't write it, like Firefox. */
-const TYPES = ["audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/ogg;codecs=opus"];
+/** Opus needs half the size of AAC for the same speech. Chromium and Safari only write it into WebM. AAC is for Safari before 18.4. */
+const TYPES = ["audio/webm;codecs=opus", "audio/ogg;codecs=opus", "audio/mp4;codecs=mp4a.40.2"];
 // WebKitGTK, which is in the Linux app, writes MP4 files that break after a second.
-if (/Linux.*AppleWebKit\/605/.test(navigator.userAgent)) TYPES.shift();
+if (/Linux.*AppleWebKit\/605/.test(navigator.userAgent)) TYPES.pop();
 const EXTENSIONS: Record<string, string> = { "audio/mp4": "m4a", "audio/webm": "webm", "audio/ogg": "ogg" };
 const TICK = 50;
 
@@ -55,7 +55,7 @@ export class Recording {
 
   private constructor(private stream: MediaStream, interrupted: () => void) {
     const mimeType = TYPES.find((t) => MediaRecorder.isTypeSupported(t));
-    this.recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: 64_000 });
+    this.recorder = new MediaRecorder(stream, { mimeType, audioBitsPerSecond: mimeType?.includes("opus") ? 32_000 : 64_000 });
     this.recorder.ondataavailable = (e) => this.chunks.push(e.data);
     // Not in pieces: Chromium can only write a file that can be skipped through when it gets no interval.
     this.recorder.start();

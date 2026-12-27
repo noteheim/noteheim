@@ -4,6 +4,8 @@ import android.content.Context
 import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
+import android.media.MediaCodecList
+import android.media.MediaFormat
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
@@ -17,6 +19,9 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.log10
+
+/** Half the size of AAC for the same speech. Not every phone has to be able to write it. */
+private val opus by lazy { MediaCodecList(MediaCodecList.REGULAR_CODECS).codecInfos.any { it.isEncoder && MediaFormat.MIMETYPE_AUDIO_OPUS in it.supportedTypes } }
 
 /** A memo that is being recorded. [interrupted] is called when something else needs the sound, like a phone call. */
 class Recording(context: Context, private val interrupted: () -> Unit) {
@@ -46,11 +51,11 @@ class Recording(context: Context, private val interrupted: () -> Unit) {
     init {
         try {
             recorder.setAudioSource(MediaRecorder.AudioSource.MIC)
-            recorder.setOutputFormat(MediaRecorder.OutputFormat.MPEG_4)
-            recorder.setAudioEncoder(MediaRecorder.AudioEncoder.AAC)
+            recorder.setOutputFormat(if (opus) MediaRecorder.OutputFormat.OGG else MediaRecorder.OutputFormat.MPEG_4)
+            recorder.setAudioEncoder(if (opus) MediaRecorder.AudioEncoder.OPUS else MediaRecorder.AudioEncoder.AAC)
             recorder.setAudioChannels(1)
-            recorder.setAudioSamplingRate(44_100)
-            recorder.setAudioEncodingBitRate(64_000)
+            recorder.setAudioSamplingRate(if (opus) 48_000 else 44_100)
+            recorder.setAudioEncodingBitRate(if (opus) 32_000 else 64_000)
             recorder.setOutputFile(file)
             recorder.setOnErrorListener { _, _, _ -> interrupted() }
             recorder.prepare()
@@ -98,6 +103,6 @@ class Recording(context: Context, private val interrupted: () -> Unit) {
         close()
         if (!complete) return null.also { file.delete() }
         val time = SimpleDateFormat("yyyy-MM-dd HH.mm", Locale.ROOT).format(Date())
-        return FileInfo(id, "Voice memo $time.m4a", "audio/mp4", file.length(), duration = seconds, waveform = pack(levels), key = newKey())
+        return FileInfo(id, "Voice memo $time.${if (opus) "ogg" else "m4a"}", if (opus) "audio/ogg" else "audio/mp4", file.length(), duration = seconds, waveform = pack(levels), key = newKey())
     }
 }
