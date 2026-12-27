@@ -3,6 +3,7 @@
   import { canOpen, copy, copyImage, open, save } from "../lib/platform";
   import { coordinates, isLive, mapsLink } from "../lib/geo";
   import { current, stopLive } from "../lib/live.svelte";
+  import { speech, startTranscript, stopTranscript } from "../lib/speech.svelte";
   import type { Shareable } from "../lib/share";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/sync";
@@ -33,6 +34,10 @@
         list.push(["copy", "Copy image", () => copyImage(target).then(() => ui.say("Copied"), () => ui.say("This image can't be copied. Save it instead."))]);
       if (canOpen(target) && !isVisual(target)) list.push(["file", "Open", () => open(target)]);
       list.push(["download", "Save file", () => save(target)]);
+      if (speech.working[m.id] !== undefined) list.push(["stop", "Stop transcribing", () => stopTranscript(m.id)]);
+      // A bigger one is hours long, and all of the sound has to fit into the memory.
+      else if (!m.body && target.mime.startsWith("audio/") && target.size < 100e6)
+        list.push(["text", "Transcribe", () => (speech.langs.length ? startTranscript(m.id, target) : (ui.settings = "speech"))]);
       if (!store.local) share(target);
     }
     if (sent && place && (!place.live || isLive(place)) && !store.local) share(m);

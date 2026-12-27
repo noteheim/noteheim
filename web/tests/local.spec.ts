@@ -19,6 +19,7 @@ async function open(context: BrowserContext, server: Server, before?: string) {
     w.files = [];
     const invoke = async (command: string, args: any, options?: any) => {
       if (command === "local_file") w.files.push({ ...options.headers, size: args.byteLength });
+      if (command === "locate") return args.on ? { lat: 48.14861, lon: 17.1077, acc: 8 } : null; // on a Mac, which WebKit says to be
       return command === "preview" ? { title: "A page", description: "" } : null;
     };
     w.__TAURI__ = { core: { invoke, convertFileSrc: (path: string) => `https://tile.openstreetmap.org/${path}` }, event: { listen: async () => {} } };

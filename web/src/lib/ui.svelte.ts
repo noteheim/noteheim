@@ -16,7 +16,8 @@ class Ui {
   maps = $state(localStorage.getItem("maps") !== "tap");
   /** The question what to do when the account's space is full. */
   full = $state(false);
-  settings = $state(false);
+  /** "speech" opens them at the transcripts. */
+  settings = $state<boolean | "speech">(false);
   reminding = $state.raw<Message | null>(null);
   /** The id of a note to scroll to, as soon as it is here. */
   reveal = $state("");

@@ -4,6 +4,7 @@
   import { isTouch, nativeClipboardImage, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
   import { parsePlace } from "../lib/geo";
   import { store } from "../lib/store.svelte";
+  import { wrote } from "../lib/speech.svelte";
   import { edit, send } from "../lib/sync";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
@@ -87,7 +88,7 @@
     // Ten to an album, like a contact sheet. The text belongs to the first.
     const groups = [];
     for (let i = 0; i < staged.length; i += 10) groups.push(staged.slice(i, i + 10).map((s) => s.p));
-    if (groups.length) groups.forEach((g, i) => send(i ? "" : body, g));
+    if (groups.length) groups.forEach((g, i) => wrote(send(i ? "" : body, g), g));
     else send(body);
     staged.forEach((s) => URL.revokeObjectURL(s.url));
     staged = [];

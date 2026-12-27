@@ -9,6 +9,7 @@
   import { isTouch, setUpdates, updates } from "../lib/platform";
   import { canPush, setPush } from "../lib/reminders";
   import { listShares, revokeShare, type Share } from "../lib/share";
+  import { addLanguage, languages, removeLanguage, sizeOf, speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
   import { stop } from "../lib/sync";
   import { ago } from "../lib/text";
@@ -19,12 +20,12 @@
 
   interface Session { id: number; device: string; last_seen: number; current: boolean }
   interface User { id: number; name: string; is_admin: boolean }
-  const titles = { "": "Settings", devices: "Devices", links: "Public links", people: "People", person: "Add person", password: "Change password", plan: "Plan", leave: "Delete account" };
+  const titles = { "": "Settings", devices: "Devices", links: "Public links", speech: "Transcripts", people: "People", person: "Add person", password: "Change password", plan: "Plan", leave: "Delete account" };
   type Page = keyof typeof titles;
 
   let dialog: HTMLDialogElement;
   let content: HTMLElement;
-  let page = $state<Page>("");
+  let page = $state<Page>(ui.settings === "speech" ? "speech" : "");
   let sessions = $state.raw<Session[] | null>(null);
   let users = $state.raw<User[] | null>(null);
   let links = $state.raw<(Share & { name: string })[] | null>(null);
@@ -38,6 +39,10 @@
   let old = $state("");
   let fresh = $state("");
   let name = $state("");
+  const chosen = $derived(languages.filter((l) => speech.langs.includes(l.code)));
+  const rest = $derived(languages.filter((l) => !chosen.includes(l)));
+  /** The browser's first language that isn't there yet, or English. */
+  let language = $derived(([...navigator.languages, "en"].map((n) => rest.find((l) => l.code.split(/[-_]/)[0] === n.split("-")[0].replace("nb", "no"))).find(Boolean) ?? rest[0]).code);
   let shown = $state(false);
 
   const origin = server.url || location.origin;
@@ -211,6 +216,10 @@
   </button>
 {/snippet}
 
+{#snippet speechRow()}
+  {@render row("speech", speech.langs.length ? `On for ${chosen.map((l) => l.name).join(", ")}` : "Off. Turns memos into text on this device")}
+{/snippet}
+
 {#snippet problem()}
   {#if failed}<p class="danger" role="alert" {@attach reveal}>{failed}</p>{/if}
 {/snippet}
@@ -271,7 +280,7 @@
         {#if links}
           <ul>
             {#each links as s (s.token)}
-              <li><span class="shared">{s.file_id ? s.name : s.name[0].toUpperCase() + s.name.slice(1)}<small>Created {ago(s.created_at)}</small></span>
+              <li><span class="shared">{s.name}<small>Created {ago(s.created_at)}</small></span>
                 <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
             {:else}
               <li>There are no public links.</li>
@@ -280,6 +289,32 @@
         {:else}
           {@render waiting()}
         {/if}
+      </section>
+    {:else if page === "speech"}
+      <section>
+        <p>Turns your voice memos into text on this device, right after you record them. The recordings aren't sent anywhere.</p>
+        {#if chosen.length}
+          <ul>
+            {#each chosen as l (l.code)}
+              <li><span>{l.name}</span><button class="secondary" aria-label="Remove {l.name}" onclick={() => run(() => removeLanguage(l.code))} disabled={busy || speech.part !== null}>Remove</button></li>
+            {/each}
+          </ul>
+        {/if}
+      </section>
+      <section>
+        {#if speech.part !== null}
+          <h2 id="download">Downloading… {Math.floor(speech.part * 100)}%</h2>
+          <progress value={speech.part} aria-labelledby="download"></progress>
+        {:else}
+          <label>{chosen.length ? "Another language that you speak" : "Language that you speak"}
+            <select class="field" bind:value={language}>
+              {#each rest as l (l.code)}<option value={l.code}>{l.name}</option>{/each}
+            </select>
+          </label>
+          <button class="primary" onclick={() => run(() => addLanguage(language))} disabled={busy}>{sizeOf(language) ? `Download, ${formatSize(sizeOf(language))}` : "Add"}</button>
+          <p>{sizeOf(language) ? "It comes from GitHub, which sees your IP address." : "It's already on this device."}{chosen.length ? "" : " After that it works without the internet."}</p>
+        {/if}
+        {@render problem()}
       </section>
     {:else if page === "people"}
       <section>
@@ -356,6 +391,7 @@
         <button class="primary" onclick={setUpSync}>Set up sync</button>
       </section>
       <nav>
+        {@render speechRow()}
         {@render mapsRow()}
         {@render updateRow()}
         <button class="row danger" onclick={deleteAll} disabled={busy}>Delete all notes on this device</button>
@@ -374,6 +410,7 @@
             <span class="switch"></span>
           </button>
         {/if}
+        {@render speechRow()}
         {@render mapsRow()}
         {@render updateRow()}
         <button class="row danger" onclick={signOut} disabled={busy}>Sign out</button>
@@ -406,6 +443,8 @@
   .row:disabled .switch { opacity: 0.5; }
   .row:active:enabled { background: var(--field); }
   .row:focus-visible { outline-offset: -2px; }
+  select { font: inherit; color: inherit; }
+  progress { width: 100%; accent-color: var(--marigold); }
   p { margin: 0; font-size: 15px; color: var(--quiet); overflow-wrap: anywhere; }
   p.danger { scroll-margin-bottom: 16px; color: var(--danger); }
   ul { width: 100%; margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }

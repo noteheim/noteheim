@@ -110,6 +110,9 @@ export async function open(f: FileInfo) {
   }
 }
 
+/** In one tab at a time, the others wait for their turn. Without HTTPS browsers can't do that. */
+export const alone = async (name: string, f: () => Promise<void>): Promise<void> => (navigator.locks ? navigator.locks.request(name, f) : f());
+
 /* ---------- Location ---------- */
 
 const LOST = "Your location can't be found. It may help to go outside or to turn on Wi-Fi.";

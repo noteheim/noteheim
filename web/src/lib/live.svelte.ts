@@ -2,7 +2,7 @@ import { key } from "./account";
 import { Notes, shareKey } from "./crypto";
 import * as db from "./db";
 import { formatPlace, moved, parsePlace, type Place } from "./geo";
-import { locate } from "./platform";
+import { alone, locate } from "./platform";
 import { openPosition } from "./share";
 import { store } from "./store.svelte";
 import { amend, send, setSignalHandler, signal } from "./sync";
@@ -110,8 +110,7 @@ function expire() {
 /** Also after the app was closed and opened again. In a browser one tab does it, and the others wait for their turn. */
 export async function resumeLive() {
   if (!here) return;
-  const alone = navigator.locks ? (f: () => Promise<void>) => navigator.locks.request("live", f) : (f: () => Promise<void>) => f();
-  await alone(async () => {
+  await alone("live", async () => {
     if (!(here = read())) return;
     last = null;
     lookedAt = sentAt = keptAt = 0;

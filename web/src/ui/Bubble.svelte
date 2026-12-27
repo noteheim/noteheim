@@ -3,6 +3,7 @@
   import { canOpen, open, openLink, save } from "../lib/platform";
   import { isLive } from "../lib/geo";
   import { current, isHere, look, stopLive, whileSeen } from "../lib/live.svelte";
+  import { speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
   import { retry } from "../lib/sync";
   import { isBigEmoji, onlyLink, parse, split } from "../lib/text";
@@ -18,7 +19,12 @@
 
   const visuals = $derived(m.files.filter(isVisual));
   const others = $derived(m.files.filter((f) => !isVisual(f)));
-  const parts = $derived(parse(m.body));
+  const FOLD = 280;
+  /** Transcripts can be very long. Unless the search has found something in it. */
+  let unfolded = $state(false);
+  const folded = $derived(!unfolded && !search && m.body.length > FOLD * 1.5 && others.some((f) => f.mime.startsWith("audio/")));
+  const working = $derived(speech.working[m.id]);
+  const parts = $derived(parse(folded ? `${m.body.slice(0, FOLD).replace(/\s+\S*$/, "")}… ` : m.body));
   const link = $derived(m.preview?.title ? onlyLink(m.body) : null);
   const big = $derived(!m.files.length && isBigEmoji(m.body));
   const place = $derived(m.files.length ? null : current(m));
@@ -129,7 +135,7 @@
     {/each}
     {#if place}<div class="card" {@attach looking && watch}><Place {place} waiting={looking} stop={() => stopLive(m.id, m.body)} /></div>{/if}
     <div class="text">
-      {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{/if}<span class="stamp">
+      {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{#if folded}<button class="unfold" onclick={() => (unfolded = true)}>Show all</button>{:else if working !== undefined && !m.body}<span class="working">Transcribing…{working > 0 ? ` ${Math.floor(working * 100)}%` : ""}</span>{/if}{/if}<span class="stamp">
         {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
       </span>
     </div>
@@ -146,6 +152,8 @@
   .fresh .bubble { animation: rise 0.2s cubic-bezier(0.2, 0.9, 0.3, 1); }
   .bubble { position: relative; max-width: min(480px, 86%); min-width: 0; padding: 7px 11px; border-radius: 14px 14px 4px 14px; background: var(--note); overflow-wrap: anywhere; }
   .text { white-space: pre-wrap; }
+  .unfold { color: var(--link); font-weight: 600; }
+  .working { font-size: 15px; color: var(--quiet-on-note); }
   /* The site stays inline, so the time fits next to it. */
   .preview { color: inherit; text-decoration: none; }
   .preview strong, .description { display: -webkit-box; -webkit-box-orient: vertical; overflow: hidden; }

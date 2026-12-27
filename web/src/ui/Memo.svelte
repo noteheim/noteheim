@@ -2,6 +2,7 @@
   import { formatDuration, type Prepared } from "../lib/media";
   import { isTouch } from "../lib/platform";
   import { bars, explain, Recording } from "../lib/record.svelte";
+  import { wrote } from "../lib/speech.svelte";
   import { send } from "../lib/sync";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
@@ -63,7 +64,7 @@
     over();
   }
 
-  async function finish(use: (p: Prepared) => unknown = (p) => send("", [p])) {
+  async function finish(use: (p: Prepared) => unknown = (p) => wrote(send("", [p]), [p])) {
     const done = r;
     over();
     if (!done) return;

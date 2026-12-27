@@ -355,6 +355,7 @@ export async function stop() {
   setKey("");
   reminders.forget();
   localStorage.removeItem("live");
+  localStorage.removeItem("transcribe");
   store.outbox = [];
   store.reset();
   await db.clear();

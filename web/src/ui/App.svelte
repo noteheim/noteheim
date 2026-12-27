@@ -3,6 +3,7 @@
   import { api, isDesktop } from "../lib/api";
   import { checkForUpdate } from "../lib/platform";
   import { resumeLive } from "../lib/live.svelte";
+  import { transcribeAll } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
   import { moveToOutbox, setSignedOutHandler, start, stop } from "../lib/sync";
   import type { Me } from "../lib/types";
@@ -21,6 +22,7 @@
     await store.load();
     void start(store.me);
     void resumeLive();
+    void transcribeAll();
     if (store.local) return;
     // Renews the cookie and picks up a changed name. Not needed to show anything.
     void api<Me>("GET", "/api/me").then((me) => (store.me = me), () => {});
