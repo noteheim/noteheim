@@ -76,6 +76,24 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
 }
 
+/** The same files as in the web app: what turns memos into text, and what stands in for a map. */
+abstract class WebAssets : DefaultTask() {
+    @get:InputFiles
+    abstract val files: ConfigurableFileCollection
+
+    @get:OutputDirectory
+    abstract val assets: DirectoryProperty
+
+    @TaskAction
+    fun copy() = files.forEach { it.copyTo(assets.file(it.name).get().asFile, overwrite = true) }
+}
+
+androidComponents.onVariants { variant ->
+    val web = rootProject.layout.projectDirectory.dir("../web")
+    val task = tasks.register<WebAssets>("${variant.name}WebAssets") { files.from(web.file("public/speech.js"), web.file("src/lib/speech.json"), web.file("public/map.webp")) }
+    variant.sources.assets!!.addGeneratedSourceDirectory(task, WebAssets::assets)
+}
+
 /**
  * Android 15 and newer compile an app while installing it when its profile is at assets/art-profile/baseline.prof.
  * The Android plugin only writes it for the Play Store and ProfileInstaller, which leaves a downloaded APK slow until

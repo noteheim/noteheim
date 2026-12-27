@@ -3,6 +3,7 @@
   import { isVisual } from "../lib/media";
   import { getMessage } from "../lib/db";
   import { copy, installUpdate, onReminder } from "../lib/platform";
+  import { readable } from "../lib/geo";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/sync";
   import { fold, matcher, matches } from "../lib/text";
@@ -186,7 +187,7 @@
   });
 
   const text = (m: Message) =>
-    [m.preview?.title, m.preview?.description, m.body, ...m.files.map((f) => f.name)].filter(Boolean).join(" ").replace(/\s+/g, " ");
+    [m.preview?.title, m.preview?.description, readable(m.body), ...m.files.map((f) => f.name)].filter(Boolean).join(" ").replace(/\s+/g, " ");
   const texts = new WeakMap<Message, string>();
   function folded(m: Message) {
     const known = texts.get(m) ?? fold(text(m));
@@ -305,7 +306,7 @@
 
   const selected = $derived(store.visible.filter((m) => ui.selected.has(m.id)));
   async function copySelected() {
-    await copy(selected.map((m) => m.body).filter(Boolean).join("\n\n"));
+    await copy(selected.map((m) => readable(m.body)).filter(Boolean).join("\n\n"));
     ui.selected = new Set();
     ui.say("Copied");
   }
@@ -417,7 +418,8 @@
 {#if ui.menu}<Menu {...ui.menu} />{/if}
 {#if ui.reminding}<Remind message={ui.reminding} />{/if}
 {#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}
-{#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share file={ui.sharing} />{/await}{/if}
+{#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share of={ui.sharing} />{/await}{/if}
+{#if ui.locating}{#await import("./Locate.svelte") then { default: Locate }}<Locate />{/await}{/if}
 {#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}
 {#if ui.full}{#await import("./Full.svelte") then { default: Full }}<Full />{/await}{/if}
 {#if ui.plans !== null}{#await import("./Plans.svelte") then { default: Plans }}<Plans />{/await}{/if}

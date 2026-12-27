@@ -77,8 +77,9 @@
   & footer .row { align-items: flex-end; margin: 4px 12px 12px; padding: 3px; border-radius: 20px; background: var(--field); }
   & footer textarea { min-height: 32px; padding: 7px 4px; line-height: 18px; }
   & footer textarea:focus-visible { outline: 0; }
-  & footer .send { width: 32px; height: 32px; }
-  & footer .send svg { width: 17px; height: 17px; }
+  & footer :is(.send, .mic) { width: 32px; height: 32px; }
+  & footer :is(.send, .mic) svg { width: 17px; height: 17px; }
+  & footer .bar { inset: auto 38px 3px 3px; height: 32px; }
 
   & .menu {
     animation: none; /* like the system's own */
@@ -179,8 +180,9 @@
   & footer .row { gap: 6px; padding: 6px; }
   & footer textarea { min-height: 34px; padding: 7px 9px; line-height: 20px; border-radius: 9px; background: var(--field); }
   & footer textarea:focus-visible { outline: 2px solid color-mix(in srgb, var(--link) 50%, transparent); }
-  & footer .send { width: 34px; height: 34px; }
-  & footer .send svg { width: 16px; height: 16px; stroke-width: 2.4; }
+  & footer :is(.send, .mic) { width: 34px; height: 34px; }
+  & footer :is(.send, .mic) svg { width: 16px; height: 16px; stroke-width: 2.4; }
+  & footer .bar { inset: auto 46px 6px 6px; height: 34px; }
   & footer .send:disabled { background: var(--field); opacity: 0.5; }
 
   & .menu, & .picker { border-radius: 15px; box-shadow: 0 0 0 1px rgb(0 0 0 / 0.05), 0 1px 5px 1px rgb(0 0 0 / 0.09), 0 2px 14px 3px rgb(0 0 0 / 0.05); }

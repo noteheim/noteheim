@@ -2,7 +2,16 @@
 
 ## [Unreleased]
 
+### Added
+- voice memos - hold the microphone next to the text field and let go to save. Slide left to throw it away, slide up to record without holding, or just tap it. An interrupted recording waits in the text field. They are recorded in Opus, about 14 MB for an hour, and an iPhone needs iOS 18.4 to play all of them
+- a player for all audio files, with a waveform you can seek in and a speed of 1.5× or 2×. Files from older versions get their waveform when you play them for the first time
+- transcripts of memos, made on your device. Turn them on in Settings and choose languages, about 40 MB is downloaded for the first one. "Transcribe" in the menu does it with any audio file
+- locations - send where you are, or share it live for 15 minutes, 1 hour or 8 hours (up to 1 hour in the free plan of Noteheim Cloud). A live location is encrypted, and leaves your device only while somebody looks at it
+- public links to locations, also live ones. Your own server has to be updated first
+- maps come from OpenFreeMap and have the colors of Noteheim, also dark ones. To load them only after a tap, turn off "Show maps right away" in Settings
+
 ### Changed
+- a plus replaces the paper clip next to the text field, with files and location under it
 - signing in to Noteheim Cloud shows a check for robots after 5 wrong passwords a day from the same network. Guesses of others can't lock you out anymore
 - the page of a public link shows the file as a note, with a blurred preview while it loads. A picture at the bottom shows what Noteheim is, in Noteheim Cloud there is more about it and about how the server sees the file
 - macOS shows Noteheim with its name and icon under "Open at Login" in System Settings, instead of an "Item from unidentified developer" in the background items. If you have turned it off, it stays off

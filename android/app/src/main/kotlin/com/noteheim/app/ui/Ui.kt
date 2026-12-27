@@ -16,6 +16,8 @@ import androidx.lifecycle.viewModelScope
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Message
 import com.noteheim.app.Repo
+import com.noteheim.app.Shareable
+import com.noteheim.app.Speech
 import com.noteheim.app.json
 import com.noteheim.app.prepare
 import kotlinx.coroutines.launch
@@ -38,11 +40,14 @@ class Ui : ViewModel() {
     var selected by mutableStateOf<Set<String>>(emptySet())
     var menu by mutableStateOf<Pair<Message, FileInfo?>?>(null)
     var viewing by mutableStateOf<FileInfo?>(null)
-    /** The file whose public link is open. */
-    var sharing by mutableStateOf<FileInfo?>(null)
+    /** The file or location whose public link is open. */
+    var sharing by mutableStateOf<Shareable?>(null)
     var settings by mutableStateOf(false)
 
-    /** The plans are open, and why: "links" if someone on the free one wanted a public link. */
+    /** The settings open at the transcripts. */
+    var speech by mutableStateOf(false)
+
+    /** The plans are open, and why: "links" if someone on the free one wanted a public link, "live" for a long live location. */
     var plans by mutableStateOf<String?>(null)
     var highlight by mutableStateOf("")
 
@@ -52,6 +57,9 @@ class Ui : ViewModel() {
     private var aside = ""
     private var restored = false
     val ready get() = if (editing != null) text.text.isNotBlank() || editing!!.files.isNotEmpty() else preparing == 0 && (text.text.isNotBlank() || staged.isNotEmpty())
+
+    /** Nothing to save, so there is a microphone instead of the button for it. */
+    val empty get() = editing == null && preparing == 0 && text.text.isBlank() && staged.isEmpty()
 
     fun restore(prefs: SharedPreferences) {
         if (restored) return
@@ -126,7 +134,7 @@ class Ui : ViewModel() {
         }
         if (!ready) return false
         // Ten to an album, like a contact sheet. The text belongs to the first.
-        if (staged.isEmpty()) Repo.send(body) else staged.chunked(10).forEachIndexed { i, files -> Repo.send(if (i == 0) body else "", files) }
+        if (staged.isEmpty()) Repo.send(body) else staged.chunked(10).forEachIndexed { i, files -> Speech.wrote(Repo.send(if (i == 0) body else "", files), files) }
         staged.clear()
         text.setTextAndPlaceCursorAtEnd("")
         return true

@@ -1,11 +1,14 @@
 <script lang="ts">
   import { ApiError, server } from "../lib/api";
+  import { parsePlace } from "../lib/geo";
   import { copy } from "../lib/platform";
-  import { createShare, listShares, revokeShare, shareLink } from "../lib/share";
-  import type { FileInfo } from "../lib/types";
+  import { createShare, idsOf, listShares, revokeShare, shareLink, type Shareable } from "../lib/share";
   import { ui } from "../lib/ui.svelte";
 
-  let { file: f }: { file: FileInfo } = $props();
+  let { of: f }: { of: Shareable } = $props();
+  const place = $derived("body" in f ? parsePlace(f.body) : null);
+  // svelte-ignore state_referenced_locally
+  const ids = idsOf(f);
 
   /** Null when there is no link, undefined until the server says. */
   let token = $state<string | null>();
@@ -24,13 +27,13 @@
     }
     busy = false;
   }
-  const load = () => run(async () => (token = (await listShares()).find((s) => s.file_id === f.id)?.token ?? null));
+  const load = () => run(async () => (token = (await listShares()).find((s) => (ids.file_id ? s.file_id === ids.file_id : !s.file_id && s.message_id === ids.message_id))?.token ?? null));
   void load();
 
   const copyLink = async () => (await copy(shareLink(f, token!)), ui.say("Copied"));
   async function revoke() {
     if (!(await ui.ask("Revoke this link? It stops working for everyone who has it.", "Revoke"))) return;
-    await run(async () => (await revokeShare(f.id), (token = null), ui.say("The link was revoked")));
+    await run(async () => (await revokeShare(ids), (token = null), ui.say("The link was revoked")));
   }
 
   const show = (d: HTMLDialogElement) => d.showModal();
@@ -39,12 +42,12 @@
 <dialog aria-labelledby="share-title" {@attach show} onclose={() => (ui.sharing = null)} onpointerdown={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
   <form method="dialog">
     <h1 id="share-title">Public link</h1>
-    <p class="name">{f.name}</p>
+    <p class="name">{"name" in f ? f.name : place?.live ? "Live location" : "Location"}</p>
     {#if token}
       <input class="field" readonly aria-label="Public link" value={shareLink(f, token)} onfocus={(e) => e.currentTarget.select()} />
-      <p>Anyone with this link can open the file without signing in, until you revoke it.</p>
+      <p>Anyone with this link can {place?.live ? "follow this location without signing in, until it ends or you revoke it" : `open the ${place ? "location" : "file"} without signing in, until you revoke it`}.</p>
     {:else if token === null}
-      <p>Anyone with the link will be able to open this file without signing in. You can revoke it at any time.</p>
+      <p>Anyone with the link will be able to {place?.live ? "follow this location until it ends," : `open this ${place ? "location" : "file"}`} without signing in. You can revoke it at any time.</p>
       {#if !server.cloud}<p>It will lead to <span class="host">{host}</span>, so they have to be able to reach that address.</p>{/if}
     {:else if !failed}
       <p class="late">Loading…</p>

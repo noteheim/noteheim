@@ -70,7 +70,7 @@ private fun show(context: Context, manager: NotificationManager, m: Message) {
     manager.createNotificationChannel(NotificationChannel("reminders", "Reminders", NotificationManager.IMPORTANCE_HIGH))
     val open = Intent(context, MainActivity::class.java).setAction(REMINDER).putExtra("id", m.id)
     // The same rule as in web/src/lib/reminders.ts.
-    val text = m.preview?.title?.ifEmpty { null } ?: m.body.ifEmpty { m.files.joinToString { it.name } }
+    val text = m.preview?.title?.ifEmpty { null } ?: readable(m.body).ifEmpty { m.files.joinToString { it.name } }
     val notification = NotificationCompat.Builder(context, "reminders")
         .setSmallIcon(R.drawable.bell)
         .setContentTitle("Reminder")

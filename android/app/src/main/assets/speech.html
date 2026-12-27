@@ -1,0 +1,34 @@
+<!doctype html>
+<!-- Nobody sees this page. It stands between Speech.kt and speech.js, which is the one from the web app. -->
+<script>
+  const say = (what) => app.said(JSON.stringify(what));
+  const worker = new Worker("/speech.js");
+  worker.onmessage = (e) => say(e.data);
+  worker.onerror = (e) => say({ type: "error", message: e.message });
+
+  /** One channel with 16,000 samples a second. */
+  async function sound(file) {
+    const audio = await new OfflineAudioContext(1, 1, 16000).decodeAudioData(file);
+    const pcm = audio.getChannelData(0).slice();
+    for (let c = 1; c < audio.numberOfChannels; c++) audio.getChannelData(c).forEach((x, i) => (pcm[i] += x));
+    if (audio.numberOfChannels > 1) for (let i = 0; i < pcm.length; i++) pcm[i] /= audio.numberOfChannels;
+    return pcm;
+  }
+
+  /** `files` are addresses, because only text can come from the app. */
+  async function ask(question, files) {
+    try {
+      const give = [];
+      for (const name in files) {
+        const res = await fetch(files[name]);
+        if (!res.ok) throw new Error(`${name} isn't there`);
+        question[name] = await res.arrayBuffer();
+        if (name === "pcm") question.pcm = await sound(question.pcm);
+        give.push(question[name].buffer ?? question[name]);
+      }
+      worker.postMessage(question, give);
+    } catch (e) {
+      say({ type: "error", message: String(e) });
+    }
+  }
+</script>

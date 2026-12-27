@@ -68,7 +68,9 @@ fun Theme(content: @Composable () -> Unit) {
 /** The same drawings as web/src/ui/Icon.svelte. */
 object Icons {
     val send = icon("M2.5 13 18.5 5l-5 16-3.5-6.5zM10 14.5 18.5 5")
-    val attach = icon("m20 11-8.5 8.5a5 5 0 0 1-7-7L13 4a3.3 3.3 0 0 1 4.7 4.7l-8.5 8.5a1.7 1.7 0 0 1-2.4-2.4L14.5 7")
+    val plus = icon("M12 5v14M5 12h14")
+    val pin = icon("M12 21c-4-4.500-6.500-7.500-6.500-11a6.500 6.500 0 0 1 13 0c0 3.500-2.500 6.500-6.500 11M12 12.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5")
+    val stop = icon("M7 7h10v10H7z")
     val search = icon("M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13M20 20l-4.8-4.8")
     val settings = icon("M4 7h9M17 7h3M4 17h3M11 17h9M15 9.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4M9 19.2a2.2 2.2 0 1 0 0-4.4 2.2 2.2 0 0 0 0 4.4")
     val close = icon("M6 6l12 12M18 6 6 18")
@@ -93,7 +95,10 @@ object Icons {
     val photo = icon("M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5v.01")
     val camera = icon("M4 8h3l2-3h6l2 3h3v11H4zM12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7")
     val play = icon("M8 5v14l11-7z", filled = true)
-
+    val pause = icon("M9 6v12M15 6v12")
+    val text = icon("M5 7h14M5 12h14M5 17h8")
+    val mic = icon("M12 15a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 15M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3")
+    val lock = icon("M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3")
     val home = icon("M3 13 13.5 4M21 13 10.5 4M6 10.5V20h12v-9.5")
     val retry = icon("M19 12a7 7 0 1 1-2-5M19 4v4h-4")
 

@@ -7,6 +7,7 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -48,6 +49,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.rotate
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
@@ -61,6 +63,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -77,6 +80,7 @@ import coil3.compose.AsyncImage
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Repo
 import com.noteheim.app.blur
+import com.noteheim.app.formatDuration
 import com.noteheim.app.formatSize
 import java.io.File
 
@@ -89,6 +93,8 @@ fun Composer(ui: Ui, sent: () -> Unit) {
     fun submit() {
         if (ui.submit()) sent()
     }
+
+    val memo = rememberMemo(sent) { ui.staged += it }
 
     LaunchedEffect(ui.editing) { if (ui.editing != null) focus.requestFocus() }
 
@@ -107,29 +113,37 @@ fun Composer(ui: Ui, sent: () -> Unit) {
             }
         }
         Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
-            Attach(::add)
-            BasicTextField(
-                ui.text,
-                Modifier.weight(1f).heightIn(min = 48.dp, max = 240.dp).padding(horizontal = 4.dp, vertical = 13.dp)
-                    .focusRequester(focus)
-                    .semantics { contentDescription = "Note" }
-                    .onPreviewKeyEvent {
-                        // Only hardware keyboards get here. The one on the screen adds a line, as people expect on a phone.
-                        if (it.key != Key.Enter || it.isShiftPressed) return@onPreviewKeyEvent false
-                        if (it.type == KeyEventType.KeyDown) submit()
-                        true
-                    },
-                // The same style as the placeholder has, or the height would change with the first letter.
-                textStyle = LocalTextStyle.current.merge(color = c.ink, fontSize = 16.sp),
-                cursorBrush = SolidColor(c.link),
-                lineLimits = TextFieldLineLimits.MultiLine(),
-                keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
-                decorator = { field ->
-                    if (ui.text.text.isEmpty()) Text(if (ui.staged.isEmpty()) "Write a note" else "Add a caption", color = c.quiet, fontSize = 16.sp)
-                    field()
-                },
-            )
-            IconButton(
+            Box(Modifier.weight(1f), Alignment.BottomStart) {
+                val recording = memo.recording
+                // The text field stays under it, or the keyboard would close and move everything under the finger.
+                Row(if (recording == null) Modifier else Modifier.clearAndSetSemantics {}, verticalAlignment = Alignment.Bottom) {
+                    Add(ui, ::add, sent)
+                    BasicTextField(
+                        ui.text,
+                        Modifier.weight(1f).heightIn(min = 48.dp, max = 240.dp).padding(horizontal = 4.dp, vertical = 13.dp)
+                            .focusRequester(focus)
+                            .semantics { contentDescription = "Note" }
+                            .onPreviewKeyEvent {
+                                // Only hardware keyboards get here. The one on the screen adds a line, as people expect on a phone.
+                                if (it.key != Key.Enter || it.isShiftPressed) return@onPreviewKeyEvent false
+                                if (it.type == KeyEventType.KeyDown) submit()
+                                true
+                            },
+                        // The same style as the placeholder has, or the height would change with the first letter.
+                        textStyle = LocalTextStyle.current.merge(color = c.ink, fontSize = 16.sp),
+                        cursorBrush = SolidColor(c.link),
+                        inputTransformation = { if (memo.recording != null) revertAllChanges() },
+                        lineLimits = TextFieldLineLimits.MultiLine(),
+                        keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
+                        decorator = { field ->
+                            if (ui.text.text.isEmpty()) Text(if (ui.staged.isEmpty()) "Write a note" else "Add a caption", color = c.quiet, fontSize = 16.sp)
+                            field()
+                        },
+                    )
+                }
+                if (recording != null) MemoBar(memo, recording, Modifier.matchParentSize())
+            }
+            if (memo.recording != null || ui.empty) MemoButton(memo) else IconButton(
                 ::submit,
                 enabled = ui.ready,
                 colors = IconButtonDefaults.iconButtonColors(Marigold, OnMarigold, Color.Transparent, c.quiet),
@@ -139,15 +153,17 @@ fun Composer(ui: Ui, sent: () -> Unit) {
 }
 
 @Composable
-private fun Attach(add: (List<Uri>) -> Unit) {
+private fun Add(ui: Ui, add: (List<Uri>) -> Unit, sent: () -> Unit) {
     val context = LocalContext.current
     var open by remember { mutableStateOf(false) }
+    var locating by rememberSaveable { mutableStateOf(false) }
     var photo by rememberSaveable { mutableStateOf<Uri?>(null) }
     val pictures = rememberLauncherForActivityResult(PickMultipleVisualMedia(), add)
     val files = rememberLauncherForActivityResult(OpenMultipleDocuments(), add)
     val camera = rememberLauncherForActivityResult(TakePicture()) { ok -> if (ok) photo?.let { add(listOf(it)) } }
     Box {
-        IconButton({ open = true }) { Icon(Icons.attach.value, "Add files", tint = LocalPalette.current.quiet) }
+        val turn by animateFloatAsState(if (open) 45f else 0f)
+        IconButton({ open = true }) { Icon(Icons.plus.value, "Add", Modifier.rotate(turn), LocalPalette.current.quiet) }
         DropdownMenuPopup(open, { open = false }, popupPositionProvider = Above, properties = KeepsKeyboard) {
             Surface(shape = MenuDefaults.shape, color = MenuDefaults.containerColor, shadowElevation = MenuDefaults.ShadowElevation) {
                 Column(Modifier.width(IntrinsicSize.Max).padding(vertical = 8.dp)) {
@@ -163,10 +179,12 @@ private fun Attach(add: (List<Uri>) -> Unit) {
                         photo = uri
                         runCatching { camera.launch(uri) }.onFailure { say(context, "There is no camera app") }
                     })
+                    Item(Icons.pin, "Location", choose { locating = true })
                 }
             }
         }
     }
+    if (locating) Locate({ ui.plans = "live" }, sent) { locating = false }
 }
 
 /** Right on top of the button. The usual menu measures the window without the system bars, but the button with them, and ends up too high. */
@@ -200,7 +218,7 @@ private fun Staged(f: FileInfo, remove: () -> Unit) = Tile {
     } else {
         Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
             Text(f.name, color = c.ink, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)
-            Text(formatSize(f.size), color = c.quiet, fontSize = 12.sp)
+            Text(f.duration?.let(::formatDuration) ?: formatSize(f.size), color = c.quiet, fontSize = 12.sp)
         }
     }
     IconButton(remove, Modifier.align(Alignment.TopEnd).size(32.dp)) {

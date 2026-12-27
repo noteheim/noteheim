@@ -1,6 +1,7 @@
 mod auth;
 mod db;
 mod files;
+mod live;
 mod push;
 mod seal;
 mod sync;
@@ -26,7 +27,7 @@ use std::{
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::watch;
+use tokio::sync::{broadcast, watch};
 use tower_http::{cors::CorsLayer, timeout::RequestBodyTimeoutLayer};
 
 /// How long a connection may wait for the next request, or for the rest of one. Longer than proxies keep theirs open
@@ -39,6 +40,8 @@ pub struct App {
     /// Fires on every write. Event streams then look into the database themselves.
     // ponytail: one signal for all accounts; each wake-up costs one indexed lookup per open stream.
     changed: watch::Sender<()>,
+    /// Whatever isn't kept: live locations, and that somebody looks at them.
+    live: broadcast::Sender<live::Signal>,
     sealing: tokio::sync::Mutex<()>,
     limits: auth::Limits,
 }
@@ -126,6 +129,7 @@ async fn web(uri: Uri, headers: HeaderMap) -> Response {
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
             "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; media-src 'self' blob:; \
+             connect-src 'self' https://raw.githubusercontent.com https://tiles.openfreemap.org; \
              style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     );
@@ -163,14 +167,18 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/events", get(sync::events))
         .route("/api/messages", get(sync::list))
         .route("/api/messages/{id}", put(sync::put).patch(sync::edit).delete(sync::delete).layer(DefaultBodyLimit::max(4 << 20)))
+        .route("/api/messages/{id}/watch", post(live::watch))
+        .route("/api/messages/{id}/live", post(live::position))
+        .route("/api/messages/{id}/share", put(live::share).delete(live::unshare))
         .route("/api/push", get(push::status).put(push::subscribe).delete(push::unsubscribe).layer(DefaultBodyLimit::max(2 << 20)))
         .route("/api/files", post(files::create))
         .route("/api/files/{id}", patch(files::upload).layer(DefaultBodyLimit::disable()))
         .route("/api/files/{id}/thumb", put(files::put_thumb).layer(DefaultBodyLimit::max(1 << 20)))
         .route("/api/files/{id}/share", put(files::share).delete(files::unshare))
         .route("/api/shares", get(files::shares))
-        .route("/api/shares/{token}", get(files::shared)) // this one and the next are public
+        .route("/api/shares/{token}", get(files::shared)) // this one and the next two are public
         .route("/api/shares/{token}/file", get(files::shared_file))
+        .route("/api/shares/{token}/live", get(live::follow))
         .route("/files/{id}", get(files::get_file))
         .route("/thumbs/{id}", get(files::get_thumb))
         .fallback(web)
@@ -224,6 +232,7 @@ async fn serve(dir: PathBuf, port: &str) -> Result<()> {
         db: Mutex::new(db),
         dir,
         changed: watch::Sender::new(()),
+        live: broadcast::Sender::new(64),
         sealing: tokio::sync::Mutex::new(()),
         limits: auth::Limits::default(),
     });

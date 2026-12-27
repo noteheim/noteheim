@@ -77,7 +77,7 @@ import kotlinx.coroutines.launch
 import java.io.IOException
 import java.text.DateFormat
 
-/** What the plans are, drawn from plans.json. [why] is "links" if someone on the free one wanted a public link. */
+/** What the plans are, drawn from plans.json. [why] is "links" if someone on the free one wanted a public link, and "live" for a live location of more than an hour. */
 @Composable
 fun PlansDialog(why: String, close: () -> Unit) {
     val c = LocalPalette.current
@@ -139,7 +139,8 @@ fun PlansDialog(why: String, close: () -> Unit) {
                     if (failed.isEmpty()) Late(300) { Quiet("Loading…") } else Secondary("Try again", click = { load() })
                     return@Column
                 }
-                if (why == "links") Text(all.links, color = c.ink)
+                val reason = if (why == "links") all.links else if (why == "live") all.live else ""
+                if (reason.isNotEmpty()) Text(reason, color = c.ink)
                 // The offers first, the plan they have is only there to compare.
                 all.plans.withIndex().sortedBy { it.value.id == me?.plan }.forEach { (i, p) ->
                     House(p, all.rows.map { it.name to it.values.getOrElse(i) { "" } }, p.id == me?.plan, all.soon, busy) { get(p.id) }

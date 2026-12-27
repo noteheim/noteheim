@@ -202,6 +202,7 @@ pub async fn delete(State(app): State<Arc<App>>, user: User, Path(id): Path<Stri
             "UPDATE message SET body = '', data = NULL, push_at = NULL, deleted_at = ?, seq = ? WHERE id = ?",
             params![now(), seq, id],
         )?;
+        tx.execute("DELETE FROM note_share WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
         tx.commit()?;
         files.iter().for_each(|f| unlink(&a, f));
         Ok(())
@@ -295,6 +296,7 @@ pub struct Since {
 pub async fn events(State(app): State<Arc<App>>, user: User, Query(Since { since }): Query<Since>) -> Response {
     let stream = async_stream::stream! {
         let mut changed = app.changed.subscribe();
+        let mut live = app.live.subscribe();
         let mut cursor = since;
         let mut hello = true; // the first batch is sent even when empty: it tells the client it is live
         loop {
@@ -313,9 +315,17 @@ pub async fn events(State(app): State<Arc<App>>, user: User, Query(Since { since
                 if b.reset { return }
                 if !full { break }
             }
-            tokio::select! {
-                _ = changed.changed() => {}
-                _ = tokio::time::sleep(HEARTBEAT) => yield Ok(":\n\n".to_string()),
+            loop {
+                tokio::select! {
+                    _ = changed.changed() => break,
+                    _ = tokio::time::sleep(HEARTBEAT) => {
+                        yield Ok(":\n\n".to_string());
+                        break;
+                    }
+                    Ok(s) = live.recv() => if s.user == user.id && s.session != user.session {
+                        yield Ok(format!("data: {{\"messages\":[],\"cursor\":{cursor},\"reset\":false,{}}}\n\n", s.json()));
+                    }
+                }
             }
         }
     };

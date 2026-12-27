@@ -32,6 +32,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,9 +58,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -78,6 +82,7 @@ import com.noteheim.app.Me
 import com.noteheim.app.Plans
 import com.noteheim.app.Repo
 import com.noteheim.app.Share
+import com.noteheim.app.Speech
 import com.noteheim.app.Updates
 import com.noteheim.app.addPerson as add
 import com.noteheim.app.changePassword as change
@@ -88,6 +93,7 @@ import com.noteheim.app.formatSpace
 import com.noteheim.app.getAccount
 import com.noteheim.app.getPlans
 import com.noteheim.app.listShares
+import com.noteheim.app.parsePlace
 import com.noteheim.app.manage
 import com.noteheim.app.revokeShare
 import com.noteheim.app.setFull
@@ -98,7 +104,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.text.DateFormat
 
-private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), People("People"), Person("Add person"), Password("Change password"), Plan("Plan"), Leave("Delete account") }
+private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), Speech("Transcripts"), People("People"), Person("Add person"), Password("Change password"), Plan("Plan"), Leave("Delete account") }
 
 @Composable
 fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
@@ -108,7 +114,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     val uri = LocalUriHandler.current
     val me = Repo.me.value ?: return
     val server = Repo.api.session.url
-    var page by remember { mutableStateOf(Page.Menu) }
+    var page by remember { mutableStateOf(if (ui.speech) Page.Speech else Page.Menu) }
     /** From which side the page comes. The first one comes with the whole screen. */
     var side by remember { mutableIntStateOf(0) }
     var devices by remember { mutableStateOf<List<Device>?>(null) }
@@ -148,7 +154,10 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     }
     suspend fun load() {
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
-        if (page == Page.Links) links = listShares().map { it to (Repo.file(it.message_id, it.file_id)?.name ?: "A file that isn't on this phone yet") }
+        if (page == Page.Links) links = listShares().map { s ->
+            val name = if (s.file_id.isNotEmpty()) Repo.file(s.message_id, s.file_id)?.name else Repo.find(s.message_id)?.let { if (parsePlace(it.body)?.live != null) "a live location" else "a location" }
+            s to (name ?: "something that isn't on this phone yet")
+        }
         if (page == Page.Plan) {
             account = getAccount()
             plans = try {
@@ -269,6 +278,8 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                                 setUpSync()
                             }
                         }
+                        Transcripts { go(Page.Speech) }
+                        MapSwitch()
                         UpdateSwitch()
                         Item("Delete all notes on this phone") {
                             ask = Question("Delete all notes and files on this phone? There is no other copy of them.", "Delete all") {
@@ -281,9 +292,11 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { Quiet("Signed in to $server as ${me.name}") }
                         if (cloud) Item("Plan", "Your space, and what happens when it's full") { go(Page.Plan) }
                         Item("Devices", "Add another device, or sign one out") { go(Page.Devices) }
-                        Item("Public links", "Files you shared, and revoking them") { go(Page.Links) }
+                        Item("Public links", "Files and locations you shared, and revoking them") { go(Page.Links) }
                         if (me.is_admin) Item("People", "Who can use this server") { go(Page.People) }
                         Item("Change password", "Signs out your other devices") { go(Page.Password) }
+                        Transcripts { go(Page.Speech) }
+                        MapSwitch()
                         UpdateSwitch()
                         Item("Sign out", click = ::signOut)
                     }
@@ -323,19 +336,60 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                     }
 
                     Page.Links -> Section {
-                        Quiet("Anyone with one of these links can open its file without signing in. To make one, hold a file and choose \"Public link\".")
+                        Quiet("Anyone with one of these links can open its file or location without signing in. To make one, hold a file or location and choose \"Public link\".")
                         Problem()
                         val all = links
                         if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)
                         for ((share, name) in all.orEmpty()) {
-                            Entry(name, "Created ${seen(share.created_at)}", "Revoke", busy) {
+                            Entry(if (share.file_id.isEmpty()) name.replaceFirstChar(Char::uppercase) else name, "Created ${seen(share.created_at)}", "Revoke", busy) {
                                 ask = Question("Revoke the link to $name? It stops working for everyone who has it.", "Revoke") {
                                     run {
-                                        revokeShare(share.file_id)
+                                        revokeShare(share)
                                         load()
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    Page.Speech -> {
+                        val (chosen, rest) = remember(Speech.langs) { Speech.languages.partition { it.code in Speech.langs } }
+                        val part = Speech.part
+                        Section {
+                            Quiet("Turns your voice memos into text on this phone, right after you record them. The recordings aren't sent anywhere.")
+                            for (l in chosen) Entry(l.name, null, "Remove", busy || part != null) { Speech.remove(l.code) }
+                        }
+                        HorizontalDivider(color = c.staff)
+                        Section(if (part != null) "Downloading… ${(part * 100).toInt()}%" else if (chosen.isEmpty()) "Language that you speak" else "Another language that you speak") {
+                            val locales = LocalConfiguration.current.locales
+                            // The phone's first language that isn't there yet, or English.
+                            var language by remember(Speech.langs) {
+                                val spoken = locales.run { List(size()) { get(it).language.replace("nb", "no") } } + "en"
+                                mutableStateOf(spoken.firstNotNullOfOrNull { s -> rest.find { it.code.split('-', '_')[0] == s } } ?: rest.first())
+                            }
+                            if (part != null) LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(8.dp), Marigold, c.field, drawStopIndicator = {})
+                            else {
+                                var open by remember { mutableStateOf(false) }
+                                Box {
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.field).clickable(role = Role.DropdownList) { open = true }.heightIn(min = 52.dp).padding(horizontal = 16.dp),
+                                        Arrangement.SpaceBetween, Alignment.CenterVertically,
+                                    ) {
+                                        Text(language.name, color = c.ink)
+                                        Icon(Icons.newer.value, null, Modifier.size(20.dp), c.quiet)
+                                    }
+                                    DropdownMenu(open, { open = false }, Modifier.heightIn(max = 400.dp)) {
+                                        for (l in rest) DropdownMenuItem({ Text(l.name, fontSize = 16.sp) }, {
+                                            language = l
+                                            open = false
+                                        })
+                                    }
+                                }
+                                val size = remember(language) { Speech.sizeOf(language.code) }
+                                Primary(if (size > 0) "Download, ${formatSize(size)}" else "Add", busy) { run { Speech.add(language.code) } }
+                                Quiet((if (size > 0) "It comes from GitHub, which sees your IP address." else "It's already on this phone.") + if (chosen.isEmpty()) " After that it works without the internet." else "")
+                            }
+                            Problem()
                         }
                     }
 
@@ -444,17 +498,32 @@ private fun Item(title: String, detail: String? = null, click: () -> Unit) {
 }
 
 @Composable
+private fun Transcripts(open: () -> Unit) =
+    Item("Transcripts", if (Speech.langs.isEmpty()) "Off. Turns memos into text on this phone" else "On for ${Speech.languages.filter { it.code in Speech.langs }.joinToString { it.name }}", open)
+
+@Composable
 private fun UpdateSwitch() {
-    val c = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     if (!remember { Updates.possible(context) }) return
     var on by remember { mutableStateOf(Updates.on(context)) }
+    Toggle("Check for updates", "Update checks send anonymous stats", on) { on = it; scope.launch { Updates.switch(context, it) } }
+}
+
+@Composable
+private fun MapSwitch() {
+    val context = LocalContext.current
+    Toggle("Show maps right away", if (Maps.always) "OpenFreeMap sees your IP address and the area of the map" else "Only after you tap one", Maps.always) { Maps.set(context, it) }
+}
+
+@Composable
+private fun Toggle(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) {
+    val c = LocalPalette.current
     HorizontalDivider(color = c.staff)
-    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch) { on = it; scope.launch { Updates.switch(context, it) } }.heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text("Check for updates", color = c.ink)
-            Text("Update checks send anonymous stats", color = c.quiet, fontSize = 13.sp)
+            Text(title, color = c.ink)
+            Text(detail, color = c.quiet, fontSize = 13.sp)
         }
         // The whole row is what gets pressed.
         Switch(on, null, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Marigold))
@@ -502,8 +571,9 @@ fun ShowPassword(shown: Boolean, change: (Boolean) -> Unit) =
 fun Quiet(text: String) = Text(text, color = LocalPalette.current.quiet, fontSize = 15.sp)
 
 @Composable
-fun Secondary(label: String, disabled: Boolean = false, click: () -> Unit) = Button(
+fun Secondary(label: String, disabled: Boolean = false, modifier: Modifier = Modifier, click: () -> Unit) = Button(
     click,
+    modifier,
     enabled = !disabled,
     shape = RoundedCornerShape(12.dp),
     colors = ButtonDefaults.buttonColors(LocalPalette.current.field, LocalPalette.current.ink),
@@ -518,7 +588,7 @@ fun Entry(title: String, detail: String?, action: String?, busy: Boolean, run: (
             Text(title, color = c.ink)
             if (detail != null) Text(detail, color = c.quiet, fontSize = 13.sp)
         }
-        if (action != null) Secondary(action, busy, run)
+        if (action != null) Secondary(action, busy, click = run)
     }
 }
 

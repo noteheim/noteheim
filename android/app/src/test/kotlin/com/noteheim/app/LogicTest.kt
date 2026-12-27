@@ -4,7 +4,9 @@ import com.noteheim.app.ui.isBigEmoji
 import com.noteheim.app.ui.matches
 import com.noteheim.app.ui.onlyLink
 import com.noteheim.app.ui.snippet
+import com.noteheim.app.ui.tiles
 import com.noteheim.app.ui.trimLink
+import com.noteheim.app.ui.zoom
 import kotlinx.coroutines.runBlocking
 import okio.Buffer
 import okio.buffer
@@ -234,5 +236,137 @@ class LogicTest {
         val files = listOf(FileInfo("sent", "a", "text/plain", 10), FileInfo("big", "b", "text/plain", 5000), FileInfo("next", "c", "text/plain", 20))
         val stuck = op(1, Kind.Create, "n").copy(files = files, need = sealedSize(5000))
         assertEquals(listOf("big", "next"), waitingFiles(listOf(stuck, op(2, Kind.Create, "m"))).map { it.id })
+    }
+
+    @Test
+    fun waveOfAMemoKeepsItsLoudestMoments() {
+        val levels = MutableList(960) { .1 }.apply { this[25] = .5 }
+        val wave = shrink(levels)
+        assertEquals(BARS, wave.size)
+        assertEquals(.5, wave[1], .001)
+        assertEquals(.1, wave[0], .001)
+        assertEquals(BARS, shrink(emptyList()).size)
+        assertEquals(BARS, shrink(listOf(1.0)).size)
+    }
+
+    @Test
+    fun placesAreReadLikeOnTheWeb() {
+        val pin = Place(48.14861, 17.1077, 12.0)
+        assertEquals("geo:48.14861,17.10770;u=12", formatPlace(pin))
+        assertEquals(pin, parsePlace("geo:48.14861,17.10770;u=12"))
+        val live = Place(-0.5, -179.99999, null, 1_800_000_000_000, 1_700_000_000_000)
+        assertEquals("geo:-0.50000,-179.99999;live=1800000000000;at=1700000000000", formatPlace(live))
+        assertEquals(live, parsePlace(formatPlace(live)))
+        assertEquals("geo:1.00000,2.00000;u=13", formatPlace(Place(1.0, 2.0, 12.01)))
+        for (bad in listOf("", "geo:", "geo:91,0", "geo:0,181", "geo:1,2 and more", " geo:1,2", "geo:1,2;u=-1", "geo:1e3,2", "geo:1,2;live=1;at=2", "geo:1,2\n", "geo:\u0661,2")) assertEquals(bad, null, parsePlace(bad))
+        assertEquals("Location 1.00000, 2.00000", readable("geo:1,2"))
+        assertEquals("Live location -0.50000, -179.99999", readable(formatPlace(live)))
+        assertEquals("a note", readable("a note"))
+    }
+
+    @Test
+    fun noiseIsNotAMove() {
+        val here = Place(48.14861, 17.1077, 12.0)
+        assertEquals(111.2, distance(here, here.copy(lat = here.lat + .001)), .1)
+        assertEquals(2.2, distance(Place(0.0, 179.99999), Place(0.0, -179.99999)), .1)
+        assertFalse(moved(here, here.copy(lat = here.lat + .0001))) // 11 m, but it can be 12 m off
+        assertTrue(moved(here, here.copy(lat = here.lat + .0002)))
+        assertFalse(moved(here, here.copy(lat = here.lat + .0002, acc = 50.0)))
+        assertFalse(moved(here.copy(acc = 1.0), here.copy(lat = here.lat + .00005, acc = 1.0)))
+    }
+
+    @Test
+    fun quietEditsNeverReplaceWhatSomebodyWrote() {
+        val live = "geo:1.00000,2.00000;live=1800000000000;at=1700000000000"
+        fun quiet(body: String) = op(1, Kind.Edit, "a", body).copy(quiet = true)
+        assertEquals("text", written("", quiet("text")))
+        assertEquals("mine", written("mine", quiet("text")))
+        assertEquals("geo:1,2", written("geo:1,2", quiet("text")))
+        assertEquals("end", written(live, quiet("end")))
+        assertEquals("new", written("mine", op(1, Kind.Edit, "a", "new")))
+        assertEquals("mine", written("mine", op(1, Kind.Delete, "a")))
+        val shown = overlay(listOf(message("a", 1, "")), listOf(quiet("text"))).single()
+        assertEquals("text" to null, shown.body to shown.edited_at)
+    }
+
+    @Test
+    fun positionsAreSealedLikeOnTheWeb() {
+        val key = shareKey("07".repeat(32), "00000000-0000-7000-8000-000000000001")
+        assertEquals("ea20dc98c18f06c76d127cc118611012adbf6946b03d851ebd81a0110d8b9556", key)
+        val notes = Notes(key)
+        val a = Place(1.0, 2.0, null, 1_800_000_000_000, 1_700_000_000_000)
+        val b = Place(-48.14861, -117.1077, 12.0, 1_800_000_000_000, 1_700_000_010_000)
+        assertEquals(notes.sealPosition(a).length, notes.sealPosition(b).length)
+        assertEquals(b, notes.openPosition(notes.sealPosition(b), a))
+        // A server can't show an old place again, or one of another note.
+        assertEquals(null, notes.openPosition(notes.sealPosition(a), b))
+        assertEquals(null, Notes(newKey()).openPosition(notes.sealPosition(b), null))
+        assertEquals(null, notes.openPosition("nonsense", null))
+    }
+
+    @Test
+    fun aMapHasTheTilesAroundThePlace() {
+        val t = tiles(Place(48.1439, 17.1097, 14.0), 320f, 180f)
+        assertTrue(t.any { it.z == 13 && it.x == 4485 && it.y == 2842 })
+        // Together they cover all of it.
+        assertTrue(t.minOf { it.left } <= -160 && t.maxOf { it.left } + Tiles.SIZE >= 160 && t.minOf { it.top } <= -90 && t.maxOf { it.top } + Tiles.SIZE >= 90)
+        // At the edge of the world the other side follows, and there is nothing above the pole.
+        assertTrue(tiles(Place(0.0, 180.0), 320f, 180f).map { it.x }.containsAll(listOf(0, 8191)))
+        assertTrue(tiles(Place(90.0, 0.0), 320f, 180f).all { it.y >= 0 })
+        assertEquals(0, zoom(Place(0.0, 0.0, 9_000_000.0)))
+    }
+
+    /** The same tile is in the web tests. */
+    @Test
+    fun aTileOfTheMapIsRead() {
+        val tile = "1a300a05776174657212121803220e0900001a804000008040ff3f000f1a05636c61737322070a05726976657228802078021a3d0a05706c616365120f1204000001011801220509802080101a05636c6173731a046e616d6522060a04746f776e22090a07c5bd696c696e612880207802".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val layers = Tiles.read(tile)
+        assertEquals(listOf(0f, 0f, 1024f, 0f, 1024f, 1024f, 0f, 1024f, 0f, 0f), layers["water"]!!.single().lines.single().toList())
+        val town = layers["place"]!!.single()
+        assertEquals("Žilina", town["name"])
+        assertEquals(listOf(512f, 256f), town.lines.single().toList())
+        // A broken one is refused or read wrong, but nothing else happens.
+        for (i in tile.indices) for (byte in listOf(0, 127, -1)) try {
+            Tiles.read(tile.copyOf().also { it[i] = byte.toByte() })
+        } catch (_: java.io.IOException) {
+        }
+    }
+
+    @Test
+    fun speechUsesTheTableOfTheWebApp() {
+        val t = json.decodeFromString<Speech.Table>(java.io.File("../../web/src/lib/speech.json").readText())
+        assertEquals(setOf("wasm", "relaxed", "lid", "vad", "para"), t.engine.keys)
+        val codes = t.models.flatMap { it.languages.keys }
+        assertTrue("sk" in codes)
+        assertEquals(codes.distinct(), codes)
+        assertTrue((t.engine.values + t.models).all { Regex("[0-9a-f]{64}").matches(it.sha256) && it.size > 0 })
+    }
+
+    @Test
+    fun longTranscriptsFold() {
+        assertEquals(null, folded("word ".repeat(80)))
+        val short = folded("word ".repeat(200))!!
+        assertTrue(short.length <= FOLD + 1 && short.endsWith("word…"))
+    }
+
+    /** The same numbers are in the web tests. */
+    @Test
+    fun musicIsNotABrick() {
+        fun thirds(a: Float, b: Float, c: Float) = vary(List(BARS) { listOf(a, b, c)[it / 16] }).let { listOf(it[0], it[20], it[40]) }
+        for ((got, want) in listOf(thirds(.9f, .95f, 1f) to listOf(.48f, .7f, 1f), thirds(0f, .5f, 1f) to listOf(0f, .5f, 1f), thirds(1f, 1f, 1f) to listOf(1f, 1f, 1f), thirds(0f, 0f, 0f) to listOf(0f, 0f, 0f)))
+            for (i in 0..2) assertEquals(want[i], got[i], .01f)
+    }
+
+    @Test
+    fun loudnessFillsTheHeight() {
+        val h = heights(List(BARS) { if (it < 16) 1e-3 else if (it < 32) 1e-1 else 0.0 })
+        assertEquals(listOf(1 / 3f, 1f, 0f), listOf(h[0], h[20], h[40]).map { Math.round(it * 3) / 3f })
+        // A quiet sound looks the same, only one with nothing in it is flat.
+        val quiet = heights(List(BARS) { if (it < 16) 1e-7 else if (it < 32) 1e-5 else 0.0 })
+        for (i in h.indices) assertEquals(h[i], quiet[i], .001f)
+        assertTrue(heights(List(BARS) { 1e-8 }).all { it == 1f })
+        assertTrue(heights(List(BARS) { 0.0 }).all { it == 0f })
+        // While it's recorded, the loudest moment can be one that isn't shown anymore.
+        assertEquals(2 / 3f, heights(listOf(1e-5), 1e-4).single(), .001f)
     }
 }

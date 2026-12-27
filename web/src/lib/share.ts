@@ -1,30 +1,98 @@
-import { api, server } from "./api";
-import { Notes } from "./crypto";
-import type { FileInfo } from "./types";
+import { key } from "./account";
+import { api, ApiError, CLOUD, server } from "./api";
+import { Notes, shareKey } from "./crypto";
+import { parsePlace, type Place } from "./geo";
+import type { FileInfo, Message } from "./types";
 
 /**
- * Public links to files. The address is /s/<token>#<the file's key>. Browsers never send what is after the #, so the
- * server finds the file and can't read it. Revoking makes it forget the token.
+ * Public links to files and locations. The address is /s/<token>#<key>. Browsers never send what is after the #, so the
+ * server finds it and can't read it. Revoking makes it forget the token.
  */
 export interface Share {
   token: string;
+  /** Empty when the link leads to a note, which is a location. */
   file_id: string;
   message_id: string;
   created_at: number;
 }
 
 export const listShares = () => api<Share[]>("GET", "/api/shares");
-export const revokeShare = (fileId: string) => api("DELETE", `/api/files/${fileId}/share`);
+export const pathOf = (s: Pick<Share, "file_id" | "message_id">) => (s.file_id ? `/api/files/${s.file_id}/share` : `/api/messages/${s.message_id}/share`);
+export const revokeShare = (s: Pick<Share, "file_id" | "message_id">) => api("DELETE", pathOf(s));
 
-export const shareLink = (f: FileInfo, token: string) => `${server.url || location.origin}/s/${token}#${f.key}`;
+export type Shareable = FileInfo | Message;
+const isFile = (x: Shareable): x is FileInfo => "key" in x;
+const keyFor = (x: Shareable) => (isFile(x) ? x.key : shareKey(key, x.id));
+export const idsOf = (x: Shareable) => (isFile(x) ? { file_id: x.id, message_id: "" } : { file_id: "", message_id: x.id });
 
-/** What the file is gets encrypted like a note, only with the file's own key. */
-export const createShare = async (f: FileInfo) =>
-  (await api<{ token: string }>("PUT", `/api/files/${f.id}/share`, { data: new Notes(f.key).seal("share", { body: "", files: [f] }) })).token;
+export const shareLink = (x: Shareable, token: string) => `${server.url || location.origin}/s/${token}#${keyFor(x)}`;
+
+/** What it leads to is encrypted like a note, only with the key in the link. */
+export async function createShare(x: Shareable) {
+  const place = isFile(x) ? null : parsePlace(x.body);
+  const content = isFile(x) ? { body: "", files: [x] } : { body: x.body, files: [] };
+  const body = { data: new Notes(keyFor(x)).seal("share", content), ...(place?.live && { until: place.live }) };
+  try {
+    return (await api<{ token: string }>("PUT", pathOf(idsOf(x)), body)).token;
+  } catch (e) {
+    if (place && e instanceof ApiError && e.status === 405) throw new ApiError(405, "Your server is too old for links to locations. Update it first.");
+    throw e;
+  }
+}
 
 /** For whoever got the link. Throws something else than ApiError and TypeError when the key is wrong. */
-export async function openShare(token: string, key: string): Promise<{ file: FileInfo; data: string; report?: string }> {
+export async function openShare(token: string, key: string): Promise<{ file?: FileInfo; body: string; data: string; report?: string }> {
   // The cloud also says where to write about illegal files.
   const { data, report } = await api<{ data: string; report?: string }>("GET", `/api/shares/${token}`);
-  return { file: { ...new Notes(key).open("share", data).files[0], key }, data, report };
+  const { body, files } = new Notes(key).open("share", data);
+  return { file: files[0] && { ...files[0], key }, body, data, report };
+}
+
+/** Null for anything that isn't newer, so a server can't show an old place again. */
+export function openPosition(notes: Notes, data: string, before?: Place | null): Place | null {
+  try {
+    const p = parsePlace(notes.open("live", data).trim());
+    return p?.live && p.at! > (before?.at ?? 0) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
+/** The positions behind a link, for as long as the page is open. The device only sends them while it is. */
+export function followShare(token: string, got: (data: string) => void, over: () => void) {
+  let connection: WebSocket | EventSource;
+  let [timer, again, closed] = [0, 0, false];
+  const heard = ({ data }: MessageEvent) => {
+    const m = JSON.parse(data);
+    if (m.live) got(m.live);
+    if (m.over) (stop(), over());
+  };
+  const lost = () => {
+    connection.close();
+    clearInterval(timer);
+    if (closed) return;
+    // The connection doesn't say why it ended, but any other request does.
+    again = window.setTimeout(() => api("GET", `/api/shares/${token}`).then(connect, (e) => (e instanceof ApiError && e.status === 404 ? (stop(), over()) : lost())), 5000);
+  };
+  function connect() {
+    if (closed) return;
+    const path = `/api/shares/${token}/live`;
+    if (location.origin === CLOUD) {
+      const ws = (connection = new WebSocket(location.origin.replace(/^http/, "ws") + path));
+      timer = window.setInterval(() => ws.readyState === ws.OPEN && ws.send("watch"), 30_000);
+      ws.onclose = lost;
+    } else {
+      const events = (connection = new EventSource(path));
+      events.onerror = () => events.readyState === events.CLOSED && lost(); // otherwise it connects again by itself
+    }
+    connection.onmessage = heard;
+  }
+  function stop() {
+    closed = true;
+    clearInterval(timer);
+    clearTimeout(again);
+    connection.close();
+  }
+  connect();
+  return stop;
 }

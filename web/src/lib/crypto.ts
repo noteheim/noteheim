@@ -87,6 +87,12 @@ export const unwrapKey = (wrap: Uint8Array, wrapped: string) => bytesToHex(unsea
 /** For notes from version 0.1, which the server encrypts itself. It gets this key and never the account's. */
 export const oldNotesKey = (key: string) => bytesToHex(sub(hexToBytes(key), "old notes"));
 
+/**
+ * What a public link to a note is encrypted with, and the positions of a live location. Every device of the account can
+ * make it from the note's id. Other people get it after the # in the link, and it opens nothing else.
+ */
+export const shareKey = (key: string, id: string) => bytesToHex(sub(hexToBytes(key), `share\n${id}`));
+
 /* ---------- Notes ---------- */
 
 export class Notes {

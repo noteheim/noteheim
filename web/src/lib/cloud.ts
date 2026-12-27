@@ -29,6 +29,8 @@ export interface Plans {
   notes: { title: string; text: string }[];
   small: string;
   links: string;
+  /** Why to have one for a live location of 8 hours. */
+  live?: string;
   /** Shown instead of the buttons while plans can't be bought. */
   soon?: string;
 }

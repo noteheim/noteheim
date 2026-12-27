@@ -24,16 +24,16 @@
     "homepage": "https://github.com/noteheim/noteheim",
     "icon": ["icons/32x32.png", "icons/128x128.png", "icons/128x128@2x.png", "icons/icon.icns", "icons/Assets.car", "icons/icon.ico"],
     "windows": { "nsis": { "installMode": "currentUser", "installerHooks": "installer.nsh" } },
-    "macOS": { "minimumSystemVersion": "13.3", "signingIdentity": "-" },
+    "macOS": { "minimumSystemVersion": "13.3", "signingIdentity": "-", "entitlements": "Entitlements.plist" },
     "linux": {
       "deb": {
-        "recommends": ["gstreamer1.0-plugins-good", "gstreamer1.0-libav"],
+        "recommends": ["gstreamer1.0-plugins-good", "gstreamer1.0-plugins-bad", "gstreamer1.0-libav", "geoclue-2.0"],
         "files": { "/usr/share/keyrings/noteheim.asc": "packages/noteheim.asc", "/usr/share/noteheim/noteheim.sources": "packages/noteheim.sources" },
         "postInstallScript": "packages/add.sh",
         "postRemoveScript": "packages/remove.sh"
       },
       "rpm": {
-        "recommends": ["gstreamer1-plugins-good", "gstreamer1-plugin-libav"],
+        "recommends": ["gstreamer1-plugins-good", "gstreamer1-plugins-bad-free", "gstreamer1-plugin-libav", "geoclue2"],
         "files": { "/usr/share/keyrings/noteheim.asc": "packages/noteheim.asc", "/usr/share/noteheim/noteheim.repo": "packages/noteheim.repo" },
         "postInstallScript": "packages/add.sh",
         "postRemoveScript": "packages/remove.sh"

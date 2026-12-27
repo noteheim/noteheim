@@ -2,9 +2,14 @@
   import type { Snippet } from "svelte";
   import { ApiError, CLOUD, SITE } from "../lib/api";
   import { blur, formatSize, loadFile } from "../lib/media";
-  import { openShare } from "../lib/share";
+  import { isLive, parsePlace, type Place as At } from "../lib/geo";
+  import { Notes } from "../lib/crypto";
+  import { followShare, openPosition, openShare } from "../lib/share";
   import type { FileInfo } from "../lib/types";
+  import { measure } from "../lib/wave";
+  import Audio from "./Audio.svelte";
   import Icon from "./Icon.svelte";
+  import Place from "./Place.svelte";
 
   /** The page behind a public link. Whoever opens it has no account and nothing of theirs is stored. */
   let { token }: { token: string } = $props();
@@ -22,6 +27,7 @@
   }
 
   let f = $state.raw<FileInfo | null>(null);
+  let place = $state.raw<At | null>(null);
   /** What the server has instead of the name. */
   let sealed = $state("");
   let report = $state("");
@@ -38,7 +44,7 @@
   /** Its place is there before the file is. */
   const preview = $derived(!!f && !!kind && !broken && (!!url || f.size <= PREVIEW_LIMIT));
   const sized = $derived(preview && f?.width && f.height ? `aspect-ratio: ${f.width} / ${f.height}; --ratio: ${f.width / f.height}; --width: ${f.width}px` : "");
-  const gone = "This link doesn't work. It was revoked, or the file was deleted.";
+  const gone = "This link doesn't work. It was revoked or has ended, or what it led to was deleted.";
 
   async function open() {
     error = "";
@@ -46,7 +52,9 @@
     if (!/^[0-9a-f]{64}$/.test(key)) return void (error = "This link is not complete. Copy all of it, or ask for it again.");
     try {
       const shared = await openShare(token, key);
-      f = shared.file;
+      f = shared.file ?? null;
+      place = parsePlace(shared.body);
+      if (!f && !place) throw new Error("not a file and not a place");
       sealed = shared.data;
       report = shared.report ?? "";
     } catch (e) {
@@ -56,10 +64,28 @@
       error = unreachable ? "The server can't be reached." : e instanceof ApiError ? gone : "This link is not complete. Copy all of it, or ask for it again.";
       return;
     }
-    document.title = f.name;
-    if (kind && f.size <= PREVIEW_LIMIT) void load().catch(() => {});
+    document.title = f?.name ?? (place!.live ? "Live location" : "Location");
+    if (place?.live) follow(new Notes(key));
+    if (f && kind && f.size <= PREVIEW_LIMIT) void load().catch(() => {});
   }
   void open();
+
+  const over = () => ((place = null), (retry = false), (error = "The live location has ended."));
+  /** Only while the page is on the screen, because the device sends its position for as long as somebody looks. */
+  function follow(notes: Notes) {
+    let stop: (() => void) | undefined;
+    const update = () => {
+      stop?.();
+      if (!place) return;
+      stop = document.hidden ? undefined : followShare(token, (data) => {
+        place = openPosition(notes, data, place) ?? place;
+        if (place && !isLive(place)) (stop?.(), over());
+      }, over);
+    };
+    document.addEventListener("visibilitychange", update);
+    setInterval(() => place && !isLive(place) && (stop?.(), over()), 5000);
+    update();
+  }
 
   let loading: Promise<string> | undefined;
   /** The preview and the button use the same download. */
@@ -68,7 +94,9 @@
       failed = "";
       part = 0;
       try {
-        return (url = URL.createObjectURL(await loadFile(f!, (p) => (part = p), `/api/shares/${token}/file`)));
+        const file = await loadFile(f!, (p) => (part = p), `/api/shares/${token}/file`);
+        if (kind === "audio" && !f!.waveform && file.size <= PREVIEW_LIMIT) void measure(file).then((found) => (f = { ...f!, ...found }));
+        return (url = URL.createObjectURL(file));
       } catch (e) {
         loading = undefined;
         failed = e instanceof ApiError && e.status === 404 ? gone : "The file couldn't be downloaded. Try again.";
@@ -110,14 +138,19 @@
           {@render frame(video)}
         {/if}
         <div class="file">
+          {#if preview && kind === "audio" && url}
+            <div class="sound"><Audio file={f} src={url} note={formatSize(f.size)}><h1>{f.name}</h1></Audio></div>
+          {:else}
           {#if !preview || kind === "audio"}<span class="badge" aria-hidden="true">{f.name.split(".").at(-1)!.slice(0, 4).toLowerCase()}</span>{/if}
           <div class="meta"><h1>{f.name}</h1><p>{formatSize(f.size)}</p></div>
+          {/if}
           <button class="primary" onclick={save} disabled={part !== null}>
             <Icon name="download" size={20} />{part === null ? "Download" : `Downloading ${Math.floor(part * 100)}%`}
           </button>
         </div>
-        {#if preview && kind === "audio" && url}<audio src={url} controls onerror={() => (broken = true)}></audio>{/if}
         {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
+      {:else if place}
+        <div class="place"><Place {place} always waiting={!!place.live} /></div>
       {:else if error}
         <p class="error" role="alert">{error}</p>
         {#if retry}<button class="primary" onclick={open}>Try again</button>{/if}
@@ -125,7 +158,7 @@
         <p>Loading…</p>
       {/if}
     </div>
-    {#if report}<a class="under" href="mailto:{report}?subject=Report%20a%20file&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about this file, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this file</a>{/if}
+    {#if report}<a class="under" href="mailto:{report}?subject=Report%20a%20public%20link&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about it, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this {place ? "location" : "file"}</a>{/if}
   </section>
   {#if cloud}
     <section class="pitch">
@@ -142,11 +175,11 @@
     {#if sealed}
       <section class="ours">
         <div>
-          <h2>You can open this file. We can't.</h2>
+          <h2>You can open this {place ? "location" : "file"}. We can't.</h2>
           <p>The key is in your link, after the #. Browsers never send that part to a server, so we don't have it.</p>
         </div>
         <div>
-          <h3>The name of the file on our server</h3>
+          <h3>The {place ? "location" : "name of the file"} on our server</h3>
           <p class="sealed">{sealed.slice(0, 180)}</p>
         </div>
       </section>
@@ -183,13 +216,16 @@
   /* The blur stays only next to a narrow picture and not behind a transparent one. */
   .sized :is(img, video) { width: 100%; height: 100%; max-height: none; object-fit: contain; background: var(--note); }
   .file { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 14px; padding: 14px 16px; }
+  .place { width: min(460px, 100vw - 40px); }
+  .place :global(.map) { height: min(46dvh, 380px); }
+  .place :global(.about) { padding: 12px 16px; }
   .badge { flex: none; width: 54px; height: 54px; display: grid; place-items: center; border-radius: 12px; background: var(--marigold); color: var(--on-marigold); font-size: 15px; font-weight: 650; }
   .media .file { width: 0; min-width: 100%; }
   .meta { flex: 1 1 150px; min-width: 0; }
   h1 { font-size: 18px; line-height: 1.3; font-weight: 650; }
   .meta p { font-size: 14px; }
   .file .primary { display: flex; align-items: center; justify-content: center; gap: 8px; font-variant-numeric: tabular-nums; }
-  audio { display: block; width: calc(100% - 32px); margin: 0 16px 16px; }
+  .sound { flex: 1 1 220px; min-width: 0; }
   .under { font-size: 14px; color: var(--quiet); }
   .friendly { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 0 20px max(24px, env(safe-area-inset-bottom)); background: var(--bar); color: var(--quiet); font-size: 16px; line-height: 1.5; text-decoration: none; }
   .friendly .icon { flex: none; margin-top: 24px; }

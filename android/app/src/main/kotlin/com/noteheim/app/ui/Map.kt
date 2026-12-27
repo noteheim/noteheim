@@ -1,0 +1,287 @@
+package com.noteheim.app.ui
+
+import android.content.Context
+import android.content.Intent
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
+import android.net.Uri
+import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onVisibilityChanged
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
+import com.noteheim.app.LOOK
+import com.noteheim.app.Live
+import com.noteheim.app.Message
+import com.noteheim.app.Place
+import com.noteheim.app.Repo
+import com.noteheim.app.Tiles
+import com.noteheim.app.geoLink
+import com.noteheim.app.isLive
+import com.noteheim.app.mapsLink
+import com.noteheim.app.metres
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
+import java.text.DateFormat
+import java.util.Date
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.asinh
+import kotlin.math.cos
+import kotlin.math.floor
+import kotlin.math.log2
+import kotlin.math.pow
+import kotlin.math.tan
+
+/** Whether maps are loaded without a tap on this phone. */
+object Maps {
+    var always by mutableStateOf(true)
+        private set
+
+    private fun prefs(context: Context) = context.getSharedPreferences("maps", Context.MODE_PRIVATE)
+    fun load(context: Context) {
+        always = prefs(context).getBoolean("always", true)
+    }
+
+    fun set(context: Context, on: Boolean) {
+        always = on
+        prefs(context).edit().putBoolean("always", on).apply()
+    }
+}
+
+/** Metres in one dp at the equator, when the whole world is one tile. */
+private const val GROUND = 40_075_017.0 / Tiles.SIZE
+
+/** A part of the map, and where it is from the place itself. */
+data class Tile(val z: Int, val x: Int, val y: Int, val left: Float, val top: Float)
+
+/** Close enough to see the streets, and far enough to see all of where it can be. */
+fun zoom(p: Place) = floor(log2(GROUND * cos(p.lat * PI / 180) * 70 / maxOf(1.0, p.acc ?: 0.0))).toInt().coerceIn(0, 13)
+
+fun tiles(p: Place, width: Float, height: Float): List<Tile> {
+    val z = zoom(p)
+    val n = 1 shl z
+    // Web Mercator ends at 85 degrees.
+    val y = (1 - asinh(tan(p.lat.coerceIn(-85.0, 85.0) * PI / 180)) / PI) / 2 * n
+    val x = (p.lon + 180) / 360 * n
+    val (w, h) = width / 2.0 / Tiles.SIZE to height / 2.0 / Tiles.SIZE
+    return (floor(x - w).toInt()..floor(x + w).toInt()).flatMap { i ->
+        (maxOf(0, floor(y - h).toInt())..minOf(n - 1, floor(y + h).toInt())).map { j -> Tile(z, i.mod(n), j, ((i - x) * Tiles.SIZE).toFloat(), ((j - y) * Tiles.SIZE).toFloat()) }
+    }
+}
+
+/** For the drawn town: the colors turned around but not the hues, like the filter in web/src/ui/Map.svelte. */
+private val night = ColorFilter.colorMatrix(
+    ColorMatrix(
+        floatArrayOf(
+            .454f, -1.131f, -.114f, 0f, 219.6f,
+            -.337f, -.340f, -.114f, 0f, 219.6f,
+            -.337f, -1.131f, .677f, 0f, 219.6f,
+            0f, 0f, 0f, 1f, 0f,
+        ),
+    ),
+)
+private val CREDITS = listOf("OpenMapTiles" to "https://www.openmaptiles.org/", "OpenStreetMap" to "https://www.openstreetmap.org/copyright")
+private val pin by lazy { PathParser().parsePathString("M17 40C8 29 2 23 2 16a15 15 0 0 1 30 0c0 7-6 13-15 24z").toPath() }
+
+/** A part of the drawn town that stands in for a map. Only this part is read, and only while it's on the screen. */
+@Suppress("DEPRECATION") // the one without the second parameter needs Android 12
+private fun town(context: Context, p: Place, width: Int, height: Int) = context.assets.open("map.webp").use { file ->
+    val all = BitmapRegionDecoder.newInstance(file, false)!!
+    // Other places have other parts.
+    fun from(n: Double, room: Int) = (abs(n) * 10_000).toInt() % 101 * maxOf(0, room) / 100
+    val (x, y) = from(p.lon, all.width - width) to from(p.lat, all.height - height)
+    all.decodeRegion(Rect(x, y, x + width, y + height), null).asImageBitmap().also { all.recycle() }
+}
+
+/** A map of what is around a place. [press] is what a touch does, once the map is there. */
+@Composable
+fun PlaceMap(p: Place, press: Modifier) {
+    val c = LocalPalette.current
+    val context = LocalContext.current
+    val uri = LocalUriHandler.current
+    val dark = c.bar.luminance() < .5f
+    var wanted by rememberSaveable { mutableStateOf(false) }
+    BoxWithConstraints(Modifier.fillMaxWidth().height(180.dp).clipToBounds().background(if (dark) Color(0xFF23292C) else Color(0xFFEFEBE2))) {
+        if (!Maps.always && !wanted) {
+            // Two of its pixels for every dp. It stays the same while a live location moves.
+            val (width, height) = (maxWidth.value * 2).toInt() to (maxHeight.value * 2).toInt()
+            val part by produceState<ImageBitmap?>(null, width) { value = withContext(Dispatchers.IO) { town(context, p, width, height) } }
+            Box(Modifier.fillMaxSize().clickable { wanted = true }, Alignment.Center) {
+                part?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = night.takeIf { dark }) }
+                Row(Modifier.shadow(2.dp, CircleShape).background(c.bar, CircleShape).padding(start = 12.dp, top = 8.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Icon(Icons.pin.value, null, Modifier.size(20.dp), c.ink)
+                    Text("Show map", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
+            }
+            return@BoxWithConstraints
+        }
+        val (width, height) = maxWidth to maxHeight
+        Box(Modifier.fillMaxSize().then(press).semantics { contentDescription = "Map" }) {
+            val loaded = remember { mutableMapOf<Triple<Int, Int, Int>, Map<String, List<Tiles.Shape>>>() }
+            val density = LocalDensity.current.density
+            // While a live location moves, the last picture stays until there is a new one.
+            val picture by produceState<ImageBitmap?>(null, p, width, dark) {
+                value = withContext(Dispatchers.IO) {
+                    val found = tiles(p, width.value, height.value).mapNotNull { t ->
+                        val key = Triple(t.z, t.x, t.y)
+                        val layers = loaded[key] ?: Tiles.load(context, t.z, t.x, t.y)?.also { loaded[key] = it }
+                        layers?.let { Tiles.Placed(it, t.left + width.value / 2, t.top + height.value / 2) }
+                    }
+                    if (found.isEmpty()) null else Tiles.draw(found, width.value, height.value, density, 2f.pow((zoom(p) - 13) * .6f), dark).asImageBitmap()
+                } ?: value
+            }
+            picture?.let { Image(it, null, Modifier.fillMaxSize()) }
+            Canvas(Modifier.fillMaxSize()) {
+                val dp = 1.dp.toPx()
+                val radius = ((p.acc ?: 0.0) * (1 shl zoom(p)) / (GROUND * cos(p.lat * PI / 180))).toFloat().dp.toPx()
+                if (radius > 12.dp.toPx()) {
+                    drawCircle(Marigold.copy(alpha = .2f), radius)
+                    drawCircle(Color(0x8C7D5000), radius, style = Stroke(1.5.dp.toPx()))
+                }
+                withTransform({
+                    translate(center.x, center.y)
+                    scale(dp, dp, Offset.Zero)
+                    translate(-17f, -40f)
+                }) {
+                    drawPath(pin, Marigold)
+                    drawPath(pin, OnMarigold, style = Stroke(2.5f))
+                    drawCircle(OnMarigold, 5.5f, Offset(17f, 16f))
+                }
+            }
+        }
+        Text(
+            buildAnnotatedString {
+                CREDITS.forEach { (name, url) -> append(if (length == 0) "© " else " © "); withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(c.ink)))) { append(name) } }
+            },
+            Modifier.align(Alignment.BottomEnd).background(if (dark) Color(0xCC1C2326) else Color(0xCCFFFFFF), RoundedCornerShape(topStart = 6.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
+            c.ink, fontSize = 11.sp, lineHeight = 16.sp,
+        )
+    }
+}
+
+/** What a note that is a location shows instead of its text. */
+@Composable
+fun PlaceCard(m: Message, selecting: Boolean, tap: () -> Unit, long: () -> Unit) {
+    val c = LocalPalette.current
+    val context = LocalContext.current
+    val uri = LocalUriHandler.current
+    val here by Live.here.collectAsState()
+    val newest by Live.newest.collectAsState()
+    val online by Repo.online.collectAsState()
+    val p = remember(m.body, here, newest) { Live.current(m, here, newest) } ?: return
+    var now by remember(p.live) { mutableLongStateOf(System.currentTimeMillis()) }
+    val live = isLive(p, now)
+    LaunchedEffect(p.live, live) {
+        while (live) {
+            delay(5000)
+            now = System.currentTimeMillis()
+        }
+    }
+
+    // The phone or computer that is there only sends its position while somebody says that they look.
+    val looking = live && online && !Repo.local && here?.id != m.id
+    var seen by remember { mutableStateOf(false) }
+    val screen = LocalLifecycleOwner.current
+    LaunchedEffect(looking && seen) {
+        if (looking && seen) screen.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                Live.look(m.id)
+                delay(LOOK)
+            }
+        }
+    }
+
+    fun open() {
+        if (selecting) return tap()
+        runCatching { context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(geoLink(p)))) }.onFailure { uri.openUri(mapsLink(p)) }
+    }
+    Column(Modifier.onVisibilityChanged { seen = it }) {
+        PlaceMap(p, Modifier.combinedClickable(onClickLabel = "Open in maps", onLongClick = long, onClick = ::open))
+        Row(Modifier.fillMaxWidth().padding(start = 11.dp, top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                @Composable
+                fun Detail(text: String) = Text(text, color = c.quietOnNote, fontSize = 13.sp, lineHeight = 18.sp)
+                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    if (live) Box(Modifier.size(9.dp).background(Color(0xFF2F9E44), CircleShape))
+                    Text(if (p.live != null) "Live location" else "Location", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                }
+                if (live) {
+                    Detail("${left(p.live!! - now)} left")
+                    Detail(if (looking && now - p.at > 45_000) "Waiting for the device…" else "Updated ${seen(p.at)}")
+                } else if (p.live != null) Detail("Ended ${clock(p.live)}")
+                else if (p.acc != null) Detail("Accurate to about ${metres(p.acc)}")
+            }
+            if (live) TextButton({ if (selecting) tap() else Live.stop(m.id) }) { Text("Stop", color = c.danger, fontSize = 15.sp) }
+            TextButton(::open) { Text("Open in maps", color = c.link, fontSize = 15.sp) }
+        }
+    }
+}
+
+private fun left(ms: Long): String {
+    val minutes = (ms + 59_999) / 60_000
+    return if (minutes < 60) "$minutes min" else "${minutes / 60} h${if (minutes % 60 > 0) " ${minutes % 60} min" else ""}"
+}
+
+@Composable
+private fun clock(at: Long) = remember(at) {
+    if (android.text.format.DateUtils.isToday(at)) DateFormat.getTimeInstance(DateFormat.SHORT).format(Date(at)) else DateFormat.getDateTimeInstance(DateFormat.MEDIUM, DateFormat.SHORT).format(Date(at))
+}

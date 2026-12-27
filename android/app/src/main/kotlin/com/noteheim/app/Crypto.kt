@@ -82,6 +82,8 @@ suspend fun legacyHash(password: String, salt: String) = argon2(password, salt.h
 
 fun wrapKey(wrap: ByteArray, key: String) = seal(wrap, key.hexToByteArray(), "key")
 fun unwrapKey(wrap: ByteArray, wrapped: String) = unseal(wrap, wrapped, "key")?.toHexString()
+/** For a public link to a note, and for the positions of a live location. It opens nothing else. */
+fun shareKey(key: String, id: String) = sub(key.hexToByteArray(), "share\n$id").toHexString()
 fun oldNotesKey(key: String) = sub(key.hexToByteArray(), "old notes").toHexString()
 
 /* ---------- Notes ---------- */
@@ -93,6 +95,14 @@ class Notes(key: String) {
     fun seal(id: String, content: Content) = seal(key, json.encodeToString(content).toByteArray(), id)
     fun open(id: String, data: String): Content? =
         (unseal(key, data, id) ?: unseal(old, data, id))?.let { runCatching { json.decodeFromString<Content>(it.decodeToString()) }.getOrNull() }
+
+    /** They all have the same length, otherwise it would tell something about the place. */
+    fun sealPosition(p: Place) = seal(key, json.encodeToString(formatPlace(p).padEnd(120)).toByteArray(), "live")
+
+    /** Null for anything that isn't newer, so a server can't show an old place again. */
+    fun openPosition(data: String, before: Place?): Place? =
+        unseal(key, data, "live")?.let { runCatching { json.decodeFromString<String>(it.decodeToString()) }.getOrNull() }
+            ?.let { parsePlace(it.trim()) }?.takeIf { it.live != null && it.at > (before?.at ?: 0) }
 }
 
 /* ---------- Files ---------- */

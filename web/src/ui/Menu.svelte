@@ -1,11 +1,15 @@
 <script lang="ts">
   import { isVideo, isVisual } from "../lib/media";
   import { canOpen, copy, copyImage, open, save } from "../lib/platform";
+  import { coordinates, isLive, mapsLink } from "../lib/geo";
+  import { current, stopLive } from "../lib/live.svelte";
+  import { speech, startTranscript, stopTranscript } from "../lib/speech.svelte";
+  import type { Shareable } from "../lib/share";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/sync";
   import type { FileInfo, Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
-  import Icon, { type IconName } from "./Icon.svelte";
+  import Popup, { type Item } from "./Popup.svelte";
 
   let { message, file, x, y }: { message: Message; file?: FileInfo; x: number; y: number } = $props();
 
@@ -15,66 +19,37 @@
     const target = file ?? (m.files.length === 1 ? m.files[0] : undefined);
     const sent = !store.pending(m.id);
     const link = /https?:\/\/[^\s<>"]+/.exec(m.body)?.[0];
-    const list: [IconName, string, () => unknown, boolean?][] = [];
-    if (m.body) list.push(["copy", link === m.body ? "Copy link" : "Copy text", async () => (await copy(m.body), ui.say("Copied"))]);
-    if (link && link !== m.body) list.push(["copy", "Copy link", async () => (await copy(link), ui.say("Copied"))]);
+    const list: Item[] = [];
+    const place = current(m);
+    const say = async (s: string) => (await copy(s), ui.say("Copied"));
+    const share = (x: Shareable) => list.push(["link", "Public link", () => (store.me?.plan === "free" ? (ui.plans = "links") : (ui.sharing = x))]);
+    if (place) {
+      if (isLive(place)) list.push(["stop", "Stop sharing", () => stopLive(m.id, m.body)]);
+      list.push(["copy", "Copy coordinates", () => say(coordinates(place))], ["pin", "Copy maps link", () => say(mapsLink(place))]);
+    } else if (m.body) list.push(["copy", link === m.body ? "Copy link" : "Copy text", () => say(m.body)]);
+    if (link && link !== m.body) list.push(["copy", "Copy link", () => say(link)]);
     const there = sent && target && !store.removed.has(target.id);
     if (there) {
       if (isVisual(target) && !isVideo(target) && navigator.clipboard && "ClipboardItem" in window)
         list.push(["copy", "Copy image", () => copyImage(target).then(() => ui.say("Copied"), () => ui.say("This image can't be copied. Save it instead."))]);
       if (canOpen(target) && !isVisual(target)) list.push(["file", "Open", () => open(target)]);
       list.push(["download", "Save file", () => save(target)]);
-      if (!store.local) list.push(["link", "Public link", () => (store.me?.plan === "free" ? (ui.plans = "links") : (ui.sharing = target))]);
+      if (speech.working[m.id] !== undefined) list.push(["stop", "Stop transcribing", () => stopTranscript(m.id)]);
+      // A bigger one is hours long, and all of the sound has to fit into the memory.
+      else if (!m.body && target.mime.startsWith("audio/") && target.size < 100e6)
+        list.push(["text", "Transcribe", () => (speech.langs.length ? startTranscript(m.id, target) : (ui.settings = "speech"))]);
+      if (!store.local) share(target);
     }
+    if (sent && place && (!place.live || isLive(place)) && !store.local) share(m);
     if (sent && m.files.length > 1) list.push(["download", `Save all ${m.files.length} files`, async () => {
       for (const f of m.files) (await save(f), await new Promise((r) => setTimeout(r, 300))); // browsers drop downloads started together
     }]);
-    if (m.body || m.files.length) list.push(["edit", m.body ? "Edit" : "Add a caption", () => (ui.editing = m)]);
+    if (!place && (m.body || m.files.length)) list.push(["edit", m.body ? "Edit" : "Add a caption", () => (ui.editing = m)]);
     list.push(["bell", m.remind_at && m.remind_at > Date.now() ? "Change reminder" : "Remind me", () => (ui.reminding = m)]);
     list.push(["select", "Select", () => ui.toggle(m.id)]);
     list.push(["trash", "Delete", async () => (await ui.ask(`Delete this message${store.local ? "" : " on all your devices"}?`, "Delete")) && remove(m.id), true]);
     return list;
   });
-
-  const close = () => (ui.menu = null);
-
-  /** Opens next to the pointer, moved as needed to stay on the screen. */
-  function place(el: HTMLElement) {
-    const { offsetWidth: width, offsetHeight: height } = el;
-    const left = Math.max(8, Math.min(x, innerWidth - width - 8));
-    const top = Math.max(8, y + height > innerHeight - 8 ? y - height : y);
-    el.style.left = `${left}px`;
-    el.style.top = `${top}px`;
-    el.style.transformOrigin = `${x - left}px ${y - top}px`; // it grows out of the pointer
-    const before = document.activeElement as HTMLElement | null;
-    el.querySelector("button")!.focus({ focusVisible: false } as FocusOptions);
-    return () => before?.isConnected && before.focus();
-  }
-
-  function onkeydown(e: KeyboardEvent) {
-    if (e.key === "Escape" || e.key === "Tab") return (e.preventDefault(), e.stopPropagation(), close());
-    const step = { ArrowDown: 1, ArrowUp: -1 }[e.key];
-    if (!step) return;
-    e.preventDefault();
-    const all = [...(e.currentTarget as HTMLElement).querySelectorAll("button")];
-    all.at((all.indexOf(document.activeElement as HTMLButtonElement) + step) % all.length)!.focus();
-  }
 </script>
 
-<!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onpointerdown={(e) => e.target === e.currentTarget && (e.preventDefault(), close())} oncontextmenu={(e) => (e.preventDefault(), close())}>
-  <div class="menu" role="menu" tabindex="-1" {onkeydown} {@attach place}>
-    {#each items as [icon, text, run, danger]}
-      <button role="menuitem" class={{ danger }} onclick={() => (close(), run())}><Icon name={icon} size={20} />{text}</button>
-    {/each}
-  </div>
-</div>
-
-<style>
-  .backdrop { position: fixed; inset: 0; z-index: 10; }
-  .menu { position: absolute; min-width: 190px; padding: 6px; border-radius: 12px; background: var(--bar); box-shadow: 0 4px 24px rgb(0 0 0 / 0.28); animation: pop 0.12s ease-out; }
-  button { width: 100%; min-height: 40px; display: flex; align-items: center; gap: 12px; padding: 0 12px; border-radius: 8px; text-align: left; font-size: 15px; }
-  button:hover, button:active, button:focus-visible { background: var(--field); outline: none; }
-  .danger { color: var(--danger); }
-  @media (pointer: coarse) { button { min-height: 46px; font-size: 16px; } }
-</style>
+<Popup {items} {x} {y} close={() => (ui.menu = null)} />

@@ -8,6 +8,8 @@ export interface FileInfo {
   duration: number | null;
   thumbhash: string | null;
   has_thumb: boolean;
+  /** Of a sound: how loud it is from start to end, 48 bytes in Base64. */
+  waveform?: string;
   /** Decrypts the file and its thumbnail. */
   key: string;
 }
@@ -52,6 +54,8 @@ export interface Op {
   body: string;
   files: FileInfo[];
   remind_at?: number | null;
+  /** Written by the app and not by a person: a transcript, or the end of a live location. It isn't marked as edited, and never replaces what somebody wrote. */
+  quiet?: true;
   /** Text never waits behind a large upload: each lane is sent in order, independently. */
   lane: "text" | "upload";
   created_at: number;
