@@ -1,3 +1,5 @@
+import { readdirSync, readFileSync } from "node:fs";
+import { gunzipSync } from "node:zlib";
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { type Server, test } from "./server";
 import { vary } from "../src/lib/wave";
@@ -173,6 +175,23 @@ test("a quiet sound has a waveform as high as a loud one", async ({ server, brow
   const [loud, quiet] = await Promise.all([1, 2].map((i) => heights(bubbles(page).nth(i))));
   for (const i of [2, 25, 45]) expect(Math.abs(loud[i] - quiet[i])).toBeLessThan(0.5);
   expect(quiet[25]).toBeCloseTo(12, 0);
+});
+
+/** 20 minutes each, silent apart from a tone between 9:50 and 10:40. Too long to be decoded as a whole. */
+test("a long sound has a waveform in every format", async ({ server, browser }) => {
+  const page = await server.device(browser);
+  const folder = new URL("long/", import.meta.url);
+  for (const [i, file] of readdirSync(folder).entries()) {
+    const name = file.replace(".gz", "");
+    const mimeType = { m4a: "audio/mp4", mp3: "audio/mpeg" }[name.split(".")[1]] ?? `audio/${name.split(".")[1]}`;
+    await page.locator('input[type="file"]').setInputFiles({ name, mimeType, buffer: gunzipSync(readFileSync(new URL(file, folder))) });
+    await expect(page.locator("footer li")).toHaveCount(1);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(saved(page)).toHaveCount(i + 1);
+    const bars = await heights(bubbles(page).nth(i));
+    for (const loud of [24, 25]) expect(bars[loud], name).toBeGreaterThan(11);
+    for (const quiet of [2, 12, 22, 27, 38, 45]) expect(bars[quiet], name).toBeLessThan(2);
+  }
 });
 
 test("music doesn't look like a brick", () => {

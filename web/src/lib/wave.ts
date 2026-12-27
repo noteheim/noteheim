@@ -1,8 +1,9 @@
+import { cutter } from "./pieces";
 import type { FileInfo } from "./types";
 
 /* How loud a sound is from start to end. The same as in Wave.kt of the Android app. */
 const BARS = 48;
-/** Decoding needs a hundred times the size of the file. A longer sound is only heard in one place for every bar. */
+/** Decoding needs a hundred times the size of the file. In a longer sound only a second of every bar is heard. */
 const WHOLE = 15 * 60;
 
 /** Recorded here, and shown without the name and size of a file. */
@@ -50,12 +51,14 @@ function power(audio: AudioBuffer, from = 0, to = audio.length) {
 /** Fails if this browser can't decode it. */
 const decode = async (part: Blob) => new OfflineAudioContext(1, 1, 16000).decodeAudioData(await part.arrayBuffer());
 
-/** Without decoding it. Infinity if the file doesn't say. */
+/** Without decoding it. Infinity if nobody knows. */
 function length(file: Blob) {
   const url = URL.createObjectURL(file);
   const el = new Audio();
   return new Promise<number>((resolve, reject) => {
-    el.onloadedmetadata = () => resolve(el.duration);
+    // A recording often doesn't say how long it is. The browser finds out when it has to go to the end.
+    el.onloadedmetadata = () => (el.duration === Infinity ? ((el.currentTime = 1e9), setTimeout(resolve, 5000, Infinity)) : resolve(el.duration));
+    el.ondurationchange = () => Number.isFinite(el.duration) && resolve(el.duration);
     el.onerror = () => reject(new Error("can't decode"));
     setTimeout(() => reject(new Error("timeout")), 8000);
     el.preload = "metadata";
@@ -67,18 +70,20 @@ function length(file: Blob) {
 /** Nothing if this browser can't play it. */
 export async function measure(file: Blob): Promise<{ waveform?: string; duration?: number }> {
   try {
-    const duration = await length(file);
     const place = (i: number, all: number) => Math.floor((i * all) / BARS);
-    if (duration <= WHOLE || (duration === Infinity && file.size < 5e6)) {
+    const duration = await length(file);
+    // WebKit takes the length of the first part of a recording for all of it. Not even a studio has two megabytes a second.
+    const known = Number.isFinite(duration) && file.size / duration < 2e6;
+    if (known ? duration <= WHOLE : file.size < 5e6) {
       const audio = await decode(file);
       return { waveform: encode(heights(Array.from({ length: BARS }, (_, i) => power(audio, place(i, audio.length), place(i + 1, audio.length))))), duration: audio.duration };
     }
-    if (!Number.isFinite(duration)) return {};
-    // ponytail: works for MP3 and other sounds that can be decoded from anywhere. A long one in MP4 or Ogg stays flat until the Android app plays it.
-    const piece = Math.max(32e3, file.size / duration);
+    const cut = await cutter(file);
+    const some = 1e5 / file.size;
+    const second = 1 / (known ? duration : (await decode(await cut(0.5, some))).duration / some);
     const powers: number[] = [];
-    for (let i = 0; i < BARS; i++) powers.push(await decode(file.slice(place(i, file.size), place(i, file.size) + piece)).then(power, () => 0));
-    return { waveform: powers.some((p) => p) ? encode(heights(powers)) : undefined, duration };
+    for (let i = 0; i < BARS; i++) powers.push(await Promise.resolve(cut(i / BARS, second)).then(decode).then(power, () => 0));
+    return { waveform: powers.some((p) => p) ? encode(heights(powers)) : undefined, ...(known && { duration }) };
   } catch {
     return {};
   }
