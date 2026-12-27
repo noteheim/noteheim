@@ -15,7 +15,7 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
@@ -163,7 +163,7 @@ fun Audio(f: FileInfo, enabled: Boolean, note: String = "", first: () -> Unit = 
     val slider = remember(total) { SliderState(0f, 0, 0f..maxOf(total.toFloat(), .1f)) }
     SideEffect { slider.value = at.toFloat() }
     if (playing) LaunchedEffect(f.id) { while (true) withFrameMillis { Sound.follow() } }
-    Row(Modifier.width(300.dp).padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().widthIn(min = 300.dp).padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Box(Modifier.size(46.dp).clip(CircleShape).background(Marigold).clickable(enabled) {
             if (!mine) first()
             Sound.toggle(context, f)

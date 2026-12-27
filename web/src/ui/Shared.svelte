@@ -226,7 +226,6 @@
   .meta p { font-size: 14px; }
   .file .primary { display: flex; align-items: center; justify-content: center; gap: 8px; font-variant-numeric: tabular-nums; }
   .sound { flex: 1 1 220px; min-width: 0; }
-  .sound :global(.player) { width: 100%; }
   .under { font-size: 14px; color: var(--quiet); }
   .friendly { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 0 20px max(24px, env(safe-area-inset-bottom)); background: var(--bar); color: var(--quiet); font-size: 16px; line-height: 1.5; text-decoration: none; }
   .friendly .icon { flex: none; margin-top: 24px; }

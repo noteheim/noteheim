@@ -192,7 +192,7 @@
   code, pre { font: 14px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--note-code); border-radius: 5px; }
   code { padding: 1px 4px; }
   pre { margin: 4px 0; padding: 8px 10px; white-space: pre-wrap; }
-  .file { display: flex; align-items: center; width: 300px; max-width: 100%; }
+  .file { display: flex; align-items: center; width: 300px; min-width: 100%; max-width: 100%; }
   .file .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 0; text-align: left; }
   .badge { flex: none; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 10px; background: var(--marigold); color: var(--on-marigold); font-size: 13px; font-weight: 650; }
   .meta { min-width: 0; display: grid; }

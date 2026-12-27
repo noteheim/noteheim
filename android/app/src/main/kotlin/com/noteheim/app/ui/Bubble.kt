@@ -371,7 +371,7 @@ private fun FileName(f: FileInfo) =
 @Composable
 private fun FileCard(f: FileInfo, sent: Boolean, part: Float?, removed: Boolean, press: Modifier, save: () -> Unit) {
     val c = LocalPalette.current
-    Row(Modifier.width(300.dp).then(press).padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().widthIn(min = 300.dp).then(press).padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
         Box(Modifier.size(46.dp).clip(RoundedCornerShape(10.dp)).background(Marigold), Alignment.Center) {
             val label = if (part != null && part < 1) "${(part * 100).toInt()}%" else f.name.substringAfterLast('.').take(4).lowercase()
             Text(label, color = OnMarigold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)

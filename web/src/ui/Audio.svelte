@@ -101,7 +101,7 @@
 </div>
 
 <style>
-  .player { display: flex; align-items: center; gap: 10px; width: 300px; max-width: 100%; padding: 4px 0; }
+  .player { display: flex; align-items: center; gap: 10px; width: 300px; min-width: 100%; max-width: 100%; padding: 4px 0; }
   .play { flex: none; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 50%; background: var(--marigold); color: var(--on-marigold); transition: scale 0.12s; }
   .play:active { scale: 0.93; }
   .track { flex: 1; min-width: 0; }
