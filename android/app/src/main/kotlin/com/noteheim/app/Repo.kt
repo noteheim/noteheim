@@ -23,6 +23,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -152,6 +153,7 @@ object Repo {
     /** The app came to the front. Never trusts a connection from before: the phone may have slept or moved. */
     fun start() {
         scope.launch { Updates.check(context) }
+        if (me.value != null) scope.launch(Dispatchers.IO) { db.index() }
         if (local) {
             complete.value = true
             Lane.entries.forEach(::pump)
@@ -320,6 +322,7 @@ object Repo {
         if (batch.reset) {
             // The server's database is older than ours (restored from a backup). Unsent changes are kept.
             cursor = 0
+            arrived.clear()
             this.messages.value = emptyList()
             complete.value = false
             atStart = false
@@ -337,7 +340,49 @@ object Repo {
         }
     }
 
+    private val arrived = ArrayList<Message>()
+    private val sent = LinkedHashMap<Long, Op>()
+    private var showing: Job? = null
+    private val moving get() = outbox.value.any { it.moved }
+
+    /**
+     * While the notes of a phone move to its new account, the screen changes only once a second. Every change takes
+     * longer the more notes there are, so with 100,000 of them it would take hours to do it for each one.
+     */
+    private fun showSoon() {
+        if (showing == null) showing = scope.launch {
+            delay(1000)
+            showNow()
+        }
+    }
+
+    private fun showNow() {
+        val (messages, ops) = arrived.toList() to sent.values.toList()
+        forgetShowing()
+        display(messages)
+        if (ops.isNotEmpty()) dequeue(ops, keepFiles = local)
+    }
+
+    private fun forgetShowing() {
+        showing?.cancel()
+        showing = null
+        arrived.clear()
+        sent.clear()
+    }
+
+    private fun done(op: Op) {
+        if (!moving) return dequeue(listOf(op), keepFiles = local)
+        sent[op.n] = op
+        showSoon()
+    }
+
     private fun show(incoming: List<Message>) {
+        if (!moving) return display(incoming)
+        arrived += incoming
+        showSoon()
+    }
+
+    private fun display(incoming: List<Message>) {
         if (incoming.isEmpty()) return
         val oldest = if (atStart) Long.MIN_VALUE else messages.value.firstOrNull()?.created_at ?: Long.MIN_VALUE
         messages.value = merge(messages.value, incoming, oldest)
@@ -428,14 +473,16 @@ object Repo {
 
     private val older = Mutex()
 
-    /** False when there is nothing older on this device. */
-    suspend fun loadOlder(): Boolean = older.withLock {
+    /** Everything back to [until] and a page of what is before it. False when there is nothing older on this device. */
+    suspend fun loadOlder(until: Long = Long.MAX_VALUE): Boolean = older.withLock {
         val oldest = messages.value.firstOrNull()
         if (oldest == null || atStart) return false
-        val page = withContext(disk) { db.before(oldest.created_at, PAGE) }
+        val from = min(until, oldest.created_at)
+        val before = withContext(disk) { db.before(from, PAGE) }
+        val page = before + if (from < oldest.created_at) withContext(disk) { db.between(from, oldest.created_at) } else emptyList()
         if (messages.value.firstOrNull() !== oldest) return true
         messages.value = page + messages.value
-        if (page.size < PAGE) atStart = true
+        if (before.size < PAGE) atStart = true
         page.isNotEmpty()
     }
 
@@ -479,6 +526,7 @@ object Repo {
 
     private suspend fun forget() {
         stop()
+        forgetShowing()
         sending.values.forEach { it.cancel() }
         me.value = null
         messages.value = emptyList()
@@ -587,9 +635,13 @@ object Repo {
         Lane.entries.forEach(::pump)
     }
 
+    /** What is written while the notes of a phone move to an account goes before them, because they can take weeks in the cloud. */
     private fun next(lane: Lane): Op? {
-        val stuck = outbox.value.filter { it.error != null }.mapTo(HashSet()) { it.id }
-        return outbox.value.find { it.lane == lane && it.id !in stuck }
+        val all = outbox.value
+        val stuck = all.filter { it.error != null }.mapTo(HashSet()) { it.id }
+        fun ready(op: Op) = op.lane == lane && op.n !in sent && op.id !in stuck
+        val written = if (moving) all.subList(all.indexOfLast { it.moved } + 1, all.size) else emptyList()
+        return written.find { it.kind == Kind.Create && ready(it) } ?: all.find(::ready)
     }
 
     private fun pump(lane: Lane) {
@@ -616,7 +668,7 @@ object Repo {
                     when {
                         job.isCancelled -> {} // deleted while sending
                         e == null -> {
-                            dequeue(listOf(op), keepFiles = local)
+                            done(op)
                             attempt = 0
                         }
                         e is ApiException && expired(e) -> return@launch
@@ -656,7 +708,7 @@ object Repo {
         if (op.kind != Kind.Create) return change(op)
         for (f in op.files) upload(f)
         // The file is up. Notes written before it go first, so they stay above it, unless they are stuck.
-        if (op.lane == Lane.Upload) {
+        if (op.lane == Lane.Upload && !op.moved) {
             withTimeoutOrNull(10_000) { outbox.first { all -> all.none { it.lane == Lane.Text && it.n < op.n && it.error == null } } }
         }
         val notes = api.session.notes
@@ -698,6 +750,7 @@ object Repo {
      * sign-in is complete, it starts without a server again and [settle] puts them back.
      */
     private suspend fun moveToOutbox() {
+        showNow()
         outbox.first { all -> all.none { it.error == null } } // what was just written is still being stored
         val now = System.currentTimeMillis()
         outbox.value = withContext(disk) {

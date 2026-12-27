@@ -5,7 +5,7 @@
   import { copy, installUpdate, onReminder } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/sync";
-  import { matcher, matches } from "../lib/text";
+  import { fold, matcher, matches } from "../lib/text";
   import type { Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import Bubble from "./Bubble.svelte";
@@ -19,6 +19,7 @@
 
   let scroller: HTMLElement;
   let top: HTMLElement;
+  let bottom: HTMLElement;
   let away = $state(false);
   let searching = $state(false);
   let query = $state("");
@@ -33,9 +34,23 @@
   /** How many matches are in the list. More of them follow when it's scrolled. */
   let rows = $state(100);
 
+  /** Notes that are drawn at once, and added when the end of them comes near. */
+  const PART = 100;
+  /** The times of the first and last note that is drawn. No browser can lay out 100,000 notes, so a jump far back draws only what is around it. */
+  let from = $state(-Infinity);
+  let to = $state(Infinity);
+  const drawn = $derived(from === -Infinity && to === Infinity ? store.visible : store.visible.filter((m) => m.created_at >= from && m.created_at <= to));
+  // So many come at once only when this device has just got an account and all its notes wait to be sent.
+  let count = 0;
+  $effect.pre(() => {
+    const { length } = store.visible;
+    if (length > count + 10 * PART && untrack(() => from) === -Infinity) from = store.visible.at(-PART)!.created_at;
+    count = length;
+  });
+
   const days = $derived.by(() => {
     const groups: { key: string; day: string; at: number; messages: Message[] }[] = [];
-    for (const m of store.visible) {
+    for (const m of drawn) {
       const day = new Date(m.created_at).toDateString();
       // A day can come twice: unsent notes are last, also when another device has written something since.
       if (groups.at(-1)?.day !== day) groups.push({ key: groups.some((g) => g.day === day) ? `${day} ${m.id}` : day, day, at: m.created_at, messages: [] });
@@ -54,8 +69,28 @@
   }
 
   // The list is laid out from the bottom (column-reverse), so it opens at the newest message without scrolling.
-  const toBottom = (smooth = false) => scroller.scrollTo({ top: 0, behavior: smooth ? "smooth" : "instant" });
+  async function toBottom(smooth = false) {
+    jumps++;
+    const far = to !== Infinity;
+    if (far) {
+      store.forgetOlder();
+      from = store.visible.at(-PART)?.created_at ?? -Infinity;
+      to = Infinity;
+      await tick();
+      look();
+    }
+    scroller.scrollTo({ top: 0, behavior: smooth && !far ? "smooth" : "instant" });
+  }
   const onscroll = () => (away = scroller.scrollTop < -300);
+
+  /** Changes what is below without moving what somebody is reading. */
+  async function hold(change = () => {}) {
+    const reading = document.elementsFromPoint(scroller.clientWidth / 2, scroller.getBoundingClientRect().top + 80).find((e) => e.matches("article, section"));
+    const before = reading?.getBoundingClientRect().top;
+    change();
+    await tick();
+    if (reading?.isConnected) scroller.scrollTop += reading.getBoundingClientRect().top - before!;
+  }
 
   // Your own new message always scrolls into view. One from another device doesn't move what you are reading.
   let lastSent = untrack(() => store.outbox.at(-1)?.n ?? 0);
@@ -69,27 +104,42 @@
       return;
     }
     if (scroller.scrollTop > -40) return;
-    const reading = document.elementsFromPoint(scroller.clientWidth / 2, scroller.getBoundingClientRect().top + 80).find((e) => e.matches("article, section"));
-    const before = reading?.getBoundingClientRect().top;
-    void tick().then(() => {
-      if (reading?.isConnected) scroller.scrollTop += reading.getBoundingClientRect().top - before!;
-    });
+    void hold();
   });
 
+  let seen: IntersectionObserver | undefined;
   onMount(() => {
-    const seen = new IntersectionObserver((e) => e.some((x) => x.isIntersecting) && void more(seen), { root: scroller, rootMargin: "1200px" });
-    seen.observe(top);
-    return () => seen.disconnect();
+    seen = new IntersectionObserver((e) => e.forEach((x) => x.isIntersecting && void (x.target === top ? older() : newer())), { root: scroller, rootMargin: "1200px" });
+    look();
+    return () => seen!.disconnect();
   });
-  async function more(seen: IntersectionObserver) {
-    const oldest = store.messages[0];
-    await store.loadOlder();
-    if (store.messages[0] === oldest) return;
-    await tick();
+  /** The observer only reports changes. If an end is still in view, or is again before the next frame, it has to start over. */
+  function look() {
     if (!top) return; // the chat was closed meanwhile
-    // The observer only reports changes. If the top is still in view, or is again before the next frame, it has to start over.
-    seen.unobserve(top);
-    seen.observe(top);
+    for (const end of [top, bottom]) {
+      seen?.unobserve(end);
+      seen?.observe(end);
+    }
+  }
+  async function older() {
+    if (from !== -Infinity) {
+      const first = store.visible.findIndex((m) => m.created_at >= from);
+      from = store.visible[first - PART]?.created_at ?? -Infinity;
+    } else {
+      const oldest = store.messages[0];
+      await store.loadOlder();
+      if (store.messages[0] === oldest) return;
+    }
+    await tick();
+    look();
+  }
+  async function newer() {
+    if (to === Infinity) return;
+    await hold(() => {
+      const last = store.visible.findLastIndex((m) => m.created_at <= to);
+      to = store.visible[last + PART]?.created_at ?? Infinity;
+    });
+    look();
   }
 
   /* ---------- Search ---------- */
@@ -104,6 +154,9 @@
   const index = $derived(Math.min(at, found.length - 1));
   const current = $derived<Message | undefined>(found[index]);
 
+  // Already while the first letters are typed.
+  $effect(() => void (searching && store.all(true)));
+
   let asked = 0;
   let shown = "";
   $effect(() => {
@@ -112,12 +165,17 @@
     void store.complete; // searches again when the last of the older notes arrives
     if (!q) return void (results = null);
     const timer = setTimeout(async () => {
-      // ponytail: reads all notes for every search. Keep an index if someone has enough of them to notice.
-      const all = await store.all();
-      if (mine !== asked) return;
+      const all = await store.all(true);
       const fits = matcher(q);
+      const fitting: Message[] = [];
+      for (let i = all.length - 1; i >= 0; i--) {
+        if (mine !== asked) return;
+        if (fits(folded(all[i]))) fitting.push(all[i]);
+        if (i % 5000 === 0) await new Promise((r) => setTimeout(r)); // so that typing stays smooth
+      }
+      if (mine !== asked) return;
       const reading = q === shown && results ? current?.id : undefined;
-      results = all.filter((m) => fits(text(m))).reverse();
+      results = fitting;
       shown = q;
       const same = found.findIndex((m) => m.id === reading);
       if (same >= 0) return void (at = same);
@@ -129,6 +187,12 @@
 
   const text = (m: Message) =>
     [m.preview?.title, m.preview?.description, m.body, ...m.files.map((f) => f.name)].filter(Boolean).join(" ").replace(/\s+/g, " ");
+  const texts = new WeakMap<Message, string>();
+  function folded(m: Message) {
+    const known = texts.get(m) ?? fold(text(m));
+    texts.set(m, known);
+    return known;
+  }
   function shortDate(at: number) {
     const d = new Date(at);
     return d.toDateString() === new Date().toDateString()
@@ -160,12 +224,23 @@
   }
 
   let jumps = 0;
-  /** Loads the history back to a moment. False if another jump started in the meantime. */
+  /** Loads the history back to a moment and draws what is around it. False if another jump started in the meantime. */
   async function reach(time: number) {
     const mine = ++jumps;
-    // ponytail: renders everything down to the match. Virtualise the list if histories get huge.
-    while (mine === jumps && !store.atStart && store.messages[0]?.created_at >= time) await store.loadOlder(time);
+    while (mine === jumps && !store.atStart && store.messages[0]?.created_at >= time) {
+      if (from === -Infinity) from = store.messages[0].created_at; // what is loaded now isn't drawn yet
+      await store.loadOlder(time);
+    }
+    if (mine !== jumps) return false;
+    const { visible } = store;
+    const found = visible.findIndex((m) => m.created_at >= time);
+    const at = found < 0 ? visible.length - 1 : found;
+    if (visible[at] && !drawn.includes(visible[at])) {
+      from = visible[at - PART / 2]?.created_at ?? -Infinity;
+      to = visible[at + PART / 2]?.created_at ?? Infinity;
+    }
     await tick();
+    look();
     return mine === jumps;
   }
 
@@ -224,6 +299,7 @@
     searching = false;
     query = "";
     results = null;
+    store.forgetAll();
     jumps++;
   }
 
@@ -311,6 +387,7 @@
           {#each day.messages as m (m.id)}<Bubble message={m} search={m.id === current?.id ? query : ""} />{/each}
         </section>
       {/each}
+      <div bind:this={bottom}></div>
     </div>
   </div>
   {#if results && listing}
@@ -333,7 +410,7 @@
       {/if}
     </div>
   {/if}
-  <button class={["icon-button", "jump", { away }]} aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
+  <button class={["icon-button", "jump", { away: away || to !== Infinity }]} aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
 </div>
 
 <Composer />

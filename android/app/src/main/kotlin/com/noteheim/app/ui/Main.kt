@@ -193,7 +193,7 @@ fun Main(ui: Ui) {
     /** Loads the history back to a note, and puts it where the list of matches doesn't cover it. */
     suspend fun jump(m: Message) {
         fun position() = overlay(Repo.messages.value, Repo.outbox.value).asReversed().indexOfFirst { it.id == m.id }
-        while (position() < 0 && Repo.loadOlder()) {
+        while (position() < 0 && Repo.loadOlder(m.created_at)) {
             // loading
         }
         val i = position()
@@ -232,7 +232,7 @@ fun Main(ui: Ui) {
             }
             jumping?.cancel()
             jumping = scope.launch {
-                while ((Repo.messages.value.firstOrNull()?.created_at ?: 0) >= time && Repo.loadOlder()) {
+                while ((Repo.messages.value.firstOrNull()?.created_at ?: 0) >= time && Repo.loadOlder(time)) {
                     // loading
                 }
                 val all = overlay(Repo.messages.value, Repo.outbox.value).asReversed()

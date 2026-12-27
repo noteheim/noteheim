@@ -23,13 +23,14 @@ const opened: Promise<IDBDatabase | null> = new Promise((resolve) => {
 
 type Store = "messages" | "outbox" | "uploads" | "meta";
 
+/** Undefined when it failed. */
 async function tx<T>(stores: Store[], mode: IDBTransactionMode, run: (t: IDBTransaction) => IDBRequest<T> | void) {
   const db = await opened;
   if (!db) return undefined;
   return new Promise<T | undefined>((resolve, reject) => {
     const t = db.transaction(stores, mode, { durability: "relaxed" });
     const req = run(t);
-    t.oncomplete = () => resolve(req ? req.result : undefined);
+    t.oncomplete = () => resolve(req ? req.result : (true as T));
     t.onerror = t.onabort = () => reject(t.error);
   }).catch((e) => {
     console.warn("Local storage failed", e);
@@ -48,32 +49,31 @@ export const saveMessages = async (messages: Message[], meta: Record<string, unk
       };
     }
     for (const [key, value] of Object.entries(meta)) t.objectStore("meta").put(value, key);
-    return store.count();
   })) !== undefined;
 
 /** Messages older than `before`, oldest first: everything back to `until`, and up to `limit` older ones. */
-export async function messagesBefore(before: number, limit: number, until = Infinity) {
-  const found: Message[] = [];
-  let left = limit;
-  await tx(["messages"], "readonly", (t) => {
-    const range = IDBKeyRange.upperBound(before, true);
-    const req = t.objectStore("messages").index("created_at").openCursor(range, "prev");
+export async function messagesBefore(before: number, limit: number, until = before) {
+  const older: Message[] = [];
+  const near = await tx<Message[]>(["messages"], "readonly", (t) => {
+    const index = t.objectStore("messages").index("created_at");
+    const req = index.openCursor(IDBKeyRange.upperBound(until, true), "prev");
     req.onsuccess = () => {
       const c = req.result;
       if (!c) return;
-      if (!c.value.deleted) {
-        found.push(c.value);
-        if (c.value.created_at < until) left--;
-      }
-      if (left) c.continue();
+      if (!c.value.deleted) older.push(c.value);
+      if (older.length < limit) c.continue();
     };
+    // At once, because it can be 100,000 of them and a cursor takes much longer.
+    if (until < before) return index.getAll(IDBKeyRange.bound(until, before, false, true));
   });
-  return found.reverse();
+  return older.reverse().concat(Array.isArray(near) ? near.filter((m) => !m.deleted) : []);
 }
 
 export const getMessage = (id: string) => tx<Message>(["messages"], "readonly", (t) => t.objectStore("messages").get(id));
 /** Oldest first, or undefined when the browser refuses storage. */
-export const allMessages = () => tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("created_at").getAll());
+export const allMessages = async () =>
+  // Sorted here, because reading 100,000 notes through the index takes several times longer.
+  (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").getAll()))?.sort((a, b) => a.created_at - b.created_at);
 
 export const getMeta = <T>(key: string) => tx<T>(["meta"], "readonly", (t) => t.objectStore("meta").get(key));
 export const setMeta = (key: string, value: unknown) =>
@@ -106,7 +106,6 @@ export const removeMessage = async (m: Message) =>
   (await tx(["messages", "uploads"], "readwrite", (t) => {
     t.objectStore("messages").delete(m.id);
     for (const f of m.files) t.objectStore("uploads").delete(f.id);
-    return t.objectStore("messages").count();
   })) !== undefined;
 
 /** Replaces all notes with the changes that create them, in one step, so none can be lost on the way. False if that failed. */
@@ -115,7 +114,6 @@ export const toOutbox = async (ops: Op[]) =>
     for (const op of ops) t.objectStore("outbox").put(op);
     t.objectStore("messages").clear();
     t.objectStore("meta").clear();
-    return t.objectStore("outbox").count();
   })) !== undefined;
 
 export interface Upload {
