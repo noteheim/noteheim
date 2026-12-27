@@ -17,6 +17,7 @@ import com.noteheim.app.FileInfo
 import com.noteheim.app.Message
 import com.noteheim.app.Repo
 import com.noteheim.app.Shareable
+import com.noteheim.app.Speech
 import com.noteheim.app.json
 import com.noteheim.app.prepare
 import kotlinx.coroutines.launch
@@ -42,6 +43,9 @@ class Ui : ViewModel() {
     /** The file or location whose public link is open. */
     var sharing by mutableStateOf<Shareable?>(null)
     var settings by mutableStateOf(false)
+
+    /** The settings open at the transcripts. */
+    var speech by mutableStateOf(false)
 
     /** The plans are open, and why: "links" if someone on the free one wanted a public link, "live" for a long live location. */
     var plans by mutableStateOf<String?>(null)
@@ -130,7 +134,7 @@ class Ui : ViewModel() {
         }
         if (!ready) return false
         // Ten to an album, like a contact sheet. The text belongs to the first.
-        if (staged.isEmpty()) Repo.send(body) else staged.chunked(10).forEachIndexed { i, files -> Repo.send(if (i == 0) body else "", files) }
+        if (staged.isEmpty()) Repo.send(body) else staged.chunked(10).forEachIndexed { i, files -> Speech.wrote(Repo.send(if (i == 0) body else "", files), files) }
         staged.clear()
         text.setTextAndPlaceCursorAtEnd("")
         return true

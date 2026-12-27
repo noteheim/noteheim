@@ -108,6 +108,7 @@ object Repo {
             db = Db(app)
             Live.load(app)
             Maps.load(app)
+            Speech.load(app)
             // Files waiting since version 0.1 have no key yet. It has to stay the same for an upload to continue.
             val outbox = db.outbox().map { op ->
                 if (op.files.all { it.key.isNotEmpty() }) op else op.copy(files = op.files.map(FileInfo::withKey)).also(db::put)
@@ -160,6 +161,7 @@ object Repo {
         front.value = true
         scope.launch { Updates.check(context) }
         if (me.value != null) scope.launch(Dispatchers.IO) { db.index() }
+        if (me.value != null) Speech.transcribeAll()
         if (local) {
             complete.value = true
             Lane.entries.forEach(::pump)
@@ -189,6 +191,7 @@ object Repo {
     /** The app left the screen. While it shares a live location it has to hear when somebody looks. */
     fun stop() {
         front.value = false
+        Speech.rest()
         if (Live.here.value == null) rest()
     }
 
@@ -571,6 +574,7 @@ object Repo {
 
     private suspend fun forget() {
         Live.forget()
+        Speech.forget()
         hangUp()
         forgetShowing()
         sending.values.forEach { it.cancel() }

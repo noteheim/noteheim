@@ -315,4 +315,21 @@ class LogicTest {
         assertTrue(tiles(Place(90.0, 0.0), 320f, 180f).all { it.y >= 0 })
         assertEquals(2, zoom(Place(0.0, 0.0, 9_000_000.0)))
     }
+
+    @Test
+    fun speechUsesTheTableOfTheWebApp() {
+        val t = json.decodeFromString<Speech.Table>(java.io.File("../../web/src/lib/speech.json").readText())
+        assertEquals(setOf("wasm", "relaxed", "lid", "vad", "para"), t.engine.keys)
+        val codes = t.models.flatMap { it.languages.keys }
+        assertTrue("sk" in codes)
+        assertEquals(codes.distinct(), codes)
+        assertTrue((t.engine.values + t.models).all { Regex("[0-9a-f]{64}").matches(it.sha256) && it.size > 0 })
+    }
+
+    @Test
+    fun longTranscriptsFold() {
+        assertEquals(null, folded("word ".repeat(80)))
+        val short = folded("word ".repeat(200))!!
+        assertTrue(short.length <= FOLD + 1 && short.endsWith("word…"))
+    }
 }

@@ -109,6 +109,7 @@ import com.noteheim.app.Live
 import com.noteheim.app.Message
 import com.noteheim.app.Repo
 import com.noteheim.app.Shareable
+import com.noteheim.app.Speech
 import com.noteheim.app.Updates
 import com.noteheim.app.coordinates
 import com.noteheim.app.isLive
@@ -384,7 +385,10 @@ fun Main(ui: Ui) {
     if (full) FullDialog { Repo.full.value = false }
     ui.plans?.let { PlansDialog(it) { ui.plans = null } }
     AnimatedVisibility(ui.settings, enter = fadeIn(tween(150)) + slideInHorizontally(tween(200)) { it / 10 }, exit = fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { it / 10 }) {
-        Settings(ui, ui::clear, { ui.connecting = true }) { ui.settings = false }
+        Settings(ui, ui::clear, { ui.connecting = true }) {
+            ui.settings = false
+            ui.speech = false
+        }
     }
 }
 
@@ -446,6 +450,15 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
         if (sent && target != null && target.id !in Repo.removed.value) {
             Item(Icons.file, "Open", choose { open(target) })
             Item(Icons.download, "Save file", choose { save(context, target) })
+            if (m.id in Speech.working) Item(Icons.stop, "Stop transcribing", choose { Speech.stop(m.id) })
+            // A bigger one is hours long, and all of the sound has to fit into the memory.
+            else if (m.body.isEmpty() && target.mime.startsWith("audio/") && target.size < 100_000_000) Item(Icons.text, "Transcribe", choose {
+                if (Speech.langs.isNotEmpty()) Speech.start(m.id, target)
+                else {
+                    ui.speech = true
+                    ui.settings = true
+                }
+            })
             if (!Repo.local) Item(Icons.link, "Public link", share(target))
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })

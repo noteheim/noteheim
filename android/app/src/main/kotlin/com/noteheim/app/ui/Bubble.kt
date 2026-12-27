@@ -32,7 +32,11 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,10 +59,15 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLayoutResult
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -69,9 +78,11 @@ import com.noteheim.app.Message
 import com.noteheim.app.Op
 import com.noteheim.app.Preview
 import com.noteheim.app.Repo
+import com.noteheim.app.Speech
 import com.noteheim.app.blur
 import com.noteheim.app.formatDuration
 import com.noteheim.app.fileSource
+import com.noteheim.app.folded
 import com.noteheim.app.formatSize
 import com.noteheim.app.parsePlace
 import com.noteheim.app.thumbSource
@@ -96,7 +107,15 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
     val c = LocalPalette.current
     val visuals = remember(m.files) { m.files.filter { it.isVisual } }
     val others = remember(m.files) { m.files.filterNot { it.isVisual } }
-    val parts = remember(m.body, c, selecting) { parse(m.body, c, links = !selecting) }
+    // Transcripts can be very long. Unless the search has found something in it.
+    var unfolded by rememberSaveable(m.id) { mutableStateOf(false) }
+    val short = if (unfolded || LocalSearch.current.isNotEmpty() || others.none { it.mime.startsWith("audio/") }) null else folded(m.body)
+    val parts = remember(m.body, short, c, selecting) {
+        val all = parse(short ?: m.body, c, links = !selecting)
+        if (short == null) all else all + Part.Rich(buildAnnotatedString {
+            withLink(LinkAnnotation.Clickable("all", TextLinkStyles(SpanStyle(c.link, fontWeight = FontWeight.SemiBold))) { if (!selecting) unfolded = true }) { append("Show all") }
+        })
+    }
     val place = remember(m.body, m.files) { m.files.isEmpty() && parsePlace(m.body) != null }
     val big = remember(m.body) { m.files.isEmpty() && isBigEmoji(m.body) }
     val bare = visuals.isNotEmpty() && m.body.isEmpty() && others.isEmpty()
@@ -163,7 +182,9 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                                     p === last -> WithStamp((p as Part.Rich).text, long, stamp)
                                     else -> Body((p as Part.Rich).text, long)
                                 }
-                                if (last !is Part.Rich) Box(Modifier.align(Alignment.End).padding(top = 2.dp)) { stamp() }
+                                val working = Speech.working[m.id]
+                                if (working != null && m.body.isEmpty()) WithStamp(AnnotatedString("Transcribing…${if (working > 0) " ${(working * 100).toInt()}%" else ""}", SpanStyle(c.quietOnNote)), null, stamp)
+                                else if (last !is Part.Rich) Box(Modifier.align(Alignment.End).padding(top = 2.dp)) { stamp() }
                             }
                             if (op?.error != null) {
                                 Text(op.error, color = c.danger, fontSize = 14.sp)

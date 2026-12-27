@@ -64,6 +64,7 @@ import androidx.lifecycle.compose.LifecycleEventEffect
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Recording
 import com.noteheim.app.Repo
+import com.noteheim.app.Speech
 import com.noteheim.app.formatDuration
 import kotlinx.coroutines.delay
 import kotlin.math.floor
@@ -121,7 +122,7 @@ class Memo(private val context: Context, private val haptic: HapticFeedback, pri
             return say(context, HINT)
         }
         val f = r.stop() ?: return say(context, "Nothing was recorded")
-        Repo.send("", listOf(f))
+        Speech.wrote(Repo.send("", listOf(f)), listOf(f))
         sent()
     }
 

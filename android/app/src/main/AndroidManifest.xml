@@ -31,6 +31,9 @@
         android:supportsRtl="true"
         android:theme="@style/App"
         android:usesCleartextTraffic="true">
+        <!-- The WebView only turns memos into text. It has nothing to tell Google. -->
+        <meta-data android:name="android.webkit.WebView.MetricsOptOut" android:value="true" />
+        <meta-data android:name="android.webkit.WebView.EnableSafeBrowsing" android:value="false" />
         <activity
             android:name=".MainActivity"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density"

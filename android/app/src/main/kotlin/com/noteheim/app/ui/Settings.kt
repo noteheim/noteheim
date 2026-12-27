@@ -32,6 +32,8 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -56,6 +58,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.autofill.ContentType
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
@@ -78,6 +81,7 @@ import com.noteheim.app.Me
 import com.noteheim.app.Plans
 import com.noteheim.app.Repo
 import com.noteheim.app.Share
+import com.noteheim.app.Speech
 import com.noteheim.app.Updates
 import com.noteheim.app.addPerson as add
 import com.noteheim.app.changePassword as change
@@ -99,7 +103,7 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.text.DateFormat
 
-private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), People("People"), Person("Add person"), Password("Change password"), Plan("Plan"), Leave("Delete account") }
+private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), Speech("Transcripts"), People("People"), Person("Add person"), Password("Change password"), Plan("Plan"), Leave("Delete account") }
 
 @Composable
 fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
@@ -109,7 +113,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     val uri = LocalUriHandler.current
     val me = Repo.me.value ?: return
     val server = Repo.api.session.url
-    var page by remember { mutableStateOf(Page.Menu) }
+    var page by remember { mutableStateOf(if (ui.speech) Page.Speech else Page.Menu) }
     /** From which side the page comes. The first one comes with the whole screen. */
     var side by remember { mutableIntStateOf(0) }
     var devices by remember { mutableStateOf<List<Device>?>(null) }
@@ -273,6 +277,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                                 setUpSync()
                             }
                         }
+                        Transcripts { go(Page.Speech) }
                         MapSwitch()
                         UpdateSwitch()
                         Item("Delete all notes on this phone") {
@@ -289,6 +294,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Item("Public links", "Files and locations you shared, and revoking them") { go(Page.Links) }
                         if (me.is_admin) Item("People", "Who can use this server") { go(Page.People) }
                         Item("Change password", "Signs out your other devices") { go(Page.Password) }
+                        Transcripts { go(Page.Speech) }
                         MapSwitch()
                         UpdateSwitch()
                         Item("Sign out", click = ::signOut)
@@ -342,6 +348,46 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                                     }
                                 }
                             }
+                        }
+                    }
+
+                    Page.Speech -> {
+                        val (chosen, rest) = remember(Speech.langs) { Speech.languages.partition { it.code in Speech.langs } }
+                        val part = Speech.part
+                        Section {
+                            Quiet("Turns your voice memos into text on this phone, right after you record them. The recordings aren't sent anywhere.")
+                            for (l in chosen) Entry(l.name, null, "Remove", busy || part != null) { Speech.remove(l.code) }
+                        }
+                        HorizontalDivider(color = c.staff)
+                        Section(if (part != null) "Downloading… ${(part * 100).toInt()}%" else if (chosen.isEmpty()) "Language that you speak" else "Another language that you speak") {
+                            // The phone's first language that isn't there yet, or English.
+                            var language by remember(Speech.langs) {
+                                val spoken = context.resources.configuration.locales.run { List(size()) { get(it).language.replace("nb", "no") } } + "en"
+                                mutableStateOf(spoken.firstNotNullOfOrNull { s -> rest.find { it.code.split('-', '_')[0] == s } } ?: rest.first())
+                            }
+                            if (part != null) LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(8.dp), Marigold, c.field, drawStopIndicator = {})
+                            else {
+                                var open by remember { mutableStateOf(false) }
+                                Box {
+                                    Row(
+                                        Modifier.fillMaxWidth().clip(RoundedCornerShape(12.dp)).background(c.field).clickable(role = Role.DropdownList) { open = true }.heightIn(min = 52.dp).padding(horizontal = 16.dp),
+                                        Arrangement.SpaceBetween, Alignment.CenterVertically,
+                                    ) {
+                                        Text(language.name, color = c.ink)
+                                        Icon(Icons.newer.value, null, Modifier.size(20.dp), c.quiet)
+                                    }
+                                    DropdownMenu(open, { open = false }, Modifier.heightIn(max = 400.dp)) {
+                                        for (l in rest) DropdownMenuItem({ Text(l.name, fontSize = 16.sp) }, {
+                                            language = l
+                                            open = false
+                                        })
+                                    }
+                                }
+                                val size = remember(language) { Speech.sizeOf(language.code) }
+                                Primary(if (size > 0) "Download, ${formatSize(size)}" else "Add", busy) { run { Speech.add(language.code) } }
+                                Quiet((if (size > 0) "It comes from GitHub, which sees your IP address." else "It's already on this phone.") + if (chosen.isEmpty()) " After that it works without the internet." else "")
+                            }
+                            Problem()
                         }
                     }
 
@@ -448,6 +494,10 @@ private fun Item(title: String, detail: String? = null, click: () -> Unit) {
         if (detail != null) Icon(Icons.next.value, null, Modifier.size(20.dp), c.quiet)
     }
 }
+
+@Composable
+private fun Transcripts(open: () -> Unit) =
+    Item("Transcripts", if (Speech.langs.isEmpty()) "Off. Turns memos into text on this phone" else "On for ${Speech.languages.filter { it.code in Speech.langs }.joinToString { it.name }}", open)
 
 @Composable
 private fun UpdateSwitch() {

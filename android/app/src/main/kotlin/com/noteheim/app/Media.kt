@@ -31,6 +31,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import okhttp3.Request
+import java.io.InputStream
 import okio.buffer
 import okio.sink
 import java.io.File
@@ -139,6 +140,10 @@ fun blur(hash: String?): ImageBitmap? {
 private fun here(f: FileInfo) = Repo.original(f.id).takeIf { it.exists() }
 fun fileSource(f: FileInfo): Any = here(f) ?: Repo.api.file(f)
 fun thumbSource(f: FileInfo): Any = Repo.thumbnail(f.id).takeIf { it.exists() } ?: Repo.api.thumb(f)
+
+/** All of a file, not on the main thread. It can move from here to the server at any time. */
+fun stream(f: FileInfo): InputStream = here(f)?.let { runCatching { it.inputStream() }.getOrNull() }
+    ?: Repo.api.http.newCall(Request.Builder().url(Repo.api.file(f)).build()).execute().checked().body.byteStream()
 
 private suspend fun fetch(f: FileInfo, open: () -> OutputStream) {
     val file = here(f) ?: return download(f, open)

@@ -96,6 +96,7 @@ object Icons {
     val camera = icon("M4 8h3l2-3h6l2 3h3v11H4zM12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7")
     val play = icon("M8 5v14l11-7z", filled = true)
     val pause = icon("M9 6v12M15 6v12")
+    val text = icon("M5 7h14M5 12h14M5 17h8")
     val mic = icon("M12 15a3.5 3.5 0 0 0 3.5-3.5v-5a3.5 3.5 0 0 0-7 0v5A3.5 3.5 0 0 0 12 15M5.5 11.5a6.5 6.5 0 0 0 13 0M12 18v3")
     val lock = icon("M6 11h12v9H6zM8.5 11V8a3.5 3.5 0 0 1 7 0v3")
     val home = icon("M3 13 13.5 4M21 13 10.5 4M6 10.5V20h12v-9.5")
