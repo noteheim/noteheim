@@ -67,17 +67,14 @@ export function isBigEmoji(body: string) {
   return [...new Intl.Segmenter().segment(s.replace(/\s/g, ""))].length <= 3;
 }
 
-const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
+export const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
 const WORD = /[\p{L}\p{N}\p{M}]+/gu;
 const words = (s: string) => (s.match(WORD) ?? []).map(fold).filter(Boolean);
 
-/** Every word has to be the beginning of some word in the text, without accents: "zlt ko" finds "Žltý kôň". */
+/** Every word has to be the beginning of some word in the text, without accents: "zlt ko" finds "Žltý kôň". The text has to be folded. */
 export function matcher(query: string) {
-  const wanted = words(query);
-  return (text: string) => {
-    const all = words(text);
-    return wanted.length > 0 && wanted.every((q) => all.some((w) => w.startsWith(q)));
-  };
+  const wanted = words(query).map((w) => new RegExp(`(?:^|[^\\p{L}\\p{N}\\p{M}])${w}`, "u"));
+  return (folded: string) => wanted.length > 0 && wanted.every((w) => w.test(folded));
 }
 
 /** Where the search matched, as [start, end]. The same rules as `matcher`. */

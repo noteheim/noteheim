@@ -269,6 +269,12 @@ fn messages_edit_delete_and_page() {
     let first = me.list("");
     let second = me.list(&format!("?before={}", first[99]["created_at"]));
     assert_eq!((first.len(), &first[0]["data"], second.len()), (100, &json!("m119"), 21));
+    // Long notes come in smaller pages, but at least one at a time.
+    for _ in 0..3 {
+        me.send(&"x".repeat(800_000));
+    }
+    let (_, page) = me.call("GET", &format!("/api/messages?before={}", i64::MAX), Value::Null);
+    assert_eq!((page["messages"].as_array().unwrap().len(), &page["more"]), (2, &json!(true)));
 
     // A client that is ahead of the server (restored backup) is told to start over.
     assert_eq!(me.events(9999).unwrap().next().unwrap()["reset"], true);

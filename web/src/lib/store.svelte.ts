@@ -55,15 +55,27 @@ class Store {
     return this.outbox.some((o) => o.moved) ? list.sort((a, b) => a.created_at - b.created_at) : list;
   }
 
+  /** The whole database, while somebody searches. Reading 100,000 notes takes seconds, too long for every letter. */
+  private kept?: Promise<Message[] | undefined>;
+  forgetAll() {
+    this.kept = undefined;
+  }
+
   /** Every note on this device, oldest first, also the ones that aren't in the window. */
-  async all() {
-    const byId = new Map(((await db.allMessages()) ?? []).map((m) => [m.id, m]));
+  async all(keep = false) {
+    const read = this.kept ?? db.allMessages();
+    if (keep && this.complete) this.kept = read;
+    const byId = new Map(((await read) ?? []).map((m) => [m.id, m]));
     for (const m of this.messages) byId.set(m.id, m);
     return this.overlay([...byId.values()].filter((m) => !m.deleted)).sort((a, b) => a.created_at - b.created_at);
   }
 
   pending(id: string): Op | undefined {
     return this.ops.get(id)?.[0];
+  }
+  /** The server has refused it, so what comes after it has to wait. */
+  stuck(id: string) {
+    return !!this.ops.get(id)?.some((o) => o.error);
   }
 
   /** Reads the snapshot synchronously, so the first frame already shows the latest messages. */
@@ -109,9 +121,17 @@ class Store {
     if (older.length < PAGE) this.atStart = true;
   }
 
+  /** Back to the latest messages, after somebody has looked at very old ones. */
+  forgetOlder() {
+    if (this.messages.length <= 10 * PAGE) return;
+    this.messages = this.messages.slice(-PAGE);
+    this.atStart = false;
+  }
+
   /** Applies what the server sent. `keep` also keeps what is older than the window, when it couldn't be stored. */
   merge(incoming: Message[], keep = false) {
     if (!incoming.length) return;
+    this.forgetAll();
     const byId = new Map(this.messages.map((m) => [m.id, m]));
     const oldest = this.atStart ? -Infinity : (this.messages[0]?.created_at ?? -Infinity);
     for (const m of incoming) {
@@ -123,6 +143,12 @@ class Store {
     }
     this.messages = [...byId.values()].sort((a, b) => a.created_at - b.created_at);
     this.snapshot();
+  }
+
+  /** Deleted, before the server or the database says it. */
+  hide(id: string) {
+    this.forgetAll();
+    this.messages = this.messages.filter((m) => m.id !== id);
   }
 
   markRemoved(files: string[]) {
@@ -145,7 +171,7 @@ class Store {
       messages.unshift(m);
     }
     try {
-      localStorage.setItem("snapshot", JSON.stringify({ me: this.me, messages, outbox: this.outbox }));
+      localStorage.setItem("snapshot", JSON.stringify({ me: this.me, messages, outbox: this.outbox.slice(-500) })); // load() gets all of it
     } catch {
       // Storage full: the next start reads IndexedDB instead. It still has to know whose notes these are.
       localStorage.setItem("snapshot", JSON.stringify({ me: this.me, messages: [], outbox: [] }));
@@ -153,6 +179,7 @@ class Store {
   }
 
   reset() {
+    this.forgetAll();
     this.messages = [];
     this.complete = this.atStart = false;
     this.removed = new Set();

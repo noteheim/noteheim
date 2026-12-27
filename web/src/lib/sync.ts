@@ -158,6 +158,38 @@ async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
   if (!opened && !signal.aborted) await api("GET", "/api/me");
 }
 
+let arrived: Message[] = [];
+const sent = new Map<number, Op>();
+let showing = 0;
+const moving = () => store.outbox.some((o) => o.moved);
+
+/**
+ * While the notes of a device move to its new account, the screen changes only once a second. Every change takes longer
+ * the more notes there are, so with 100,000 of them it would take hours to do it for each one.
+ */
+function show(messages: Message[]) {
+  if (!moving()) return store.merge(messages);
+  for (const m of messages) arrived.push(m);
+  showing ||= window.setTimeout(showNow, 1000);
+}
+function done(op: Op) {
+  if (!moving()) return dequeue([op], store.local);
+  sent.set(op.n, op);
+  showing ||= window.setTimeout(showNow, 1000);
+}
+function showNow() {
+  const [messages, ops] = [arrived, [...sent.values()]];
+  forgetShowing();
+  store.merge(messages);
+  if (ops.length) dequeue(ops, store.local);
+}
+function forgetShowing() {
+  clearTimeout(showing);
+  showing = 0;
+  arrived = [];
+  sent.clear();
+}
+
 const UNREADABLE = "This note can't be decrypted.";
 function open({ data, ...m }: WireMessage): Message {
   let message: Message = { ...m, body: "", files: [] };
@@ -174,13 +206,14 @@ function receive(batch: Batch) {
   if (batch.reset) {
     // The server's database is older than ours (restored from a backup). Unsent changes are kept.
     cursor = 0;
+    arrived = [];
     store.reset();
     void db.clear(["messages", "meta"]);
     return;
   }
   cursor = batch.cursor;
   const messages = batch.messages.map(open);
-  store.merge(messages);
+  show(messages);
   // Messages and cursor are stored together: the cursor never points past something we don't have.
   if (messages.length) void db.saveMessages(messages, { cursor });
   addPreviews(messages);
@@ -296,6 +329,7 @@ function signedOut(e: unknown) {
 
 export async function stop() {
   running = checkedOld = store.online = false;
+  forgetShowing();
   stream?.abort("stop");
   for (const a of aborts.values()) a.abort();
   wake();
@@ -373,18 +407,25 @@ export const retryBig = () => retry(...store.outbox.filter((o) => o.need || o.bi
 export const localFile = (id: string) => uploads.get(id) ?? db.getUpload(id);
 
 const busy = new Set<Op["lane"]>();
+/** What is written while the notes of a device move to an account goes before them, because they can take weeks in the cloud. */
+function next(lane: Op["lane"]) {
+  const ready = (o: Op) => o.lane === lane && !sent.has(o.n) && !store.stuck(o.id);
+  const written = moving() ? store.outbox.slice(store.outbox.findLastIndex((o) => o.moved) + 1) : [];
+  return written.find((o) => o.kind === "create" && ready(o)) ?? store.outbox.find(ready);
+}
+
 async function pump(lane: Op["lane"]) {
   if (busy.has(lane) || !running) return;
   busy.add(lane);
   try {
     for (let attempt = 0; running; ) {
-      const op = store.outbox.find((o) => o.lane === lane && !store.outbox.some((x) => x.id === o.id && x.error));
+      const op = next(lane);
       if (!op) return;
       const abort = new AbortController();
       aborts.set(op.id, abort);
       try {
         await deliver(op, abort.signal);
-        dequeue([op], store.local);
+        done(op);
         attempt = 0;
       } catch (e) {
         if (abort.signal.aborted) continue; // deleted while sending
@@ -419,7 +460,7 @@ async function deliver(op: Op, signal: AbortSignal) {
   if (op.kind === "delete") {
     await api("DELETE", path);
     // The tombstone arrives through the stream. Hide the message now, so it can't flash up in between.
-    store.messages = store.messages.filter((m) => m.id !== op.id);
+    store.hide(op.id);
     return;
   }
   if (op.kind !== "create") return change(op);
@@ -430,7 +471,7 @@ async function deliver(op: Op, signal: AbortSignal) {
     await sendFile(f, upload, signal, (part) => (store.progress[f.id] = part));
   }
   // The file is up. Notes written before it go first, so they stay above it, unless they are stuck.
-  const earlier = () => op.lane === "upload" && store.outbox.some((o) => o.lane === "text" && o.n < op.n && !o.error);
+  const earlier = () => op.lane === "upload" && !op.moved && store.outbox.some((o) => o.lane === "text" && o.n < op.n && !o.error);
   for (let i = 0; i < 100 && earlier() && !signal.aborted; i++) await new Promise((r) => setTimeout(r, 100));
   signal.throwIfAborted();
   const data = notes!.seal(op.id, { body: op.body, files, preview: preview(op.body, files) });
@@ -443,7 +484,7 @@ const future = (at?: number | null) => (at && at > Date.now() ? at : null);
 /** Shown before the operation leaves the outbox, so the bubble never disappears for a frame. */
 async function keep(m: WireMessage) {
   const saved = open(m);
-  store.merge([saved]);
+  show([saved]);
   await db.saveMessages([saved]);
   return saved;
 }
@@ -477,7 +518,7 @@ async function settle(op: Op) {
   const old = await db.getMessage(op.id);
   if (op.kind === "delete") {
     if (old && !(await db.removeMessage(old))) throw new Error("The note couldn't be deleted");
-    store.messages = store.messages.filter((m) => m.id !== op.id);
+    store.hide(op.id);
     if (old) reminders.track({ ...old, deleted: true });
     return;
   }
@@ -499,7 +540,7 @@ async function settle(op: Op) {
   }
   if (!running) throw new Error("moveToOutbox() may not see it anymore"); // the note stays in the outbox
   if (!(await db.saveMessages([m]))) throw new Error("The note couldn't be stored");
-  store.merge([m]);
+  show([m]);
   reminders.track(m);
   addPreviews([m]);
 }
@@ -526,6 +567,7 @@ addEventListener("storage", async (e) => {
  */
 export async function moveToOutbox() {
   running = false;
+  showNow();
   wake();
   const messages = await db.allMessages();
   const ops = (messages ?? []).flatMap((m): Op[] => {
