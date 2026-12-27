@@ -66,6 +66,7 @@ import com.noteheim.app.Recording
 import com.noteheim.app.Repo
 import com.noteheim.app.Speech
 import com.noteheim.app.formatDuration
+import com.noteheim.app.heights
 import kotlinx.coroutines.delay
 import kotlin.math.floor
 
@@ -193,7 +194,7 @@ fun MemoBar(memo: Memo, r: Recording, modifier: Modifier) {
             }
         } else {
             Canvas(Modifier.weight(1f).height(28.dp)) {
-                val shown = r.levels.takeLast(60)
+                val shown = heights(r.levels.takeLast(60), r.top)
                 bars(List(60 - shown.size) { 0f } + shown, c.quiet)
             }
             IconButton({ r.pause(!r.paused) }) { Icon((if (r.paused) Icons.mic else Icons.pause).value, if (r.paused) "Continue recording" else "Pause recording", tint = c.quiet) }
@@ -255,7 +256,7 @@ fun MemoButton(memo: Memo) {
                         if (memo.held) memo.lock() // the system took the finger away
                     }
                 }
-                .drawBehind { memo.recording?.takeIf { memo.held }?.levels?.lastOrNull()?.let { drawCircle(Marigold.copy(alpha = .35f), 32.dp.toPx() + 14.dp.toPx() * it, center + memo.slid) } }
+                .drawBehind { memo.recording?.takeIf { memo.held }?.loud?.let { drawCircle(Marigold.copy(alpha = .35f), 32.dp.toPx() + 14.dp.toPx() * it, center + memo.slid) } }
                 .graphicsLayer {
                     translationX = memo.slid.x
                     translationY = memo.slid.y

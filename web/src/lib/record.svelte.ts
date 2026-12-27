@@ -28,7 +28,9 @@ export function explain(e: unknown) {
 
 export class Recording {
   seconds = $state(0);
+  /** The power of every moment, and of the loudest one. */
   levels = $state.raw<number[]>([]);
+  top = 0;
   paused = $state(false);
 
   private chunks: Blob[] = [];
@@ -60,7 +62,7 @@ export class Recording {
     const [track] = stream.getAudioTracks();
     track.onended = track.onmute = () => this.recorder.state !== "inactive" && interrupted();
 
-    const wave = new Uint8Array(1024);
+    const wave = new Float32Array(1024);
     let analyser: AnalyserNode | undefined;
     try {
       this.audio = new AudioContext();
@@ -73,14 +75,19 @@ export class Recording {
       const now = performance.now();
       if (!this.paused) {
         this.seconds += (now - this.last) / 1000;
-        analyser?.getByteTimeDomainData(wave);
-        const loud = Math.sqrt(wave.reduce((sum, x) => sum + (analyser ? (x - 128) ** 2 : 0), 0) / wave.length) / 128;
-        // In decibels, because that is how ears work. Under -50 it's silence.
-        this.levels = [...this.levels, Math.min(1, Math.max(0, 1 + (20 * Math.log10(loud || 1e-9)) / 50))];
+        analyser?.getFloatTimeDomainData(wave);
+        const power = wave.reduce((sum, x) => sum + x * x, 0) / wave.length;
+        this.top = Math.max(this.top, power);
+        this.levels = [...this.levels, power];
       }
       this.last = now;
     }, TICK);
     navigator.wakeLock?.request("screen").then((l) => (this.recorder.state === "inactive" ? void l.release() : (this.lock = l)), () => {});
+  }
+
+  /** Now, from 0 to 1. In decibels, because that is how ears work. */
+  get loud() {
+    return Math.min(1, Math.max(0, 1 + Math.log10(this.levels.at(-1) || 1e-9) / 5));
   }
 
   pause(on: boolean) {

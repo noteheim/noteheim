@@ -9,17 +9,15 @@ const WHOLE = 15 * 60;
 export const isMemo = (f: FileInfo) => /^Voice memo \d{4}-/.test(f.name) && isAudio(f);
 export const isAudio = (f: FileInfo) => f.mime.startsWith("audio/");
 
+const loudest = (powers: number[]) => powers.reduce((a, b) => Math.max(a, b), 0);
 /** So many bars that they fit into the note, each as loud as the loudest moment in it. */
-function shrink(levels: number[]) {
-  const loudest = (some: number[]) => some.reduce((a, b) => Math.max(a, b), 0);
-  const top = Math.max(loudest(levels), 0.1);
-  return Array.from({ length: BARS }, (_, i) => {
-    const from = Math.floor((i * levels.length) / BARS);
-    return loudest(levels.slice(from, Math.max(from + 1, Math.floor(((i + 1) * levels.length) / BARS)))) / top;
-  });
-}
+const shrink = (powers: number[]) => Array.from({ length: BARS }, (_, i) => {
+  const from = Math.floor((i * powers.length) / BARS);
+  return loudest(powers.slice(from, Math.max(from + 1, Math.floor(((i + 1) * powers.length) / BARS))));
+});
 const encode = (bars: number[]) => btoa(String.fromCharCode(...bars.map((l) => Math.round(l * 255))));
-export const pack = (levels: number[]) => encode(shrink(levels));
+/** From the power of every moment. */
+export const pack = (powers: number[]) => encode(heights(shrink(powers)));
 /** A sound that nobody could measure has a flat line. */
 export function unpack(waveform?: string) {
   try {
@@ -31,10 +29,9 @@ export function unpack(waveform?: string) {
 /** One stroke for each level, in a box that is 4 wide for each of them and 28 high. */
 export const bars = (levels: number[]) => levels.map((l, i) => `M${i * 4 + 2} ${(14 - Math.max(1, l * 12)).toFixed(1)}V${(14 + Math.max(1, l * 12)).toFixed(1)}`).join("");
 
-/** From the average power of every bar. The whole height is 30 decibels, because music is never much quieter than its loudest part. */
-export function heights(powers: number[]) {
-  const top = Math.max(...powers);
-  if (top < 1e-5) return powers.map(() => 0); // under -50 decibels it's silence
+/** The loudest has the whole height, also when all of it is quiet. The height is 30 decibels, because music is never much quieter than its loudest part. */
+export function heights(powers: number[], top = loudest(powers)) {
+  if (top < 1e-9) return powers.map(() => 0); // less than one step of 16 bits, there is nothing to hear
   return powers.map((p) => Math.max(0, 1 + (10 * Math.log10(p / top || 1e-9)) / 30));
 }
 

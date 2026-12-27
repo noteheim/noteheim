@@ -240,13 +240,13 @@ class LogicTest {
 
     @Test
     fun waveOfAMemoKeepsItsLoudestMoments() {
-        val levels = MutableList(960) { .1f }.apply { this[25] = .5f }
+        val levels = MutableList(960) { .1 }.apply { this[25] = .5 }
         val wave = shrink(levels)
         assertEquals(BARS, wave.size)
-        assertEquals(1f, wave[1], .001f)
-        assertEquals(.2f, wave[0], .001f)
+        assertEquals(.5, wave[1], .001)
+        assertEquals(.1, wave[0], .001)
         assertEquals(BARS, shrink(emptyList()).size)
-        assertEquals(BARS, shrink(listOf(1f)).size)
+        assertEquals(BARS, shrink(listOf(1.0)).size)
     }
 
     @Test
@@ -353,6 +353,12 @@ class LogicTest {
     fun loudnessFillsTheHeight() {
         val h = heights(List(BARS) { if (it < 16) 1e-3 else if (it < 32) 1e-1 else 0.0 })
         assertEquals(listOf(1 / 3f, 1f, 0f), listOf(h[0], h[20], h[40]).map { Math.round(it * 3) / 3f })
-        assertTrue(heights(List(BARS) { 1e-6 }).all { it == 0f })
+        // A quiet sound looks the same, only one with nothing in it is flat.
+        val quiet = heights(List(BARS) { if (it < 16) 1e-7 else if (it < 32) 1e-5 else 0.0 })
+        for (i in h.indices) assertEquals(h[i], quiet[i], .001f)
+        assertTrue(heights(List(BARS) { 1e-8 }).all { it == 1f })
+        assertTrue(heights(List(BARS) { 0.0 }).all { it == 0f })
+        // While it's recorded, the loudest moment can be one that isn't shown anymore.
+        assertEquals(2 / 3f, heights(listOf(1e-5), 1e-4).single(), .001f)
     }
 }

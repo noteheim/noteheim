@@ -16,25 +16,22 @@ import kotlin.math.roundToInt
 const val BARS = 48
 
 /** So many bars that they fit into the note, each as loud as the loudest moment in it. The same as in web/src/lib/wave.ts. */
-fun shrink(levels: List<Float>): List<Float> {
-    val top = maxOf(levels.maxOrNull() ?: 0f, .1f)
-    return List(BARS) { i ->
-        val from = i * levels.size / BARS
-        (levels.subList(from, minOf(levels.size, maxOf(from + 1, (i + 1) * levels.size / BARS))).maxOrNull() ?: 0f) / top
-    }
+fun shrink(powers: List<Double>) = List(BARS) { i ->
+    val from = i * powers.size / BARS
+    powers.subList(from, minOf(powers.size, maxOf(from + 1, (i + 1) * powers.size / BARS))).maxOrNull() ?: 0.0
 }
 
 private fun encode(bars: List<Float>) = Base64.encodeToString(ByteArray(BARS) { (bars[it] * 255).roundToInt().toByte() }, Base64.NO_WRAP)
-fun pack(levels: List<Float>): String = encode(shrink(levels))
+/** From the power of every moment. */
+fun pack(powers: List<Double>): String = encode(heights(shrink(powers)))
 
 /** A sound that nobody could measure has a flat line. */
 fun unpack(waveform: String?): List<Float> =
     runCatching { Base64.decode(waveform.orEmpty(), Base64.DEFAULT).take(BARS).map { (it.toInt() and 255) / 255f } }.getOrNull()?.ifEmpty { null } ?: List(BARS) { 0f }
 
-/** From the average power of every bar. The whole height is 30 decibels, because music is never much quieter than its loudest part. */
-fun heights(powers: List<Double>): List<Float> {
-    val top = powers.max()
-    if (top < 1e-5) return powers.map { 0f } // under -50 decibels it's silence
+/** The loudest has the whole height, also when all of it is quiet. The height is 30 decibels, because music is never much quieter than its loudest part. */
+fun heights(powers: List<Double>, top: Double = powers.maxOrNull() ?: 0.0): List<Float> {
+    if (top < 1e-9) return powers.map { 0f } // less than one step of 16 bits, there is nothing to hear
     return powers.map { (1 + 10 * log10(maxOf(it / top, 1e-9)) / 30).coerceAtLeast(0.0).toFloat() }
 }
 

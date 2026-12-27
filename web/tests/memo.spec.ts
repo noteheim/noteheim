@@ -1,4 +1,4 @@
-import { expect, type Browser, type Page } from "@playwright/test";
+import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { type Server, test } from "./server";
 
 const bubbles = (p: Page) => p.locator("article");
@@ -18,10 +18,10 @@ function wav() {
   return data.toString("base64");
 }
 
-/** A device whose microphone hears a tone. Playwright's WebKit has no microphone and can't record, unlike Safari. */
-async function device(server: Server, browser: Browser, error = "") {
+/** A device whose microphone hears a tone, `gain` makes it quiet. Playwright's WebKit has no microphone and can't record, unlike Safari. */
+async function device(server: Server, browser: Browser, error = "", gain = 1) {
   const page = await server.device(browser);
-  await page.evaluate(([error, wav]) => {
+  await page.evaluate(([error, wav, gain]) => {
     window.MediaRecorder ??= class {
       static isTypeSupported = () => false;
       state = "inactive";
@@ -41,12 +41,12 @@ async function device(server: Server, browser: Browser, error = "") {
       const audio = new AudioContext();
       const tone = audio.createOscillator();
       const out = audio.createMediaStreamDestination();
-      tone.connect(out);
+      tone.connect(new GainNode(audio, { gain })).connect(out);
       tone.start();
       (window as any).stream = out.stream;
       return out.stream;
     };
-  }, [error, wav()]);
+  }, [error, wav(), gain] as const);
   return page;
 }
 const live = (p: Page) => p.evaluate(() => (window as any).stream.getTracks()[0].readyState === "live");
@@ -143,14 +143,36 @@ test("an interrupted memo waits in the text field and a forbidden microphone is 
 });
 
 /** Ten seconds: quiet, loud, silent. */
-function sound() {
+function sound(gain = 1) {
   const data = Buffer.alloc(44 + 160_000);
   wavHead(data);
-  for (let i = 0; i < 80_000; i++) data.writeInt16LE(Math.round((i < 30_000 ? 2000 : i < 60_000 ? 20_000 : 0) * Math.sin(i / 3)), 44 + i * 2);
+  for (let i = 0; i < 80_000; i++) data.writeInt16LE(Math.round((i < 30_000 ? 2000 : i < 60_000 ? 20_000 : 0) * gain * Math.sin(i / 3)), 44 + i * 2);
   return data;
 }
 /** Of every bar, from 0 to 12. */
-const heights = async (p: Page) => (await p.locator(".played").getAttribute("d"))!.split("M").slice(1).map((b) => Number(b.split("V")[1]) - 14);
+const heights = async (p: Page | Locator) => (await p.locator(".played").getAttribute("d"))!.split("M").slice(1).map((b) => Number(b.split("V")[1]) - 14);
+
+test("a quiet sound has a waveform as high as a loud one", async ({ server, browser }) => {
+  const page = await device(server, browser, "", 0.001);
+  await mic(page).click();
+  // Already while it's recorded.
+  await expect(page.locator(".bar > svg path")).toHaveAttribute("d", /V26\.0/);
+  await expect(page.locator("footer time")).toHaveText("0:01");
+  await page.getByRole("button", { name: "Send recording" }).click();
+  await expect(saved(page)).toHaveCount(1);
+  expect(Math.max(...(await heights(page)))).toBeCloseTo(12, 0);
+  await page.reload();
+
+  for (const [i, gain] of [1, 0.0025].entries()) {
+    await page.locator('input[type="file"]').setInputFiles({ name: "song.wav", mimeType: "audio/wav", buffer: sound(gain) });
+    await expect(page.locator("footer li")).toHaveCount(1);
+    await page.getByRole("button", { name: "Save", exact: true }).click();
+    await expect(saved(page)).toHaveCount(i + 2);
+  }
+  const [loud, quiet] = await Promise.all([1, 2].map((i) => heights(bubbles(page).nth(i))));
+  for (const i of [2, 25, 45]) expect(Math.abs(loud[i] - quiet[i])).toBeLessThan(0.5);
+  expect(quiet[25]).toBeCloseTo(12, 0);
+});
 
 test("an audio file shows how loud it is, also when an older app has sent it", async ({ server, browser }) => {
   const [a, b] = [await server.device(browser), await server.device(browser)];

@@ -22,7 +22,12 @@ import kotlin.math.log10
 class Recording(context: Context, private val interrupted: () -> Unit) {
     var seconds by mutableDoubleStateOf(0.0)
         private set
-    val levels = mutableStateListOf<Float>()
+    /** The power of every moment, and of the loudest one. */
+    val levels = mutableStateListOf<Double>()
+    var top = 0.0
+        private set
+    /** Now, from 0 to 1. In decibels, because that is how ears work. */
+    val loud get() = (1 + log10(maxOf(levels.lastOrNull() ?: 0.0, 1e-9)) / 5).coerceIn(0.0, 1.0).toFloat()
     var paused by mutableStateOf(false)
         private set
 
@@ -63,9 +68,9 @@ class Recording(context: Context, private val interrupted: () -> Unit) {
         val now = SystemClock.elapsedRealtime()
         if (!paused) {
             seconds += (now - last) / 1000.0
-            // In decibels, because that is how ears work. Under -50 it's silence.
-            val loud = recorder.maxAmplitude / 32768f
-            levels += (1 + 20 * log10(maxOf(loud, 1e-9f)) / 50).coerceIn(0f, 1f)
+            val power = (recorder.maxAmplitude / 32768.0).let { it * it }
+            top = maxOf(top, power)
+            levels += power
         }
         last = now
     }

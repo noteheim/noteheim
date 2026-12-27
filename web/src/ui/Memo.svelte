@@ -2,7 +2,7 @@
   import { formatDuration, type Prepared } from "../lib/media";
   import { isTouch } from "../lib/platform";
   import { explain, Recording } from "../lib/record.svelte";
-  import { bars } from "../lib/wave";
+  import { bars, heights } from "../lib/wave";
   import { wrote } from "../lib/speech.svelte";
   import { send } from "../lib/sync";
   import { ui } from "../lib/ui.svelte";
@@ -146,7 +146,7 @@
     {#if mode === "hold"}
       <span class="hint" style:translate="{x / 2}px" style:opacity={1 + x / CANCEL}><Icon name="back" size={16} />Slide to cancel</span>
     {:else}
-      {const levels = $derived((r?.levels ?? []).slice(-60))}
+      {const levels = $derived(r ? heights(r.levels.slice(-60), r.top) : [])}
       <svg viewBox="0 0 240 28" preserveAspectRatio="none" aria-hidden="true"><path d={bars([...Array(60 - levels.length).fill(0), ...levels])} /></svg>
       <button class="icon-button" aria-label={r?.paused ? "Continue recording" : "Pause recording"} disabled={!r} onclick={() => r!.pause(!r!.paused)}><Icon name={r?.paused ? "mic" : "pause"} /></button>
     {/if}
@@ -157,7 +157,7 @@
   <!-- mousedown would move the focus and close the phone's keyboard -->
   <button
     class={["mic", mode]} aria-label={mode === "free" ? "Send recording" : "Record a voice memo"} title={mode ? null : HINT}
-    style:translate="{x}px {y}px" style:--loud={mode === "hold" ? (r?.levels.at(-1) ?? 0) : 0}
+    style:translate="{x}px {y}px" style:--loud={mode === "hold" ? (r?.loud ?? 0) : 0}
     onmousedown={(e) => e.preventDefault()} oncontextmenu={(e) => e.preventDefault()}
     {onpointerdown} {onpointermove} {onpointerup} onpointercancel={() => mode === "hold" && lock()} {onclick}
   ><Icon name={mode === "free" ? "send" : "mic"} /></button>
