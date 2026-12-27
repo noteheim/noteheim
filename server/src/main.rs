@@ -128,8 +128,8 @@ async fn web(uri: Uri, headers: HeaderMap) -> Response {
     h.insert(
         header::CONTENT_SECURITY_POLICY,
         HeaderValue::from_static(
-            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data: https://tile.openstreetmap.org; media-src 'self' blob:; \
-             connect-src 'self' https://raw.githubusercontent.com; \
+            "default-src 'self'; script-src 'self' 'wasm-unsafe-eval'; img-src 'self' blob: data:; media-src 'self' blob:; \
+             connect-src 'self' https://raw.githubusercontent.com https://tiles.openfreemap.org; \
              style-src 'self' 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'",
         ),
     );

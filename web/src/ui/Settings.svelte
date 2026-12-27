@@ -211,7 +211,7 @@
 
 {#snippet mapsRow()}
   <button class="row" role="switch" aria-checked={ui.maps} onclick={() => ((ui.maps = !ui.maps), localStorage.setItem("maps", ui.maps ? "always" : "tap"))}>
-    <span>Show maps right away<small>{ui.maps ? "OpenStreetMap sees your IP address and the area of the map" : "Only after you tap one"}</small></span>
+    <span>Show maps right away<small>{ui.maps ? "OpenFreeMap sees your IP address and the area of the map" : "Only after you tap one"}</small></span>
     <span class="switch"></span>
   </button>
 {/snippet}

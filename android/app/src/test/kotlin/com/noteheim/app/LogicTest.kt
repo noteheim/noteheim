@@ -307,13 +307,29 @@ class LogicTest {
     @Test
     fun aMapHasTheTilesAroundThePlace() {
         val t = tiles(Place(48.1439, 17.1097, 14.0), 320f, 180f)
-        assertTrue(t.any { it.z == 15 && it.x == 17941 && it.y == 11370 })
+        assertTrue(t.any { it.z == 13 && it.x == 4485 && it.y == 2842 })
         // Together they cover all of it.
-        assertTrue(t.minOf { it.left } <= -160 && t.maxOf { it.left } + 256 >= 160 && t.minOf { it.top } <= -90 && t.maxOf { it.top } + 256 >= 90)
+        assertTrue(t.minOf { it.left } <= -160 && t.maxOf { it.left } + Tiles.SIZE >= 160 && t.minOf { it.top } <= -90 && t.maxOf { it.top } + Tiles.SIZE >= 90)
         // At the edge of the world the other side follows, and there is nothing above the pole.
-        assertTrue(tiles(Place(0.0, 180.0), 320f, 180f).map { it.x }.containsAll(listOf(0, 32767)))
+        assertTrue(tiles(Place(0.0, 180.0), 320f, 180f).map { it.x }.containsAll(listOf(0, 8191)))
         assertTrue(tiles(Place(90.0, 0.0), 320f, 180f).all { it.y >= 0 })
-        assertEquals(2, zoom(Place(0.0, 0.0, 9_000_000.0)))
+        assertEquals(0, zoom(Place(0.0, 0.0, 9_000_000.0)))
+    }
+
+    /** The same tile is in the web tests. */
+    @Test
+    fun aTileOfTheMapIsRead() {
+        val tile = "1a300a05776174657212121803220e0900001a804000008040ff3f000f1a05636c61737322070a05726976657228802078021a3d0a05706c616365120f1204000001011801220509802080101a05636c6173731a046e616d6522060a04746f776e22090a07c5bd696c696e612880207802".chunked(2).map { it.toInt(16).toByte() }.toByteArray()
+        val layers = Tiles.read(tile)
+        assertEquals(listOf(0f, 0f, 1024f, 0f, 1024f, 1024f, 0f, 1024f, 0f, 0f), layers["water"]!!.single().lines.single().toList())
+        val town = layers["place"]!!.single()
+        assertEquals("Žilina", town["name"])
+        assertEquals(listOf(512f, 256f), town.lines.single().toList())
+        // A broken one is refused or read wrong, but nothing else happens.
+        for (i in tile.indices) for (byte in listOf(0, 127, -1)) try {
+            Tiles.read(tile.copyOf().also { it[i] = byte.toByte() })
+        } catch (_: java.io.IOException) {
+        }
     }
 
     @Test

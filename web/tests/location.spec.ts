@@ -1,6 +1,7 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 import { shareKey } from "../src/lib/crypto";
 import { distance, formatPlace, mapsLink, moved, parsePlace, readable, written } from "../src/lib/geo";
+import { read } from "../src/lib/map";
 import type { Op } from "../src/lib/types";
 import { CLOUD, type Server, test } from "./server";
 
@@ -36,6 +37,23 @@ test("locations are read strictly and noise is not a move", ({ browserName }) =>
   expect(shareKey("07".repeat(32), "00000000-0000-7000-8000-000000000001")).toBe("ea20dc98c18f06c76d127cc118611012adbf6946b03d851ebd81a0110d8b9556");
 });
 
+test("a tile of the map is read, and a broken one can't hang it", ({ browserName }) => {
+  test.skip(browserName !== "chromium", "runs without a browser, once is enough");
+  const tile = new Uint8Array(Buffer.from(WATER, "hex"));
+  expect(read(tile)).toEqual({
+    water: [{ tags: {}, type: 3, lines: [[0, 0, 1024, 0, 1024, 1024, 0, 1024, 0, 0]] }],
+    place: [{ tags: { class: "town", name: "Žilina" }, type: 1, lines: [[512, 256]] }],
+  });
+  for (let i = 0; i < tile.length; i++)
+    for (const byte of [0, 127, 255]) {
+      const broken = tile.with(i, byte);
+      try {
+        read(broken);
+      } catch {}
+    }
+  expect(() => read(new Uint8Array([0xff]))).toThrow();
+});
+
 /** Every device is at the same place, and there is no real map. */
 async function device(server: Server, browser: Browser, here = { latitude: 48.14861, longitude: 17.1077, accuracy: 8 }) {
   const page = await server.device(browser, isolated);
@@ -48,10 +66,12 @@ async function device(server: Server, browser: Browser, here = { latitude: 48.14
   return Object.assign(page, { sent: list });
 }
 const tiles: string[] = [];
+/** A tile with nothing but water and the name of a town. The same is in the Android tests. */
+const WATER = "1a300a05776174657212121803220e0900001a804000008040ff3f000f1a05636c61737322070a05726976657228802078021a3d0a05706c616365120f1204000001011801220509802080101a05636c6173731a046e616d6522060a04746f776e22090a07c5bd696c696e612880207802";
 /** With a service worker, WebKit's requests wouldn't get to prepare(), and the tests would load maps from the real server. */
 const isolated = { serviceWorkers: "block" } as const;
 const prepare = (page: Page) =>
-  page.context().route("https://tile.openstreetmap.org/**", (r) => (tiles.push(r.request().url()), r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256"><rect width="256" height="256" fill="#ddd"/></svg>' })));
+  page.context().route("https://tiles.openfreemap.org/**", (r) => (tiles.push(r.request().url()), r.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, body: Buffer.from(WATER, "hex") })));
 
 /** Positions that leave the device, over either kind of connection. */
 function sent(page: Page) {
@@ -75,11 +95,11 @@ async function menu(page: Page, item: string) {
 test("a location is sent, shown on other devices and never readable on the server", async ({ server, browser }) => {
   const [a, b] = [await device(server, browser), await device(server, browser)];
   const requests: string[] = [];
-  for (const p of [a, b]) p.on("request", (r) => r.url().includes("openstreetmap") || requests.push(r.url() + (r.postData() ?? "")));
+  for (const p of [a, b]) p.on("request", (r) => r.url().includes("openfreemap") || requests.push(r.url() + (r.postData() ?? "")));
   await add(a, "Send this location");
   await expect(saved(a)).toHaveCount(1);
   await expect(bubbles(b)).toContainText("Accurate to about 8 m");
-  await expect(bubbles(b).locator(".map img").first()).toBeVisible();
+  await expect(bubbles(b).locator(".map canvas")).toBeVisible();
   await expect(bubbles(b)).not.toContainText("geo:");
   await bubbles(b).locator("strong").click({ button: "right" });
   await expect(b.getByRole("menuitem", { name: "Copy maps link" })).toBeVisible();
@@ -209,8 +229,9 @@ test("maps wait for a tap when they should", async ({ server, browser }) => {
   expect(tiles).toEqual([]);
   await expect(bubbles(a).locator(".town")).toHaveCSS("background-image", /map\.webp/);
   await bubbles(a).getByRole("button", { name: "Show map" }).click();
-  await expect(bubbles(a).locator(".map img").first()).toBeVisible();
-  await expect.poll(() => tiles.length).toBeGreaterThan(0);
+  const corner = () => bubbles(a).locator("canvas").evaluate((c: HTMLCanvasElement) => [...c.getContext("2d")!.getImageData(5, 5, 1, 1).data]);
+  await expect.poll(corner).toEqual([0xa9, 0xd0, 0xe2, 255]); // water
+  expect(tiles[0]).toMatch(/\/planet\/latest\/13\/\d+\/\d+\.pbf$/);
 });
 
 test("without permission it says what to do", async ({ server, browser }) => {

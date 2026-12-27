@@ -22,7 +22,7 @@ async function open(context: BrowserContext, server: Server, before?: string) {
       if (command === "locate") return args.on ? { lat: 48.14861, lon: 17.1077, acc: 8 } : null; // on a Mac, which WebKit says to be
       return command === "preview" ? { title: "A page", description: "" } : null;
     };
-    w.__TAURI__ = { core: { invoke, convertFileSrc: (path: string) => `https://tile.openstreetmap.org/${path}` }, event: { listen: async () => {} } };
+    w.__TAURI__ = { core: { invoke }, event: { listen: async () => {} } };
   }, before);
   await page.goto(server.url);
   return page;
@@ -226,7 +226,7 @@ test("notes go to another server only from a device without one", async ({ serve
 
 test("a live location without an account never leaves the device", async ({ server, browser }) => {
   const context = await browser.newContext({ serviceWorkers: "block", permissions: ["geolocation"], geolocation: { latitude: 48.14861, longitude: 17.1077, accuracy: 8 } });
-  await context.route("https://tile.openstreetmap.org/**", (r) => r.fulfill({ contentType: "image/svg+xml", body: '<svg xmlns="http://www.w3.org/2000/svg"/>' }));
+  await context.route("https://tiles.openfreemap.org/**", (r) => r.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, body: "" }));
   const app = await open(context, server);
   await app.getByRole("button", { name: "Use without an account" }).click();
   await note(app).waitFor();

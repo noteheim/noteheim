@@ -513,7 +513,7 @@ private fun UpdateSwitch() {
 @Composable
 private fun MapSwitch() {
     val context = LocalContext.current
-    Toggle("Show maps right away", if (Maps.always) "OpenStreetMap sees your IP address and the area of the map" else "Only after you tap one", Maps.always) { Maps.set(context, it) }
+    Toggle("Show maps right away", if (Maps.always) "OpenFreeMap sees your IP address and the area of the map" else "Only after you tap one", Maps.always) { Maps.set(context, it) }
 }
 
 @Composable

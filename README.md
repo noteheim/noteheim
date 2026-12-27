@@ -48,7 +48,7 @@ What to know before you trust it:
 - The web app comes from the server, so whoever controls the server could change it to steal your password. The Android and desktop apps don't have this problem.
 - Whoever has the server's data can try to guess the password, so choose a long one.
 - If you forget the password and have no signed-in device left, nobody can recover the notes.
-- Maps come from OpenStreetMap, which sees your IP address and roughly what area you look at. Turn off "Show maps right away" in Settings to load them only after a tap.
+- Maps come from [OpenFreeMap](https://openfreemap.org), which sees your IP address and roughly what area you look at. Turn off "Show maps right away" in Settings to load them only after a tap.
 - While you share a live location, the server can tell when somebody looks at it and whether you move, but not where you are.
 - Transcripts are made on your device. Turning them on downloads the languages you choose from GitHub.
 - Update checks send anonymous stats. To stop them, turn off "Check for updates" in Settings of the apps, and set `NOTEHEIM_UPDATES=off` on the server.

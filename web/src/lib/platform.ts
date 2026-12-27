@@ -150,10 +150,6 @@ export function locate(found: (f: Fix) => void, failed: (text: string, denied: b
   return () => navigator.geolocation.clearWatch(id);
 }
 
-/** Tiles of the map, see Map.svelte. The desktop app loads them itself, because their server wants to know which app it is. */
-export const tileUrl = (z: number, x: number, y: number) =>
-  isDesktop ? (window as any).__TAURI__.core.convertFileSrc(`${z}/${x}/${y}`, "tile") : `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
-
 /** Apple's maps on Apple's devices, whatever is there on Android, and a page elsewhere. */
 export function mapsUrl(p: Place) {
   const at = `${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;

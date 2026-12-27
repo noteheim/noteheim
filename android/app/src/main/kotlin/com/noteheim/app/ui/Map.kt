@@ -18,10 +18,8 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.wrapContentSize
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
@@ -54,25 +52,27 @@ import androidx.compose.ui.graphics.vector.PathParser
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.LinkAnnotation
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.repeatOnLifecycle
-import coil3.compose.AsyncImage
-import coil3.network.NetworkHeaders
-import coil3.network.httpHeaders
-import coil3.request.ImageRequest
-import com.noteheim.app.BuildConfig
 import com.noteheim.app.LOOK
 import com.noteheim.app.Live
 import com.noteheim.app.Message
 import com.noteheim.app.Place
 import com.noteheim.app.Repo
+import com.noteheim.app.Tiles
 import com.noteheim.app.geoLink
 import com.noteheim.app.isLive
 import com.noteheim.app.mapsLink
@@ -88,6 +88,7 @@ import kotlin.math.asinh
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.log2
+import kotlin.math.pow
 import kotlin.math.tan
 
 /** Whether maps are loaded without a tap on this phone. */
@@ -106,20 +107,14 @@ object Maps {
     }
 }
 
-/** Another provider only needs another address here. The credit below belongs to it. */
-private fun tileUrl(z: Int, x: Int, y: Int) = "https://tile.openstreetmap.org/$z/$x/$y.png"
-private const val CREDIT = "https://www.openstreetmap.org/copyright"
-
-/** Their rules ask apps to say who they are. */
-private val sender = NetworkHeaders.Builder().set("User-Agent", "Noteheim/${BuildConfig.VERSION_NAME} (+https://github.com/noteheim/noteheim)").build()
-
-private const val TILE = 256
+/** Metres in one dp at the equator, when the whole world is one tile. */
+private const val GROUND = 40_075_017.0 / Tiles.SIZE
 
 /** A part of the map, and where it is from the place itself. */
 data class Tile(val z: Int, val x: Int, val y: Int, val left: Float, val top: Float)
 
 /** Close enough to see the streets, and far enough to see all of where it can be. */
-fun zoom(p: Place) = floor(log2(156_543 * cos(p.lat * PI / 180) * 70 / maxOf(1.0, p.acc ?: 0.0))).toInt().coerceIn(2, 15)
+fun zoom(p: Place) = floor(log2(GROUND * cos(p.lat * PI / 180) * 70 / maxOf(1.0, p.acc ?: 0.0))).toInt().coerceIn(0, 13)
 
 fun tiles(p: Place, width: Float, height: Float): List<Tile> {
     val z = zoom(p)
@@ -127,13 +122,13 @@ fun tiles(p: Place, width: Float, height: Float): List<Tile> {
     // Web Mercator ends at 85 degrees.
     val y = (1 - asinh(tan(p.lat.coerceIn(-85.0, 85.0) * PI / 180)) / PI) / 2 * n
     val x = (p.lon + 180) / 360 * n
-    val (w, h) = width / 2.0 / TILE to height / 2.0 / TILE
+    val (w, h) = width / 2.0 / Tiles.SIZE to height / 2.0 / Tiles.SIZE
     return (floor(x - w).toInt()..floor(x + w).toInt()).flatMap { i ->
-        (maxOf(0, floor(y - h).toInt())..minOf(n - 1, floor(y + h).toInt())).map { j -> Tile(z, i.mod(n), j, ((i - x) * TILE).toFloat(), ((j - y) * TILE).toFloat()) }
+        (maxOf(0, floor(y - h).toInt())..minOf(n - 1, floor(y + h).toInt())).map { j -> Tile(z, i.mod(n), j, ((i - x) * Tiles.SIZE).toFloat(), ((j - y) * Tiles.SIZE).toFloat()) }
     }
 }
 
-/** The colors turned around but not the hues, like the filter in web/src/ui/Map.svelte. */
+/** For the drawn town: the colors turned around but not the hues, like the filter in web/src/ui/Map.svelte. */
 private val night = ColorFilter.colorMatrix(
     ColorMatrix(
         floatArrayOf(
@@ -144,6 +139,7 @@ private val night = ColorFilter.colorMatrix(
         ),
     ),
 )
+private val CREDITS = listOf("OpenMapTiles" to "https://www.openmaptiles.org/", "OpenStreetMap" to "https://www.openstreetmap.org/copyright")
 private val pin by lazy { PathParser().parsePathString("M17 40C8 29 2 23 2 16a15 15 0 0 1 30 0c0 7-6 13-15 24z").toPath() }
 
 /** A part of the drawn town that stands in for a map. Only this part is read, and only while it's on the screen. */
@@ -156,7 +152,7 @@ private fun town(context: Context, p: Place, width: Int, height: Int) = context.
     all.decodeRegion(Rect(x, y, x + width, y + height), null).asImageBitmap().also { all.recycle() }
 }
 
-/** A few pictures from OpenStreetMap around a place. [press] is what a touch does, once the map is there. */
+/** A map of what is around a place. [press] is what a touch does, once the map is there. */
 @Composable
 fun PlaceMap(p: Place, press: Modifier) {
     val c = LocalPalette.current
@@ -164,7 +160,7 @@ fun PlaceMap(p: Place, press: Modifier) {
     val uri = LocalUriHandler.current
     val dark = c.bar.luminance() < .5f
     var wanted by rememberSaveable { mutableStateOf(false) }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(180.dp).clipToBounds().background(if (dark) Color(0xFF23292C) else Color(0xFFE6E3DC))) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(180.dp).clipToBounds().background(if (dark) Color(0xFF23292C) else Color(0xFFEFEBE2))) {
         if (!Maps.always && !wanted) {
             // Two of its pixels for every dp. It stays the same while a live location moves.
             val (width, height) = (maxWidth.value * 2).toInt() to (maxHeight.value * 2).toInt()
@@ -180,17 +176,23 @@ fun PlaceMap(p: Place, press: Modifier) {
         }
         val (width, height) = maxWidth to maxHeight
         Box(Modifier.fillMaxSize().then(press).semantics { contentDescription = "Map" }) {
-            for (t in remember(p, width) { tiles(p, width.value, height.value) }) {
-                val picture = remember(t.z, t.x, t.y) { ImageRequest.Builder(context).data(tileUrl(t.z, t.x, t.y)).httpHeaders(sender).build() }
-                AsyncImage(
-                    picture, null,
-                    Modifier.wrapContentSize(Alignment.TopStart, unbounded = true).offset(width / 2 + t.left.dp, height / 2 + t.top.dp).size(TILE.dp),
-                    colorFilter = night.takeIf { dark },
-                )
+            val loaded = remember { mutableMapOf<Triple<Int, Int, Int>, Map<String, List<Tiles.Shape>>>() }
+            val density = LocalDensity.current.density
+            // While a live location moves, the last picture stays until there is a new one.
+            val picture by produceState<ImageBitmap?>(null, p, width, dark) {
+                value = withContext(Dispatchers.IO) {
+                    val found = tiles(p, width.value, height.value).mapNotNull { t ->
+                        val key = Triple(t.z, t.x, t.y)
+                        val layers = loaded[key] ?: Tiles.load(context, t.z, t.x, t.y)?.also { loaded[key] = it }
+                        layers?.let { Tiles.Placed(it, t.left + width.value / 2, t.top + height.value / 2) }
+                    }
+                    if (found.isEmpty()) null else Tiles.draw(found, width.value, height.value, density, 2f.pow((zoom(p) - 13) * .6f), dark).asImageBitmap()
+                } ?: value
             }
+            picture?.let { Image(it, null, Modifier.fillMaxSize()) }
             Canvas(Modifier.fillMaxSize()) {
                 val dp = 1.dp.toPx()
-                val radius = ((p.acc ?: 0.0) * (1 shl zoom(p)) / (156_543 * cos(p.lat * PI / 180))).toFloat().dp.toPx()
+                val radius = ((p.acc ?: 0.0) * (1 shl zoom(p)) / (GROUND * cos(p.lat * PI / 180))).toFloat().dp.toPx()
                 if (radius > 12.dp.toPx()) {
                     drawCircle(Marigold.copy(alpha = .2f), radius)
                     drawCircle(Color(0x8C7D5000), radius, style = Stroke(1.5.dp.toPx()))
@@ -207,8 +209,10 @@ fun PlaceMap(p: Place, press: Modifier) {
             }
         }
         Text(
-            "© OpenStreetMap contributors",
-            Modifier.align(Alignment.BottomEnd).background(if (dark) Color(0xCC1C2326) else Color(0xCCFFFFFF), RoundedCornerShape(topStart = 6.dp)).clickable { uri.openUri(CREDIT) }.padding(horizontal = 6.dp, vertical = 1.dp),
+            buildAnnotatedString {
+                CREDITS.forEach { (name, url) -> append(if (length == 0) "© " else " © "); withLink(LinkAnnotation.Url(url, TextLinkStyles(SpanStyle(c.ink)))) { append(name) } }
+            },
+            Modifier.align(Alignment.BottomEnd).background(if (dark) Color(0xCC1C2326) else Color(0xCCFFFFFF), RoundedCornerShape(topStart = 6.dp)).padding(horizontal = 6.dp, vertical = 1.dp),
             c.ink, fontSize = 11.sp, lineHeight = 16.sp,
         )
     }
