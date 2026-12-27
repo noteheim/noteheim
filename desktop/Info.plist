@@ -11,5 +11,7 @@
   <string>Noteheim records voice memos, encrypted before they leave this Mac.</string>
   <key>NSLocationUsageDescription</key>
   <string>Noteheim adds your location to a note when you ask it to.</string>
+  <key>NSLocationWhenInUseUsageDescription</key>
+  <string>Noteheim adds your location to a note when you ask it to.</string>
 </dict>
 </plist>

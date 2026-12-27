@@ -112,6 +112,7 @@ export async function open(f: FileInfo) {
 
 /* ---------- Location ---------- */
 
+const LOST = "Your location can't be found. It may help to go outside or to turn on Wi-Fi.";
 type Fix = { lat: number; lon: number; acc: number };
 
 /** Follows where this device is, until the returned function is called. `denied`: it won't get better by waiting. */
@@ -119,10 +120,19 @@ export function locate(found: (f: Fix) => void, failed: (text: string, denied: b
   const refused = `Noteheim isn't allowed to use your location. You can change it in the ${isDesktop ? "privacy settings of this computer" : "browser's settings for this page"}.`;
   if (shell === "macos") {
     // The webview on a Mac has no location, so the app asks the system.
-    const ask = () => invoke("locate").then((f: Fix) => found(f), (e) => failed(e === "denied" ? refused : "Your location can't be found.", e === "denied"));
-    void ask();
-    const timer = setInterval(ask, 10_000);
-    return () => clearInterval(timer);
+    let [seconds, last] = [0, -Infinity];
+    const timer = setInterval(async () => {
+      if (++seconds - last < 10) return;
+      try {
+        found(await invoke("locate", { on: true }));
+        last = seconds;
+      } catch (e) {
+        if (e === "denied") (stop(), failed(refused, true));
+        else if (seconds % 20 === 0) failed(LOST, false);
+      }
+    }, 1000);
+    const stop = () => (clearInterval(timer), void invoke("locate", { on: false }).catch(() => {}));
+    return stop;
   }
   if (!isSecureContext || !navigator.geolocation) {
     const text = isSecureContext ? "This browser can't find your location." : "Browsers find your location only on https:// addresses. Open Noteheim with HTTPS or use one of the apps.";
@@ -131,7 +141,7 @@ export function locate(found: (f: Fix) => void, failed: (text: string, denied: b
   }
   const id = navigator.geolocation.watchPosition(
     ({ coords: c }) => found({ lat: c.latitude, lon: c.longitude, acc: c.accuracy }),
-    (e) => (e.code === e.PERMISSION_DENIED ? failed(refused, true) : failed("Your location can't be found. It may help to go outside or to turn on Wi-Fi.", false)),
+    (e) => (e.code === e.PERMISSION_DENIED ? failed(refused, true) : failed(LOST, false)),
     { enableHighAccuracy: true, maximumAge: 5000, timeout: 30_000 },
   );
   return () => navigator.geolocation.clearWatch(id);

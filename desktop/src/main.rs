@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod map;
 mod preview;
 #[cfg(any(target_os = "macos", target_os = "linux"))]
 mod shell;
@@ -418,7 +419,7 @@ fn main() {
         .manage(Dropped::default())
         .manage(started)
         .manage(update::Found::default())
-        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, read_file, clipboard_image, ready, notify, update::updates, update::set_updates, update::check_update, update::install_update])
+        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, read_file, clipboard_image, ready, notify, map::locate, update::updates, update::set_updates, update::check_update, update::install_update])
         // Linux refuses everything nobody answers. The system still asks where it has its own question.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Microphone | PermissionKind::Geolocation => PermissionResponse::Allow,
@@ -430,11 +431,21 @@ fn main() {
                 responder.respond(stream(request).unwrap_or_else(failed));
             });
         })
+        .register_asynchronous_uri_scheme_protocol("tile", |context, request, responder| {
+            let cache = context.app_handle().path().app_cache_dir();
+            std::thread::spawn(move || {
+                let path = percent_encoding::percent_decode_str(request.uri().path().trim_start_matches('/')).decode_utf8_lossy();
+                let png = cache.map_err(|e| e.to_string()).and_then(|c| map::tile(&c.join("tiles"), &path));
+                let answer = HttpResponse::builder().header("Content-Type", "image/png").status(if png.is_ok() { 200 } else { 404 });
+                responder.respond(answer.body(png.unwrap_or_default()).expect("a valid response"));
+            });
+        })
         .setup(move |app| {
             #[cfg(target_os = "macos")]
             let hidden = hidden || opened_at_login();
             if let Ok(dir) = app.path().app_cache_dir() {
                 let _ = std::fs::remove_dir_all(dir.join("opened"));
+                map::forget_old(&dir.join("tiles"));
             }
             let window = WebviewWindowBuilder::new(app, "main", WebviewUrl::default())
                 .title("Noteheim")

@@ -162,7 +162,7 @@
 </div>
 
 <style>
-  .bar { position: absolute; z-index: 2; inset: auto 50px 5px 6px; height: 44px; background: var(--bar); display: flex; align-items: center; gap: 10px; padding-left: 8px; overflow: hidden; animation: appear 0.12s; }
+  .bar { position: absolute; z-index: 2; inset: auto 50px 5px 6px; height: 44px; display: flex; align-items: center; gap: 10px; padding-left: 8px; overflow: hidden; animation: appear 0.12s; }
   .bar .icon-button:first-child { margin-left: -8px; }
   .dot { flex: none; width: 10px; height: 10px; border-radius: 50%; background: var(--danger); animation: blink 1.2s ease-in-out infinite alternate; }
   .still { animation: none; opacity: 0.4; }
@@ -177,6 +177,6 @@
   .mic { position: relative; z-index: 3; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; color: var(--quiet); touch-action: none; user-select: none; -webkit-user-select: none; -webkit-touch-callout: none; transition: background-color 0.12s, scale 0.12s; }
   .hold, .free { background: var(--marigold); color: var(--on-marigold); }
   .hold { scale: 1.45; box-shadow: 0 0 0 calc(var(--loud) * 14px) color-mix(in srgb, var(--marigold) 35%, transparent); transition: scale 0.12s, box-shadow 0.08s; }
-  .lock { position: absolute; z-index: 2; left: 0; bottom: 64px; width: 44px; height: 84px; display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; border-radius: 22px; background: var(--bar); color: var(--quiet); box-shadow: 0 2px 10px rgb(0 0 0 / 0.25); animation: rise 0.18s; }
+  .lock { position: absolute; z-index: 2; left: calc(50% - 22px); bottom: 64px; width: 44px; height: 84px; display: flex; flex-direction: column; align-items: center; justify-content: space-evenly; border-radius: 22px; background: var(--bar); color: var(--quiet); box-shadow: 0 2px 10px rgb(0 0 0 / 0.25); animation: rise 0.18s; }
   @media (hover: hover) { .mic:not(.hold, .free):hover { background: var(--field); color: var(--ink); } }
 </style>
