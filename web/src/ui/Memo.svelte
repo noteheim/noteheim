@@ -1,7 +1,8 @@
 <script lang="ts">
   import { formatDuration, type Prepared } from "../lib/media";
   import { isTouch } from "../lib/platform";
-  import { bars, explain, Recording } from "../lib/record.svelte";
+  import { explain, Recording } from "../lib/record.svelte";
+  import { bars } from "../lib/wave";
   import { wrote } from "../lib/speech.svelte";
   import { send } from "../lib/sync";
   import { ui } from "../lib/ui.svelte";

@@ -452,7 +452,7 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
             Item(Icons.download, "Save file", choose { save(context, target) })
             if (m.id in Speech.working) Item(Icons.stop, "Stop transcribing", choose { Speech.stop(m.id) })
             // A bigger one is hours long, and all of the sound has to fit into the memory.
-            else if (m.body.isEmpty() && target.mime.startsWith("audio/") && target.size < 100_000_000) Item(Icons.text, "Transcribe", choose {
+            else if (m.body.isEmpty() && target.isAudio && target.size < 100_000_000) Item(Icons.text, "Transcribe", choose {
                 if (Speech.langs.isNotEmpty()) Speech.start(m.id, target)
                 else {
                     ui.speech = true

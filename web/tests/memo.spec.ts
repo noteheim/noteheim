@@ -5,12 +5,15 @@ const bubbles = (p: Page) => p.locator("article");
 const saved = (p: Page) => p.getByTitle("Saved", { exact: true });
 const mic = (p: Page) => p.getByRole("button", { name: "Record a voice memo" });
 
+function wavHead(data: Buffer) {
+  data.write("RIFF", 0), data.writeUInt32LE(data.length - 8, 4), data.write("WAVEfmt ", 8), data.writeUInt32LE(16, 16);
+  data.writeUInt16LE(1, 20), data.writeUInt16LE(1, 22), data.writeUInt32LE(8000, 24), data.writeUInt32LE(16000, 28);
+  data.writeUInt16LE(2, 32), data.writeUInt16LE(16, 34), data.write("data", 36), data.writeUInt32LE(data.length - 44, 40);
+}
 /** A second of a tone, for WebKit. */
 function wav() {
   const data = Buffer.alloc(44 + 16000);
-  data.write("RIFF", 0), data.writeUInt32LE(data.length - 8, 4), data.write("WAVEfmt ", 8), data.writeUInt32LE(16, 16);
-  data.writeUInt16LE(1, 20), data.writeUInt16LE(1, 22), data.writeUInt32LE(8000, 24), data.writeUInt32LE(16000, 28);
-  data.writeUInt16LE(2, 32), data.writeUInt16LE(16, 34), data.write("data", 36), data.writeUInt32LE(16000, 40);
+  wavHead(data);
   for (let i = 0; i < 8000; i++) data.writeInt16LE(Math.round(8000 * Math.sin(i / 3)), 44 + i * 2);
   return data.toString("base64");
 }
@@ -138,3 +141,45 @@ test("an interrupted memo waits in the text field and a forbidden microphone is 
   await expect(denied.getByText("isn't allowed to use the microphone")).toBeVisible();
   await expect(mic(denied)).toBeVisible();
 });
+
+/** Ten seconds: quiet, loud, silent. */
+function sound() {
+  const data = Buffer.alloc(44 + 160_000);
+  wavHead(data);
+  for (let i = 0; i < 80_000; i++) data.writeInt16LE(Math.round((i < 30_000 ? 2000 : i < 60_000 ? 20_000 : 0) * Math.sin(i / 3)), 44 + i * 2);
+  return data;
+}
+/** Of every bar, from 0 to 12. */
+const heights = async (p: Page) => (await p.locator(".played").getAttribute("d"))!.split("M").slice(1).map((b) => Number(b.split("V")[1]) - 14);
+
+test("an audio file shows how loud it is, also when an older app has sent it", async ({ server, browser }) => {
+  const [a, b] = [await server.device(browser), await server.device(browser)];
+  const attach = async () => {
+    await a.locator('input[type="file"]').setInputFiles({ name: "song.wav", mimeType: "audio/wav", buffer: sound() });
+    await expect(a.locator("footer li")).toHaveCount(1);
+    await a.getByRole("button", { name: "Save", exact: true }).click();
+  };
+  await attach();
+  await expect(bubbles(b).locator(".time")).toHaveText("0:10 · 156 KB");
+  await expect(bubbles(b)).toContainText("song.wav"); // it isn't a memo
+  const [quiet, loud, silent] = [2, 25, 45].map(async (i) => (await heights(b))[i]);
+  expect(await loud).toBeCloseTo(12, 0);
+  expect(await quiet).toBeGreaterThan(2);
+  expect(await quiet).toBeLessThan(6);
+  expect(await silent).toBe(1);
+
+  // An app that doesn't measure is one that can't decode.
+  await a.evaluate(() => (window.OfflineAudioContext = class { constructor() { throw new Error(); } } as any));
+  await bubbles(a).click({ button: "right", position: { x: 5, y: 5 } });
+  await a.getByRole("menuitem", { name: "Delete" }).click();
+  await a.getByRole("button", { name: "Delete", exact: true }).click();
+  await expect(bubbles(b)).toHaveCount(0);
+  await attach();
+  await expect(bubbles(b)).toHaveCount(1);
+  expect(Math.max(...(await heights(b)))).toBe(1);
+  await b.getByRole("button", { name: "Play song.wav" }).click();
+  for (const p of [b, a]) await expect.poll(async () => Math.max(...(await heights(p)))).toBeCloseTo(12, 0);
+  await expect(bubbles(a)).not.toContainText("edited");
+  await expect.poll(() => b.locator("audio").evaluate((x: HTMLAudioElement) => x.currentTime)).toBeGreaterThan(0.2); // it goes on playing
+});
+

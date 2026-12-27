@@ -9,6 +9,7 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
@@ -148,9 +149,10 @@ fun DrawScope.bars(levels: List<Float>, color: Color) {
     }
 }
 
+/** [title] is above the wave, and [end] is at the end of the line under it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Audio(f: FileInfo, enabled: Boolean, note: String = "") {
+fun Audio(f: FileInfo, enabled: Boolean, note: String = "", first: () -> Unit = {}, title: @Composable () -> Unit = {}, end: @Composable () -> Unit = {}) {
     val c = LocalPalette.current
     val context = LocalContext.current
     val mine = Sound.id == f.id
@@ -162,10 +164,14 @@ fun Audio(f: FileInfo, enabled: Boolean, note: String = "") {
     SideEffect { slider.value = at.toFloat() }
     if (playing) LaunchedEffect(f.id) { while (true) withFrameMillis { Sound.follow() } }
     Row(Modifier.width(300.dp).padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Box(Modifier.size(46.dp).clip(CircleShape).background(Marigold).clickable(enabled) { Sound.toggle(context, f) }, Alignment.Center) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(Marigold).clickable(enabled) {
+            if (!mine) first()
+            Sound.toggle(context, f)
+        }, Alignment.Center) {
             Icon((if (playing) Icons.pause else Icons.play).value, if (playing) "Pause" else "Play ${f.name}", tint = OnMarigold)
         }
         Column(Modifier.weight(1f)) {
+            title()
             Slider(
                 slider, { Sound.seek(context, f, it.toDouble()) },
                 Modifier.fillMaxWidth().height(32.dp).semantics {
@@ -185,18 +191,19 @@ fun Audio(f: FileInfo, enabled: Boolean, note: String = "") {
                     }
                 },
             )
-            Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+            Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 val time = when {
                     mine && Sound.failed -> "It can't be played here"
                     playing || at > 0 -> "${formatDuration(floor(at))} / ${formatDuration(total)}"
-                    total > 0 -> formatDuration(total)
-                    else -> ""
+                    else -> listOf(if (total > 0) formatDuration(total) else "", note).filter { it.isNotEmpty() }.joinToString(" · ")
                 }
-                Text(listOf(time, note).filter { it.isNotEmpty() }.joinToString(" · "), color = c.quietOnNote, fontSize = 13.sp)
+                Text(time, color = c.quietOnNote, fontSize = 13.sp, maxLines = 1)
                 if (mine) {
                     val rate = Sound.rate(context).let { if (it % 1 == 0f) "${it.toInt()}×" else "$it×" }
                     Text(rate, Modifier.clickable(enabled) { Sound.faster(context) }.semantics { contentDescription = "Speed $rate" }.padding(horizontal = 10.dp, vertical = 2.dp), c.quietOnNote, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
                 }
+                Spacer(Modifier.weight(1f))
+                end()
             }
         }
     }

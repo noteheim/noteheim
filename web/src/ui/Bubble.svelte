@@ -5,10 +5,11 @@
   import { current, isHere, look, stopLive, whileSeen } from "../lib/live.svelte";
   import { speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
-  import { retry } from "../lib/sync";
+  import { addWaveform, retry } from "../lib/sync";
   import { isBigEmoji, onlyLink, parse, split } from "../lib/text";
   import type { FileInfo, Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
+  import { isAudio, isMemo } from "../lib/wave";
   import Audio from "./Audio.svelte";
   import Icon from "./Icon.svelte";
   import Picture from "./Picture.svelte";
@@ -22,7 +23,7 @@
   const FOLD = 280;
   /** Transcripts can be very long. Unless the search has found something in it. */
   let unfolded = $state(false);
-  const folded = $derived(!unfolded && !search && m.body.length > FOLD * 1.5 && others.some((f) => f.mime.startsWith("audio/")));
+  const folded = $derived(!unfolded && !search && m.body.length > FOLD * 1.5 && others.some(isAudio));
   const working = $derived(speech.working[m.id]);
   const parts = $derived(parse(folded ? `${m.body.slice(0, FOLD).replace(/\s+\S*$/, "")}… ` : m.body));
   const link = $derived(m.preview?.title ? onlyLink(m.body) : null);
@@ -32,6 +33,8 @@
   const looking = $derived(!store.local && store.online && isLive(place) && !isHere(m.id));
   const watch = (el: Element) => whileSeen(el, () => look(m.id));
   const op = $derived(store.pending(m.id));
+  /** A sound with nothing under it has the time of the note on its own last line. */
+  const ending = $derived(m.body || m.remind_at || m.edited_at || working !== undefined ? undefined : others.slice(-1).find((f) => isAudio(f) && !store.removed.has(f.id)));
   const selecting = $derived(ui.selected.size > 0);
   /** The note that the menu or the editing is about. */
   const active = $derived(ui.menu?.message.id === m.id || ui.editing?.id === m.id);
@@ -87,6 +90,9 @@
 </script>
 
 {#snippet marked(text: string)}{#each split(text, search) as piece, i}{#if i % 2}<mark>{piece}</mark>{:else}{piece}{/if}{/each}{/snippet}
+{#snippet stamp()}<span class="stamp">
+        {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
+      </span>{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
 <article
@@ -120,8 +126,12 @@
     {/if}
     {#each others as f (f.id)}
       {const gone = $derived(store.removed.has(f.id))}
-      {#if f.waveform && !gone}
-        <div class="file" data-file={f.id}><Audio file={f} here={!!op} note={(store.progress[f.id] ?? 1) < 1 ? badge(f) : ""} /></div>
+      {#if isAudio(f) && !gone}
+        <div class="file" data-file={f.id}>
+          <Audio file={f} here={!!op} onfirst={() => addWaveform(m.id, f)} note={(store.progress[f.id] ?? 1) < 1 ? badge(f) : isMemo(f) ? "" : formatSize(f.size)} end={f === ending ? stamp : undefined}>
+            {#if !isMemo(f)}<span class="name">{@render marked(f.name)}</span>{/if}
+          </Audio>
+        </div>
       {:else}
       <div class="file" data-file={f.id}>
         <button class="open" onclick={() => openFile(f)} title={canOpen(f) ? "Open" : "Save"}>
@@ -130,15 +140,11 @@
         </button>
         {#if !op && !gone}<button class="icon-button" aria-label="Save {f.name}" onclick={() => save(f)}><Icon name="download" size={20} /></button>{/if}
       </div>
-      {#if f.mime.startsWith("audio/") && !op && !gone}<Audio file={f} />{/if}
       {/if}
     {/each}
     {#if place}<div class="card" {@attach looking && watch}><Place {place} waiting={looking} stop={() => stopLive(m.id, m.body)} /></div>{/if}
-    <div class="text">
-      {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{#if folded}<button class="unfold" onclick={() => (unfolded = true)}>Show all</button>{:else if working !== undefined && !m.body}<span class="working">Transcribing…{working > 0 ? ` ${Math.floor(working * 100)}%` : ""}</span>{/if}{/if}<span class="stamp">
-        {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
-      </span>
-    </div>
+    {#if !ending}<div class="text">
+      {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{#if folded}<button class="unfold" onclick={() => (unfolded = true)}>Show all</button>{:else if working !== undefined && !m.body}<span class="working">Transcribing…{working > 0 ? ` ${Math.floor(working * 100)}%` : ""}</span>{/if}{/if}{@render stamp()}</div>{/if}
     {#if op?.error}
       <div class="problem" role="alert">{op.error}
         {#if op.need}<button onclick={() => (ui.full = true)}>Make space</button>
@@ -172,6 +178,7 @@
   .stamp > span { display: inline-flex; }
   .reminder { gap: 2px; margin-right: 4px; }
   .file ~ .text > .stamp:only-child, .place .stamp { margin-top: 0; }
+  .file .stamp { margin: 0 -3px 0 auto; }
   .big { background: none; }
   .big .text { font-size: 48px; line-height: 1.15; text-align: right; }
   .big .stamp, .bare .stamp { padding: 1px 7px; border-radius: 10px; background: rgb(28 35 38 / 0.62); color: #fff; }

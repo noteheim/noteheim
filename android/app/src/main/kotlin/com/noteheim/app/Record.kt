@@ -7,7 +7,6 @@ import android.media.AudioManager
 import android.media.MediaRecorder
 import android.os.Build
 import android.os.SystemClock
-import android.util.Base64
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -18,25 +17,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.UUID
 import kotlin.math.log10
-import kotlin.math.roundToInt
-
-const val BARS = 48
-
-/** So many bars that they fit into the note, each as loud as the loudest moment in it. The same as in web/src/lib/record.svelte.ts. */
-fun shrink(levels: List<Float>): List<Float> {
-    val top = maxOf(levels.maxOrNull() ?: 0f, .1f)
-    return List(BARS) { i ->
-        val from = i * levels.size / BARS
-        (levels.subList(from, minOf(levels.size, maxOf(from + 1, (i + 1) * levels.size / BARS))).maxOrNull() ?: 0f) / top
-    }
-}
-
-fun pack(levels: List<Float>): String =
-    Base64.encodeToString(ByteArray(BARS).also { b -> shrink(levels).forEachIndexed { i, l -> b[i] = (l * 255).roundToInt().toByte() } }, Base64.NO_WRAP)
-
-/** Files that aren't memos, and memos edited in an app from before them, have a flat line. */
-fun unpack(waveform: String?): List<Float> =
-    runCatching { Base64.decode(waveform.orEmpty(), Base64.DEFAULT).take(BARS).map { (it.toInt() and 255) / 255f } }.getOrNull()?.ifEmpty { null } ?: List(BARS) { 0f }
 
 /** A memo that is being recorded. [interrupted] is called when something else needs the sound, like a phone call. */
 class Recording(context: Context, private val interrupted: () -> Unit) {

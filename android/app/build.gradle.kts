@@ -76,8 +76,8 @@ dependencies {
     baselineProfile(project(":baselineprofile"))
 }
 
-/** What turns memos into text is the same as in the web app. */
-abstract class SpeechAssets : DefaultTask() {
+/** The same files as in the web app: what turns memos into text, and what stands in for a map. */
+abstract class WebAssets : DefaultTask() {
     @get:InputFiles
     abstract val files: ConfigurableFileCollection
 
@@ -90,8 +90,8 @@ abstract class SpeechAssets : DefaultTask() {
 
 androidComponents.onVariants { variant ->
     val web = rootProject.layout.projectDirectory.dir("../web")
-    val task = tasks.register<SpeechAssets>("${variant.name}SpeechAssets") { files.from(web.file("public/speech.js"), web.file("src/lib/speech.json")) }
-    variant.sources.assets!!.addGeneratedSourceDirectory(task, SpeechAssets::assets)
+    val task = tasks.register<WebAssets>("${variant.name}WebAssets") { files.from(web.file("public/speech.js"), web.file("src/lib/speech.json"), web.file("public/map.webp")) }
+    variant.sources.assets!!.addGeneratedSourceDirectory(task, WebAssets::assets)
 }
 
 /**

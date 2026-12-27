@@ -16,7 +16,7 @@ data class FileInfo(
     val duration: Double? = null,
     val thumbhash: String? = null,
     val has_thumb: Boolean = false,
-    /** Of a voice memo: how loud it is from start to end, 48 bytes in Base64. */
+    /** Of a sound: how loud it is from start to end, 48 bytes in Base64. */
     val waveform: String? = null,
     /** Decrypts the file and its thumbnail. Empty for files that were added in version 0.1. */
     val key: String = "",
@@ -24,6 +24,10 @@ data class FileInfo(
     fun withKey() = if (key.isEmpty()) copy(key = newKey()) else this
 
     val isVideo get() = mime.startsWith("video/")
+    val isAudio get() = mime.startsWith("audio/")
+
+    /** Recorded here, and shown without the name and size of a file. */
+    val isMemo get() = isAudio && Regex("""Voice memo \d{4}-.*""").matches(name)
     val isVisual get() = (width ?: 0) > 0 && (height ?: 0) > 0 && (isVideo || mime.startsWith("image/"))
 }
 

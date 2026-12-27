@@ -74,6 +74,7 @@ suspend fun prepare(context: Context, uri: Uri): FileInfo? = withContext(Dispatc
             mime == "image/svg+xml" -> info
             mime.startsWith("image/") -> picture(info, original)
             mime.startsWith("video/") -> video(info, original)
+            info.isAudio -> measured(info, original)
             else -> info
         }
     } catch (_: Exception) {

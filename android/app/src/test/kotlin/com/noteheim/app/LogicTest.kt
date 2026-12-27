@@ -332,4 +332,11 @@ class LogicTest {
         val short = folded("word ".repeat(200))!!
         assertTrue(short.length <= FOLD + 1 && short.endsWith("word…"))
     }
+
+    @Test
+    fun loudnessFillsTheHeight() {
+        val h = heights(List(BARS) { if (it < 16) 1e-3 else if (it < 32) 1e-1 else 0.0 })
+        assertEquals(listOf(1 / 3f, 1f, 0f), listOf(h[0], h[20], h[40]).map { Math.round(it * 3) / 3f })
+        assertTrue(heights(List(BARS) { 1e-6 }).all { it == 0f })
+    }
 }

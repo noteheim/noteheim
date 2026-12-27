@@ -109,7 +109,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
     val others = remember(m.files) { m.files.filterNot { it.isVisual } }
     // Transcripts can be very long. Unless the search has found something in it.
     var unfolded by rememberSaveable(m.id) { mutableStateOf(false) }
-    val short = if (unfolded || LocalSearch.current.isNotEmpty() || others.none { it.mime.startsWith("audio/") }) null else folded(m.body)
+    val short = if (unfolded || LocalSearch.current.isNotEmpty() || others.none { it.isAudio }) null else folded(m.body)
     val parts = remember(m.body, short, c, selecting) {
         val all = parse(short ?: m.body, c, links = !selecting)
         if (short == null) all else all + Part.Rich(buildAnnotatedString {
@@ -152,16 +152,21 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
                         Column((if (visuals.isEmpty() && !place) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
+                            val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
+                            val working = Speech.working[m.id]
+                            // A sound with nothing under it has the time of the note on its own last line.
+                            val ending = others.lastOrNull()?.takeIf { it.isAudio && it.id !in removed && m.body.isEmpty() && m.remind_at == null && m.edited_at == null && working == null }
                             for (f in others) {
                                 val gone = f.id in removed
-                                val memo = f.waveform != null && !gone
-                                if (!memo) FileCard(f, op == null, progress[f.id], gone, Modifier.press(f)) { actions.saveFile(f) }
-                                if (memo || f.mime.startsWith("audio/") && op == null && !gone) {
-                                    val sending = progress[f.id]?.takeIf { memo && it < 1 }?.let { "${(it * 100).toInt()}%" }.orEmpty()
-                                    Box(Modifier.combinedClickable(onClick = { if (selecting) actions.tap() }, onLongClick = { actions.press(f) })) { Audio(f, !selecting, sending) }
+                                if (!f.isAudio || gone) {
+                                    FileCard(f, op == null, progress[f.id], gone, Modifier.press(f)) { actions.saveFile(f) }
+                                    continue
+                                }
+                                val note = progress[f.id]?.takeIf { it < 1 }?.let { "${(it * 100).toInt()}%" } ?: if (f.isMemo) "" else formatSize(f.size)
+                                Box(Modifier.combinedClickable(onClick = { if (selecting) actions.tap() }, onLongClick = { actions.press(f) })) {
+                                    Audio(f, !selecting, note, { Repo.addWaveform(m.id, f) }, { if (!f.isMemo) FileName(f) }) { if (f === ending) stamp() }
                                 }
                             }
-                            val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
                             val link = remember(m) { if (m.preview?.title.isNullOrEmpty()) null else onlyLink(m.body) }
                             if (place) Box(Modifier.align(Alignment.End)) { stamp() }
                             else if (big) {
@@ -182,9 +187,8 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                                     p === last -> WithStamp((p as Part.Rich).text, long, stamp)
                                     else -> Body((p as Part.Rich).text, long)
                                 }
-                                val working = Speech.working[m.id]
                                 if (working != null && m.body.isEmpty()) WithStamp(AnnotatedString("Transcribing…${if (working > 0) " ${(working * 100).toInt()}%" else ""}", SpanStyle(c.quietOnNote)), null, stamp)
-                                else if (last !is Part.Rich) Box(Modifier.align(Alignment.End).padding(top = 2.dp)) { stamp() }
+                                else if (last !is Part.Rich && ending == null) Box(Modifier.align(Alignment.End).padding(top = 2.dp)) { stamp() }
                             }
                             if (op?.error != null) {
                                 Text(op.error, color = c.danger, fontSize = 14.sp)
@@ -361,6 +365,10 @@ private fun Ring(part: Float) = Canvas(Modifier.size(34.dp).graphicsLayer()) {
 }
 
 @Composable
+private fun FileName(f: FileInfo) =
+    Text(marked(f.name), color = LocalPalette.current.ink, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+
+@Composable
 private fun FileCard(f: FileInfo, sent: Boolean, part: Float?, removed: Boolean, press: Modifier, save: () -> Unit) {
     val c = LocalPalette.current
     Row(Modifier.width(300.dp).then(press).padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
@@ -369,7 +377,7 @@ private fun FileCard(f: FileInfo, sent: Boolean, part: Float?, removed: Boolean,
             Text(label, color = OnMarigold, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, maxLines = 1)
         }
         Column(Modifier.weight(1f)) {
-            Text(marked(f.name), color = c.ink, fontWeight = FontWeight.Medium, fontSize = 16.sp, lineHeight = 20.sp, maxLines = 2, overflow = TextOverflow.Ellipsis)
+            FileName(f)
             Text(if (removed) REMOVED else formatSize(f.size), color = c.quietOnNote, fontSize = 13.sp)
         }
         if (sent && !removed) IconButton(save) { Icon(Icons.download.value, "Save ${f.name}", Modifier.size(20.dp), c.quietOnNote) }

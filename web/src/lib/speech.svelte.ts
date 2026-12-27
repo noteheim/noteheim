@@ -9,6 +9,7 @@ import { store } from "./store.svelte";
 import { amend, localFile } from "./sync";
 import type { FileInfo } from "./types";
 import { ui } from "./ui.svelte";
+import { isMemo } from "./wave";
 
 /**
  * Turns memos into text on this device, see public/speech.js. What it needs is not a part of the app: it's downloaded
@@ -239,6 +240,6 @@ export function stopTranscript(id: string) {
 
 /** A memo that was just recorded here. */
 export function wrote(id: string | undefined, sent: Prepared[]) {
-  const memo = sent.find((p) => p.info.waveform);
+  const memo = sent.find((p) => isMemo(p.info));
   if (id && memo && speech.langs.length) startTranscript(id, memo.info, false);
 }

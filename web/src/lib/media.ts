@@ -4,6 +4,7 @@ import { newKey, openFile, openThumb } from "./crypto";
 import { getUpload } from "./db";
 import { store } from "./store.svelte";
 import type { FileInfo } from "./types";
+import { isAudio, measure } from "./wave";
 
 export interface Prepared {
   file: File;
@@ -23,8 +24,8 @@ const TYPES: Record<string, string> = {
   heic: "image/heic",
 };
 
-/** Measures an image or video and makes its thumbnail here, because the server is too small to decode media. */
-export async function prepare(file: File): Promise<Prepared> {
+/** Measures an image, video or sound and makes the thumbnail here, because the server is too small to decode media. */
+export async function prepare(file: File, waveform?: string): Promise<Prepared> {
   const extension = file.name.split(".").pop()!.toLowerCase();
   const info: FileInfo = {
     id: uuid(),
@@ -51,7 +52,7 @@ export async function prepare(file: File): Promise<Prepared> {
       const video = await firstFrame(url);
       info.duration = Number.isFinite(video.duration) ? video.duration : null;
       thumb = await draw(video, video.videoWidth, video.videoHeight, info);
-    }
+    } else if (isAudio(info)) Object.assign(info, waveform ? { waveform } : await measure(file));
   } catch {
     // This browser can't show it. It is still saved, as a plain file.
     info.width = info.height = null;

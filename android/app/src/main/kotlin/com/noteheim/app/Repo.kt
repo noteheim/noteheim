@@ -484,13 +484,39 @@ object Repo {
             if (System.currentTimeMillis() - (m.edited_at ?: m.created_at) < GIVE_UP) throw e
             null
         }
+        improve(m.copy(preview = preview), notes)
+    }
+
+    private suspend fun improve(m: Message, notes: Notes?) {
         if (notes == null) {
-            val next = m.copy(preview = preview, seq = m.seq + 1)
+            val next = m.copy(seq = m.seq + 1)
             if (withContext(disk) { db.replace(next) }) show(listOf(next))
             return
         }
         // The server ignores it if the note has changed in the meantime. The result arrives through the stream.
-        api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to notes.seal(m.id, Content(m.body, m.files, preview, m.remind_at)), "seq" to m.seq, "push_at" to pushAt(future(m.remind_at))))
+        api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to notes.seal(m.id, Content(m.body, m.files, m.preview, m.remind_at)), "seq" to m.seq, "push_at" to pushAt(future(m.remind_at))))
+    }
+
+    /** A sound that was sent without a waveform, by an older version, gets one for all devices from the first one that plays it. */
+    fun addWaveform(id: String, f: FileInfo) {
+        if (f.waveform != null || f.size > 50_000_000 || !tried.add(f.id to 0)) return
+        val session = api.session
+        scope.launch {
+            val copy = File(context.cacheDir, "sound ${f.id}")
+            try {
+                val found = withContext(Dispatchers.IO) {
+                    stream(f).use { from -> copy.outputStream().use(from::copyTo) }
+                    measured(f, copy)
+                }
+                val m = withContext(disk) { db.get(id) } ?: return@launch
+                if (found.waveform == null || m.deleted || api.session.key != session.key) return@launch
+                improve(m.copy(files = m.files.map { if (it.id == f.id) found else it }), if (local) null else session.notes)
+            } catch (_: IOException) {
+            } catch (_: ApiException) {
+            } finally {
+                copy.delete()
+            }
+        }
     }
 
     /** Links that arrived with the history, or whose page couldn't be reached the last time. */

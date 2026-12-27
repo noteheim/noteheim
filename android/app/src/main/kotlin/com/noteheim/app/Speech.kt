@@ -313,7 +313,7 @@ object Speech {
 
     /** A memo that was just recorded here. */
     fun wrote(id: String, files: List<FileInfo>) {
-        val memo = files.find { it.waveform != null }
+        val memo = files.find { it.isMemo }
         if (memo != null && langs.isNotEmpty()) start(id, memo, asked = false)
     }
 

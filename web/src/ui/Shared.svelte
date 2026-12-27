@@ -6,6 +6,8 @@
   import { Notes } from "../lib/crypto";
   import { followShare, openPosition, openShare } from "../lib/share";
   import type { FileInfo } from "../lib/types";
+  import { measure } from "../lib/wave";
+  import Audio from "./Audio.svelte";
   import Icon from "./Icon.svelte";
   import Place from "./Place.svelte";
 
@@ -92,7 +94,9 @@
       failed = "";
       part = 0;
       try {
-        return (url = URL.createObjectURL(await loadFile(f!, (p) => (part = p), `/api/shares/${token}/file`)));
+        const file = await loadFile(f!, (p) => (part = p), `/api/shares/${token}/file`);
+        if (kind === "audio" && !f!.waveform && file.size <= PREVIEW_LIMIT) void measure(file).then((found) => (f = { ...f!, ...found }));
+        return (url = URL.createObjectURL(file));
       } catch (e) {
         loading = undefined;
         failed = e instanceof ApiError && e.status === 404 ? gone : "The file couldn't be downloaded. Try again.";
@@ -134,13 +138,16 @@
           {@render frame(video)}
         {/if}
         <div class="file">
+          {#if preview && kind === "audio" && url}
+            <div class="sound"><Audio file={f} src={url} note={formatSize(f.size)}><h1>{f.name}</h1></Audio></div>
+          {:else}
           {#if !preview || kind === "audio"}<span class="badge" aria-hidden="true">{f.name.split(".").at(-1)!.slice(0, 4).toLowerCase()}</span>{/if}
           <div class="meta"><h1>{f.name}</h1><p>{formatSize(f.size)}</p></div>
+          {/if}
           <button class="primary" onclick={save} disabled={part !== null}>
             <Icon name="download" size={20} />{part === null ? "Download" : `Downloading ${Math.floor(part * 100)}%`}
           </button>
         </div>
-        {#if preview && kind === "audio" && url}<audio src={url} controls onerror={() => (broken = true)}></audio>{/if}
         {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
       {:else if place}
         <div class="place"><Place {place} always waiting={!!place.live} /></div>
@@ -218,7 +225,8 @@
   h1 { font-size: 18px; line-height: 1.3; font-weight: 650; }
   .meta p { font-size: 14px; }
   .file .primary { display: flex; align-items: center; justify-content: center; gap: 8px; font-variant-numeric: tabular-nums; }
-  audio { display: block; width: calc(100% - 32px); margin: 0 16px 16px; }
+  .sound { flex: 1 1 220px; min-width: 0; }
+  .sound :global(.player) { width: 100%; }
   .under { font-size: 14px; color: var(--quiet); }
   .friendly { display: flex; align-items: center; justify-content: center; gap: 16px; padding: 0 20px max(24px, env(safe-area-inset-bottom)); background: var(--bar); color: var(--quiet); font-size: 16px; line-height: 1.5; text-decoration: none; }
   .friendly .icon { flex: none; margin-top: 24px; }

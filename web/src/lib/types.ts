@@ -8,7 +8,7 @@ export interface FileInfo {
   duration: number | null;
   thumbhash: string | null;
   has_thumb: boolean;
-  /** Of a voice memo: how loud it is from start to end, 48 bytes in Base64. */
+  /** Of a sound: how loud it is from start to end, 48 bytes in Base64. */
   waveform?: string;
   /** Decrypts the file and its thumbnail. */
   key: string;

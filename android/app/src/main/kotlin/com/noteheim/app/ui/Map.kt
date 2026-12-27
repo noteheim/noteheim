@@ -2,8 +2,11 @@ package com.noteheim.app.ui
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.BitmapRegionDecoder
+import android.graphics.Rect
 import android.net.Uri
 import androidx.compose.foundation.Canvas
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -30,20 +33,25 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ColorMatrix
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
@@ -69,10 +77,13 @@ import com.noteheim.app.geoLink
 import com.noteheim.app.isLive
 import com.noteheim.app.mapsLink
 import com.noteheim.app.metres
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.withContext
 import java.text.DateFormat
 import java.util.Date
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.asinh
 import kotlin.math.cos
 import kotlin.math.floor
@@ -135,6 +146,16 @@ private val night = ColorFilter.colorMatrix(
 )
 private val pin by lazy { PathParser().parsePathString("M17 40C8 29 2 23 2 16a15 15 0 0 1 30 0c0 7-6 13-15 24z").toPath() }
 
+/** A part of the drawn town that stands in for a map. Only this part is read, and only while it's on the screen. */
+@Suppress("DEPRECATION") // the one without the second parameter needs Android 12
+private fun town(context: Context, p: Place, width: Int, height: Int) = context.assets.open("map.webp").use { file ->
+    val all = BitmapRegionDecoder.newInstance(file, false)!!
+    // Other places have other parts.
+    fun from(n: Double, room: Int) = (abs(n) * 10_000).toInt() % 101 * maxOf(0, room) / 100
+    val (x, y) = from(p.lon, all.width - width) to from(p.lat, all.height - height)
+    all.decodeRegion(Rect(x, y, x + width, y + height), null).asImageBitmap().also { all.recycle() }
+}
+
 /** A few pictures from OpenStreetMap around a place. [press] is what a touch does, once the map is there. */
 @Composable
 fun PlaceMap(p: Place, press: Modifier) {
@@ -145,9 +166,15 @@ fun PlaceMap(p: Place, press: Modifier) {
     var wanted by rememberSaveable { mutableStateOf(false) }
     BoxWithConstraints(Modifier.fillMaxWidth().height(180.dp).clipToBounds().background(if (dark) Color(0xFF23292C) else Color(0xFFE6E3DC))) {
         if (!Maps.always && !wanted) {
-            Row(Modifier.fillMaxSize().clickable { wanted = true }, Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally), Alignment.CenterVertically) {
-                Icon(Icons.pin.value, null, Modifier.size(20.dp), c.ink)
-                Text("Show map", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+            // Two of its pixels for every dp. It stays the same while a live location moves.
+            val (width, height) = (maxWidth.value * 2).toInt() to (maxHeight.value * 2).toInt()
+            val part by produceState<ImageBitmap?>(null, width) { value = withContext(Dispatchers.IO) { town(context, p, width, height) } }
+            Box(Modifier.fillMaxSize().clickable { wanted = true }, Alignment.Center) {
+                part?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop, colorFilter = night.takeIf { dark }) }
+                Row(Modifier.shadow(2.dp, CircleShape).background(c.bar, CircleShape).padding(start = 12.dp, top = 8.dp, end = 16.dp, bottom = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
+                    Icon(Icons.pin.value, null, Modifier.size(20.dp), c.ink)
+                    Text("Show map", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.Medium)
+                }
             }
             return@BoxWithConstraints
         }

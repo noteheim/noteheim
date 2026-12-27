@@ -5,14 +5,15 @@
 </script>
 
 <script lang="ts">
+  import type { Snippet } from "svelte";
   import { formatDuration } from "../lib/media";
   import { play } from "../lib/platform";
-  import { bars, unpack } from "../lib/record.svelte";
+  import { bars, unpack } from "../lib/wave";
   import type { FileInfo } from "../lib/types";
   import Icon from "./Icon.svelte";
 
-  /** `here`: the file is only on this device yet. */
-  let { file: f, here = false, note = "" }: { file: FileInfo; here?: boolean; note?: string } = $props();
+  /** `here`: the file is only on this device yet. `src`: it's already open, on the page of a public link. `children` are above the wave, `end` is at the end of the line under it. */
+  let { file: f, here = false, src = "", note = "", onfirst, children, end }: { file: FileInfo; here?: boolean; src?: string; note?: string; onfirst?: () => void; children?: Snippet; end?: Snippet } = $props();
 
   let el: HTMLAudioElement;
   /** Nothing is downloaded before somebody wants to hear it. */
@@ -34,7 +35,9 @@
     if (!release || failed) {
       failed = false;
       release?.();
-      release = play(f, here)(el);
+      if (src) (el.src = src), (release = () => el.removeAttribute("src"));
+      else release = play(f, here)(el);
+      onfirst?.();
     }
     // Safari only allows it during the press, also when the sound isn't here yet.
     el.playbackRate = rate;
@@ -75,6 +78,7 @@
 <div class="player">
   <button class="play" aria-label={wanted ? "Pause" : `Play ${f.name}`} onclick={toggle}><Icon name={wanted ? "pause" : "play"} /></button>
   <div class="track">
+    {@render children?.()}
     <div class="wave">
       <svg viewBox="0 0 192 28" preserveAspectRatio="none" aria-hidden="true">
         <path d={path} />
@@ -83,8 +87,9 @@
       <input type="range" min="0" max={total || 1} step="any" value={at} disabled={!total} oninput={seek} aria-label="Position" aria-valuetext="{formatDuration(at)} of {formatDuration(total)}" />
     </div>
     <div class="line">
-      <span class="time">{failed ? "It can't be played here" : at || wanted ? `${formatDuration(Math.floor(at))} / ${formatDuration(total)}` : total ? formatDuration(total) : ""}{note && ` · ${note}`}</span>
+      <span class="time">{failed ? "It can't be played here" : at || wanted ? `${formatDuration(Math.floor(at))} / ${formatDuration(total)}` : [total && formatDuration(total), note].filter(Boolean).join(" · ")}</span>
       {#if wanted || at || rate !== 1}<button class="rate" aria-label="Speed" onclick={faster}>{rate}×</button>{/if}
+      {@render end?.()}
     </div>
   </div>
   <audio
@@ -108,6 +113,6 @@
   input { position: absolute; inset: -6px 0; width: 100%; height: 40px; margin: 0; opacity: 0; cursor: pointer; touch-action: pan-y; }
   input:disabled { cursor: default; }
   .wave:has(input:focus-visible) { outline: 2px solid var(--link); outline-offset: 2px; border-radius: 4px; }
-  .line { display: flex; align-items: center; justify-content: space-between; min-height: 20px; font-size: 13px; color: var(--quiet-on-note); font-variant-numeric: tabular-nums; }
-  .rate { min-width: 40px; margin: -6px 0; padding: 6px 0; font-weight: 600; text-align: right; }
+  .line { display: flex; align-items: center; gap: 4px; min-height: 20px; font-size: 13px; color: var(--quiet-on-note); font-variant-numeric: tabular-nums; }
+  .rate { margin: -6px 0; padding: 6px; font-weight: 600; }
 </style>

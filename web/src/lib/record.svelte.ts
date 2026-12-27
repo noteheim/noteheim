@@ -1,5 +1,6 @@
 import { isDesktop } from "./api";
 import { prepare } from "./media";
+import { pack } from "./wave";
 
 /** AAC plays everywhere, also on older iPhones. The others are for browsers that can't write it, like Firefox. */
 const TYPES = ["audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/ogg;codecs=opus"];
@@ -7,7 +8,6 @@ const TYPES = ["audio/mp4;codecs=mp4a.40.2", "audio/webm;codecs=opus", "audio/og
 if (/Linux.*AppleWebKit\/605/.test(navigator.userAgent)) TYPES.shift();
 const EXTENSIONS: Record<string, string> = { "audio/mp4": "m4a", "audio/webm": "webm", "audio/ogg": "ogg" };
 const TICK = 50;
-const BARS = 48;
 
 const two = (n: number) => String(n).padStart(2, "0");
 function name(type: string) {
@@ -15,27 +15,6 @@ function name(type: string) {
   const day = `${d.getFullYear()}-${two(d.getMonth() + 1)}-${two(d.getDate())}`;
   return `Voice memo ${day} ${two(d.getHours())}.${two(d.getMinutes())}.${EXTENSIONS[type] ?? "audio"}`;
 }
-
-/** So many bars that they fit into the note, each as loud as the loudest moment in it. */
-export function shrink(levels: number[]) {
-  const loudest = (some: number[]) => some.reduce((a, b) => Math.max(a, b), 0);
-  const top = Math.max(loudest(levels), 0.1);
-  return Array.from({ length: BARS }, (_, i) => {
-    const from = Math.floor((i * levels.length) / BARS);
-    return loudest(levels.slice(from, Math.max(from + 1, Math.floor(((i + 1) * levels.length) / BARS)))) / top;
-  });
-}
-const pack = (levels: number[]) => btoa(String.fromCharCode(...shrink(levels).map((l) => Math.round(l * 255))));
-/** Files that aren't memos, and memos edited in an app from before them, have a flat line. */
-export function unpack(waveform?: string) {
-  try {
-    const levels = Array.from(atob(waveform ?? ""), (c) => c.charCodeAt(0) / 255);
-    if (levels.length) return levels.slice(0, BARS);
-  } catch { /* not from us */ }
-  return Array<number>(BARS).fill(0);
-}
-/** One stroke for each level, in a box that is 4 wide for each of them and 28 high. */
-export const bars = (levels: number[]) => levels.map((l, i) => `M${i * 4 + 2} ${(14 - Math.max(1, l * 12)).toFixed(1)}V${(14 + Math.max(1, l * 12)).toFixed(1)}`).join("");
 
 /** What to tell somebody whose microphone couldn't be used. */
 export function explain(e: unknown) {
@@ -133,9 +112,10 @@ export class Recording {
     this.close();
     // What was asked for isn't always what it wrote.
     const type = (this.chunks[0]?.type || this.recorder.mimeType || "audio/mp4").split(";")[0].replace("video/", "audio/");
-    const p = await prepare(new File(this.chunks, name(type), { type }));
+    // A browser that doesn't let us listen while it records says that all of it was silent. Then the file is measured.
+    const waveform = this.levels.some((l) => l) ? pack(this.levels) : undefined;
+    const p = await prepare(new File(this.chunks, name(type), { type }), waveform);
     p.info.duration = this.seconds; // some browsers write a wrong one into the file
-    p.info.waveform = pack(this.levels);
     return p;
   }
 }

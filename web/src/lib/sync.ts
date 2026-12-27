@@ -1,7 +1,7 @@
 import { notes, setKey } from "./account";
 import { api, ApiError, headers, refusal, server, toError, uuid } from "./api";
 import * as db from "./db";
-import type { Prepared } from "./media";
+import { loadFile, type Prepared } from "./media";
 import { warn } from "./limits";
 import { fetchPreview } from "./platform";
 import * as reminders from "./reminders";
@@ -11,6 +11,7 @@ import { onlyLink } from "./text";
 import type { FileInfo, Me, Message, Op, WireMessage } from "./types";
 import { sendFile } from "./upload";
 import { ui } from "./ui.svelte";
+import { measure } from "./wave";
 
 /** The server sends a heartbeat every 15 s, the cloud answers one of ours every minute. Longer silence means the connection is dead. */
 const SILENCE = 25_000;
@@ -262,14 +263,31 @@ async function addPreview(m: Message, url: string) {
     if (Date.now() - (m.edited_at ?? m.created_at) < GIVE_UP) throw e;
     return null;
   });
+  await improve({ ...m, preview }, mine);
+}
+
+async function improve(m: Message, mine: typeof notes) {
   if (!mine) {
-    const next = { ...m, preview, seq: m.seq! + 1 };
+    const next = { ...m, seq: m.seq! + 1 };
     if (await db.replaceMessage(next)) store.merge([next]);
     return;
   }
   // The server ignores it if the note has changed in the meantime. The result arrives through the stream.
-  const data = mine.seal(m.id, { body: m.body, files: m.files, preview, remind_at: m.remind_at });
+  const data = mine.seal(m.id, { body: m.body, files: m.files, preview: m.preview, remind_at: m.remind_at });
   await api("PATCH", `/api/messages/${m.id}`, { data, seq: m.seq, push_at: await reminders.pushAt(future(m.remind_at)) });
+}
+
+/** A sound that was sent without a waveform, by an older version, gets one for all devices from the first one that plays it. */
+export function addWaveform(id: string, f: FileInfo) {
+  if (f.waveform || f.size > 50e6 || tried.has(f.id)) return;
+  tried.add(f.id);
+  const mine = notes;
+  previews = previews.then(async () => {
+    const found = await measure((await localFile(f.id))?.file ?? (await loadFile(f)));
+    const m = store.messages.find((m) => m.id === id) ?? (await db.getMessage(id));
+    if (!found.waveform || !m || m.deleted || mine !== notes) return;
+    await improve({ ...m, files: m.files.map((x) => (x.id === f.id ? { ...x, ...found } : x)) }, mine);
+  }).catch(() => {});
 }
 
 /** Links that arrived with the history, or whose page couldn't be reached the last time. */

@@ -12,6 +12,9 @@
   let height = $state(0);
   let wanted = $state(false);
   const shown = $derived(always || ui.maps || wanted);
+  /** Which part of the drawn town stands in for the map. Other places have other parts, and it stays while a live location moves. */
+  // svelte-ignore state_referenced_locally
+  const part = [p.lon, p.lat].map((n) => `${Math.floor(Math.abs(n) * 10_000) % 101}%`).join(" ");
 
   const cos = $derived(Math.cos((p.lat * Math.PI) / 180));
   /** Close enough to see the streets, and far enough to see all of where it can be. */
@@ -44,7 +47,7 @@
     </a>
     <a class="credit" href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, "https://www.openstreetmap.org/copyright")}>© OpenStreetMap contributors</a>
   {:else}
-    <button onclick={() => (wanted = true)}><Icon name="pin" size={20} />Show map</button>
+    <button onclick={() => (wanted = true)}><span class="town" style:background-position={part}></span><span class="label"><Icon name="pin" size={20} />Show map</span></button>
   {/if}
 </div>
 
@@ -56,6 +59,8 @@
   .pin { position: absolute; left: 50%; top: 50%; translate: -50% -40px; fill: var(--marigold); stroke: #1c2326; stroke-width: 2.500; filter: drop-shadow(0 2px 2px rgb(0 0 0 / 0.3)); }
   .pin circle { fill: #1c2326; stroke: none; }
   .credit { position: absolute; right: 0; bottom: 0; padding: 1px 6px; border-radius: 6px 0 0; background: light-dark(rgb(255 255 255 / 0.8), rgb(28 35 38 / 0.8)); color: var(--ink); font-size: 11px; line-height: 1.5; text-decoration: none; }
-  button { position: absolute; inset: 0; width: 100%; display: flex; align-items: center; justify-content: center; gap: 8px; font-weight: 550; outline-offset: -3px; }
-  @media (prefers-color-scheme: dark) { img { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.86); } }
+  button { position: absolute; inset: 0; width: 100%; display: grid; place-items: center; outline-offset: -3px; }
+  .town { position: absolute; inset: 0; background-image: url("/map.webp"); background-size: 1024px; }
+  .label { position: relative; display: flex; align-items: center; gap: 8px; padding: 8px 16px 8px 12px; border-radius: 20px; background: var(--bar); box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); font-weight: 550; }
+  @media (prefers-color-scheme: dark) { img, .town { filter: invert(1) hue-rotate(180deg) brightness(0.92) contrast(0.86); } }
 </style>

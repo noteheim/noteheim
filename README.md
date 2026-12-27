@@ -22,6 +22,7 @@
 Noteheim syncs links, photos, files and lists between your devices. Run the server yourself, or use [Noteheim Cloud](https://noteheim.com/#plans) with 1 GB for free. Neither can read your notes.
 
 - **Encrypted on your device, always.** Text, files, their names and reminders. There's no switch to forget and no extra passphrase.
+- **Voice memos and locations** are encrypted too. Your device can turn memos into text by itself, and a live location is sent only while somebody looks at it.
 - **A tiny server.** One Rust binary with SQLite, about 3 MB of RAM. A Raspberry Pi is more than enough.
 - **Fast apps without Electron.** Native Android in Kotlin, and Windows, macOS and Linux apps up to 7 MB. They open in under 0.5 s.
 - **Works offline**, search too. On one device you don't even need an account.
@@ -47,6 +48,9 @@ What to know before you trust it:
 - The web app comes from the server, so whoever controls the server could change it to steal your password. The Android and desktop apps don't have this problem.
 - Whoever has the server's data can try to guess the password, so choose a long one.
 - If you forget the password and have no signed-in device left, nobody can recover the notes.
+- Maps come from OpenStreetMap, which sees your IP address and roughly what area you look at. Turn off "Show maps right away" in Settings to load them only after a tap.
+- While you share a live location, the server can tell when somebody looks at it and whether you move, but not where you are.
+- Transcripts are made on your device. Turning them on downloads the languages you choose from GitHub.
 - Update checks send anonymous stats. To stop them, turn off "Check for updates" in Settings of the apps, and set `NOTEHEIM_UPDATES=off` on the server.
 
 More about [the encryption](https://noteheim.com/encrypted-notes) and [privacy in Noteheim Cloud](https://noteheim.com/privacy).

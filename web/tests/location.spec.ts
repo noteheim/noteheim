@@ -207,6 +207,7 @@ test("maps wait for a tap when they should", async ({ server, browser }) => {
   await a.reload();
   await expect(bubbles(a)).toContainText("Accurate to about 8 m");
   expect(tiles).toEqual([]);
+  await expect(bubbles(a).locator(".town")).toHaveCSS("background-image", /map\.webp/);
   await bubbles(a).getByRole("button", { name: "Show map" }).click();
   await expect(bubbles(a).locator(".map img").first()).toBeVisible();
   await expect.poll(() => tiles.length).toBeGreaterThan(0);
