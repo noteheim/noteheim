@@ -1,7 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { fromPassword, legacyHash, Notes, oldNotesKey, openFile, sealedSize, sealPart, unwrapKey, wrapKey } from "../src/lib/crypto";
-import { matcher } from "../src/lib/text";
+import { fold, matcher } from "../src/lib/text";
 
 const key = "07".repeat(32);
 const id = "00000000-0000-7000-8000-000000000001";
@@ -57,8 +57,8 @@ test("an upload that continues later sends the same bytes", async () => {
 });
 
 test("search ignores accents and matches the beginning of words", () => {
-  expect(matcher("  zlt KO ")("Žltý kôň")).toBe(true);
-  expect(matcher("fakt")("text\nFaktúra 2026.pdf")).toBe(true);
-  expect(matcher("ltý")("Žltý kôň")).toBe(false);
-  expect(matcher('"*()')("anything")).toBe(false);
+  expect(matcher("  zlt KO ")(fold("Žltý kôň"))).toBe(true);
+  expect(matcher("fakt")(fold("text\nFaktúra 2026.pdf"))).toBe(true);
+  expect(matcher("ltý")(fold("Žltý kôň"))).toBe(false);
+  expect(matcher('"*()')(fold("anything"))).toBe(false);
 });

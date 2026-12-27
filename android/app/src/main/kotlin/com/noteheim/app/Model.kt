@@ -200,10 +200,14 @@ val word = Regex("[\\p{L}\\p{N}\\p{M}]+")
 fun fold(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(marks, "").lowercase()
 fun words(s: String) = word.findAll(s).map { fold(it.value) }.filter { it.isNotEmpty() }.toList()
 
-/** Every word has to be the beginning of some word in the text, without accents: "zlt ko" finds "Žltý kôň". */
+/** The words of a note, each after a space. */
+fun searchable(m: Message) = searchable((m.files.map { it.name } + m.body + m.preview?.title.orEmpty() + m.preview?.description.orEmpty()).joinToString("\n"))
+fun searchable(text: String) = words(text).joinToString("") { " $it" }
+
+/** Every word has to be the beginning of some word in the text, without accents: "zlt ko" finds "Žltý kôň". The text has to be [searchable]. */
 fun matcher(query: String): (String) -> Boolean {
     val wanted = words(query)
-    return { text -> words(text).let { all -> wanted.isNotEmpty() && wanted.all { q -> all.any { it.startsWith(q) } } } }
+    return { text -> wanted.isNotEmpty() && wanted.all { " $it" in text } }
 }
 
 /** Applies changes from the server to the window of messages in memory, which starts at `oldest`. */

@@ -59,26 +59,37 @@ impl App {
     /// Deletes uploads that never became part of a message, and files nothing refers to.
     pub async fn collect_garbage(self: &Arc<Self>) -> Result<()> {
         let app = self.clone();
-        self.run(move |db| {
-            let mut state = db.prepare(
-                "SELECT EXISTS(SELECT 1 FROM message_file WHERE file_id = f.id) FROM file f WHERE f.id = ?",
-            )?;
-            for entry in std::fs::read_dir(app.dir.join("files"))?.flatten() {
-                let name = entry.file_name().to_string_lossy().into_owned();
-                let id = name.trim_end_matches(".thumb");
-                let attached: Option<bool> = state.query_row([id], |r| r.get(0)).optional()?;
-                let old = entry
-                    .metadata()
-                    .and_then(|m| m.modified())
-                    .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age > ABANDONED));
-                if attached.is_none() || (attached == Some(false) && old) {
-                    db.execute("DELETE FROM file WHERE id = ?", [id])?;
-                    unlink(&app, id);
-                }
-            }
-            Ok(())
+        let names = tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
+            Ok(std::fs::read_dir(app.dir.join("files"))?.flatten().map(|e| e.file_name()).collect())
         })
         .await
+        .map_err(|e| Error::internal(e.to_string()))??;
+        // Nobody can read or write meanwhile, so an account with 100,000 files is not checked at once.
+        for some in names.chunks(200) {
+            let (app, some) = (self.clone(), some.to_vec());
+            self.run(move |db| {
+                for name in some {
+                    let name = name.to_string_lossy();
+                    let id = name.trim_end_matches(".thumb");
+                    let attached: Option<bool> = db
+                        .prepare_cached("SELECT EXISTS(SELECT 1 FROM message_file WHERE file_id = f.id) FROM file f WHERE f.id = ?")?
+                        .query_row([id], |r| r.get(0))
+                        .optional()?;
+                    let old = || {
+                        std::fs::metadata(app.dir.join("files").join(&*name))
+                            .and_then(|m| m.modified())
+                            .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age > ABANDONED))
+                    };
+                    if attached.is_none() || (attached == Some(false) && old()) {
+                        db.execute("DELETE FROM file WHERE id = ?", [id])?;
+                        unlink(&app, id);
+                    }
+                }
+                Ok(())
+            })
+            .await?;
+        }
+        Ok(())
     }
 }
 

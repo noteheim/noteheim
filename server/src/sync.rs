@@ -11,12 +11,17 @@ use axum::{
     response::{IntoResponse, Response},
     Json,
 };
-use rusqlite::{params, OptionalExtension, Row, Transaction};
+use rusqlite::{params, OptionalExtension, Transaction};
 use serde::Deserialize;
 use std::{convert::Infallible, sync::Arc, time::Duration};
 
 const HEARTBEAT: Duration = Duration::from_secs(15);
 const BATCH: usize = 200;
+/// Of the history. A new device shows the first one at once. The rest should take few requests, but apps wait only
+/// 15 s for each, and it is kept in memory.
+const FIRST_PAGE: usize = 100;
+const PAGE: usize = 500;
+const PAGE_BYTES: usize = 1_000_000;
 
 /// A message as JSON, built by SQLite so rows go straight to the socket.
 const MESSAGE: &str = "json_object(
@@ -219,18 +224,25 @@ pub async fn list(State(app): State<Arc<App>>, user: User, Query(p): Query<Page>
         .run(move |db| {
             let tx = db.transaction()?;
             let cursor: i64 = tx.query_row("SELECT last_seq FROM user WHERE id = ?", [user.id], |r| r.get(0))?;
-            let rows = tx
-                .prepare(&format!(
-                    "SELECT {MESSAGE} FROM message m WHERE m.user_id = ?1 AND m.created_at < ?2 AND m.data IS NOT NULL
-                     ORDER BY m.created_at DESC LIMIT 100"
-                ))?
-                .query_map(params![user.id, p.before.unwrap_or(i64::MAX)], |r: &Row| r.get::<_, String>(0))?
-                .collect::<rusqlite::Result<Vec<_>>>()?;
-            Ok(format!(
-                r#"{{"messages":[{}],"cursor":{cursor},"more":{}}}"#,
-                rows.join(","),
-                rows.len() == 100
-            ))
+            let limit = if p.before.is_some() { PAGE } else { FIRST_PAGE };
+            let mut history = tx.prepare(&format!(
+                "SELECT {MESSAGE} FROM message m WHERE m.user_id = ?1 AND m.created_at < ?2 AND m.data IS NOT NULL
+                 ORDER BY m.created_at DESC"
+            ))?;
+            let mut rows = history.query(params![user.id, p.before.unwrap_or(i64::MAX)])?;
+            let (mut messages, mut count, mut more) = (String::new(), 0, false);
+            while let Some(row) = rows.next()? {
+                if count == limit || messages.len() > PAGE_BYTES {
+                    more = true;
+                    break;
+                }
+                if count > 0 {
+                    messages.push(',');
+                }
+                messages.push_str(row.get_ref(0)?.as_str().map_err(rusqlite::Error::from)?);
+                count += 1;
+            }
+            Ok(format!(r#"{{"messages":[{messages}],"cursor":{cursor},"more":{more}}}"#))
         })
         .await?;
     Ok(json_response(body))

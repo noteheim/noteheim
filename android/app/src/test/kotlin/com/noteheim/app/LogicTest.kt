@@ -176,10 +176,10 @@ class LogicTest {
 
     @Test
     fun searchIgnoresAccents() {
-        assertTrue(matcher("  zlt KO ")("Žltý kôň"))
-        assertTrue(matcher("fakt")("text\nFaktúra 2026.pdf"))
-        assertFalse(matcher("ltý")("Žltý kôň"))
-        assertFalse(matcher("\"*()")("anything"))
+        assertTrue(matcher("  zlt KO ")(searchable("Žltý kôň")))
+        assertTrue(matcher("fakt")(searchable("text\nFaktúra 2026.pdf")))
+        assertFalse(matcher("ltý")(searchable("Žltý kôň")))
+        assertFalse(matcher("\"*()")(searchable("anything")))
     }
 
     @Test

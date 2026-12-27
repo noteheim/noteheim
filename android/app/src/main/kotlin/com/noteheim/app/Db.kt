@@ -4,9 +4,10 @@ import android.content.ContentValues
 import android.content.Context
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import android.database.sqlite.SQLiteStatement
 
 /** This device's copy of everything. Rows hold the message as JSON next to the columns that are searched by. */
-class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
+class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 3) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
@@ -20,8 +21,32 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
     }
 
     override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) {
-        db.execSQL("ALTER TABLE message ADD COLUMN remind_at INTEGER")
-        db.execSQL("CREATE INDEX message_remind ON message(remind_at) WHERE remind_at IS NOT NULL")
+        if (from < 2) {
+            db.execSQL("ALTER TABLE message ADD COLUMN remind_at INTEGER")
+            db.execSQL("CREATE INDEX message_remind ON message(remind_at) WHERE remind_at IS NOT NULL")
+        }
+        // What the search goes through. In its own table, so that the other queries don't have to read it.
+        db.execSQL("CREATE TABLE search (id TEXT PRIMARY KEY, words TEXT NOT NULL) WITHOUT ROWID")
+        db.execSQL("INSERT OR REPLACE INTO meta VALUES ('unindexed', 1)")
+    }
+
+    /** Fills the search with the notes from before version 3. Not in [onUpgrade], where the app would wait for it with an empty screen. */
+    @Synchronized fun index() {
+        var last = ""
+        while (meta("unindexed") != null) writableDatabase.transaction {
+            // In parts, so that a new note can be saved in between.
+            val part = rawQuery("SELECT json FROM message WHERE id > ? AND deleted = 0 ORDER BY id LIMIT 500", arrayOf(last))
+                .use { c -> buildList { while (c.moveToNext()) add(json.decodeFromString<Message>(c.getString(0))) } }
+            val sql = compileStatement("INSERT OR REPLACE INTO search VALUES (?, ?)")
+            for (m in part) sql.index(m)
+            if (part.isEmpty()) delete("meta", "key = 'unindexed'", null) else last = part.last().id
+        }
+    }
+
+    private fun SQLiteStatement.index(m: Message) {
+        bindString(1, m.id)
+        bindString(2, searchable(m))
+        executeInsert()
     }
 
     /** Never replaces a newer version. Tombstones are kept, so an old page can't revive them. */
@@ -31,6 +56,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
                created_at = excluded.created_at, seq = excluded.seq, deleted = excluded.deleted, json = excluded.json, remind_at = excluded.remind_at
                WHERE excluded.seq > seq""",
         )
+        val index = compileStatement("INSERT OR REPLACE INTO search SELECT ?1, ?2 WHERE EXISTS (SELECT 1 FROM message WHERE id = ?1 AND seq = ?3)")
         for (m in messages) {
             sql.bindString(1, m.id)
             sql.bindLong(2, m.created_at)
@@ -39,14 +65,21 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
             sql.bindString(5, json.encodeToString(m))
             m.remind_at?.let { sql.bindLong(6, it) } ?: sql.bindNull(6)
             sql.executeInsert()
+            index.bindLong(3, m.seq)
+            index.index(m)
         }
         for ((key, value) in meta) execSQL("INSERT OR REPLACE INTO meta VALUES (?, ?)", arrayOf<Any>(key, value))
     }
 
     /** Oldest first. */
-    fun before(time: Long, limit: Int): List<Message> = readableDatabase.rawQuery(
-        "SELECT json FROM message WHERE deleted = 0 AND created_at < ? ORDER BY created_at DESC LIMIT ?",
-        arrayOf("$time", "$limit"),
+    fun before(time: Long, limit: Int): List<Message> = older("SELECT json FROM message WHERE deleted = 0 AND created_at < ? ORDER BY created_at DESC LIMIT ?", time, limit)
+
+    /** Everything from [until] to [time]. */
+    fun between(until: Long, time: Long): List<Message> = older("SELECT json FROM message WHERE deleted = 0 AND created_at < ? AND created_at >= ? ORDER BY created_at DESC", time, until)
+
+    private fun older(query: String, vararg values: Any): List<Message> = readableDatabase.rawQuery(
+        query,
+        values.map { "$it" }.toTypedArray(),
     ).use { c -> buildList { while (c.moveToNext()) add(json.decodeFromString<Message>(c.getString(0))) } }.asReversed()
 
     fun get(id: String): Message? = readableDatabase.rawQuery("SELECT json FROM message WHERE id = ?", arrayOf(id))
@@ -59,22 +92,20 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
     fun withoutPreview(): List<Message> = readableDatabase.rawQuery("""SELECT json FROM message WHERE deleted = 0 AND json LIKE '%"title":""%'""", null)
         .use { c -> buildList { while (c.moveToNext()) add(json.decodeFromString<Message>(c.getString(0))) } }
 
-    // ponytail: reads all notes for every search. Keep an index if someone has enough of them to notice.
     /** Newest first, with this phone's unsent changes. */
     fun search(query: String, outbox: List<Op>): List<Message> {
-        val matches = matcher(query)
-        fun fits(m: Message) = matches((m.files.map { it.name } + m.body + m.preview?.title.orEmpty() + m.preview?.description.orEmpty()).joinToString("\n"))
+        val wanted = words(query)
+        if (wanted.isEmpty()) return emptyList()
+        index()
+        // Words have only letters and numbers, so there is nothing to escape.
+        val fits = wanted.joinToString(" AND ") { "instr(words, ' $it') > 0" }
         val ids = outbox.mapTo(HashSet()) { it.id }
-        val changed = ArrayList<Message>()
-        val found = readableDatabase.rawQuery("SELECT json FROM message WHERE deleted = 0", null).use { c ->
-            buildList {
-                while (c.moveToNext()) {
-                    val m = json.decodeFromString<Message>(c.getString(0))
-                    if (m.id in ids) changed += m else if (fits(m)) add(m)
-                }
-            }
+        val found = readableDatabase.rawQuery("SELECT json FROM search JOIN message USING (id) WHERE deleted = 0 AND $fits", null).use { c ->
+            buildList { while (c.moveToNext()) json.decodeFromString<Message>(c.getString(0)).let { if (it.id !in ids) add(it) } }
         }
-        return (found + overlay(changed, outbox).filter(::fits)).sortedByDescending { it.created_at }
+        val matches = matcher(query)
+        val changed = overlay(ids.mapNotNull(::get).filter { !it.deleted }, outbox)
+        return (found + changed.filter { matches(searchable(it)) }).sortedByDescending { it.created_at }
     }
 
     fun meta(key: String): Long? = readableDatabase.rawQuery("SELECT value FROM meta WHERE key = ?", arrayOf(key))
@@ -112,20 +143,26 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 2) {
             put("seq", m.seq)
             put("json", json.encodeToString(m))
         }
-        return writableDatabase.update("message", row, "id = ? AND seq = ?", arrayOf(m.id, "${m.seq - 1}")) == 1
+        if (writableDatabase.update("message", row, "id = ? AND seq = ?", arrayOf(m.id, "${m.seq - 1}")) != 1) return false
+        writableDatabase.execSQL("INSERT OR REPLACE INTO search VALUES (?, ?)", arrayOf(m.id, searchable(m)))
+        return true
     }
 
-    fun remove(id: String) = writableDatabase.delete("message", "id = ?", arrayOf(id))
+    fun remove(id: String) = writableDatabase.transaction {
+        for (table in listOf("message", "search")) delete(table, "id = ?", arrayOf(id))
+    }
 
     /** Replaces all notes with the changes that create them, in one step, so none can be lost on the way. */
     fun toOutbox(now: Long) = writableDatabase.transaction {
         for (op in movedOps(before(Long.MAX_VALUE, Int.MAX_VALUE), now, now * 1000)) put(op)
         delete("message", null, null)
+        delete("search", null, null)
         delete("meta", null, null)
     }
 
     fun clear(outboxToo: Boolean) = writableDatabase.transaction {
         delete("message", null, null)
+        delete("search", null, null)
         delete("meta", null, null)
         if (outboxToo) delete("outbox", null, null)
     }

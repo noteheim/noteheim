@@ -39,8 +39,11 @@ fun ring(context: Context, db: Db, outbox: List<Op>) {
     val now = System.currentTimeMillis()
     val since = maxOf(now - WEEK, db.meta("since") ?: now.also { db.put("since", it) })
     db.forgetRung(since)
-    val changed = outbox.filter { it.kind == Kind.Remind }.mapNotNull { db.get(it.id) }
-    val notes = overlay((db.reminders(since) + changed).distinctBy { it.id }.filter { !it.deleted }, outbox)
+    val changed = outbox.filter { it.kind == Kind.Remind }
+    val stored = (db.reminders(since) + changed.mapNotNull { db.get(it.id) }).distinctBy { it.id }
+    // Only their changes. This runs after every saved note, and the outbox can have all the notes of a phone.
+    val ids = (stored.map { it.id } + changed.map { it.id }).toSet()
+    val notes = overlay(stored.filter { !it.deleted }, outbox.filter { it.id in ids })
     val (due, next) = due(notes, now, since) { db.meta("rung:$it") }
     val manager = context.getSystemService(NotificationManager::class.java)
     // Without the permission they stay due, and ring once it is given.
