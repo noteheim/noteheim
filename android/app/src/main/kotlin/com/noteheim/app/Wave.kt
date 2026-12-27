@@ -10,7 +10,9 @@ import android.util.Log
 import java.io.File
 import java.io.IOException
 import java.nio.ByteBuffer
+import kotlin.math.ln
 import kotlin.math.log10
+import kotlin.math.pow
 import kotlin.math.roundToInt
 
 const val BARS = 48
@@ -25,9 +27,16 @@ private fun encode(bars: List<Float>) = Base64.encodeToString(ByteArray(BARS) { 
 /** From the power of every moment. */
 fun pack(powers: List<Double>): String = encode(heights(shrink(powers)))
 
+/** Music is about as loud all the time and would look like a brick. This makes its differences bigger, until the usual bar has 70% of the height. */
+fun vary(levels: List<Float>): List<Float> {
+    val usual = levels.sorted()[levels.size / 2]
+    val bend = (ln(.7f) / ln(minOf(usual, .999f))).coerceIn(1f, 12f)
+    return levels.map { it.pow(bend) }
+}
+
 /** A sound that nobody could measure has a flat line. */
 fun unpack(waveform: String?): List<Float> =
-    runCatching { Base64.decode(waveform.orEmpty(), Base64.DEFAULT).take(BARS).map { (it.toInt() and 255) / 255f } }.getOrNull()?.ifEmpty { null } ?: List(BARS) { 0f }
+    runCatching { Base64.decode(waveform.orEmpty(), Base64.DEFAULT).take(BARS).map { (it.toInt() and 255) / 255f } }.getOrNull()?.ifEmpty { null }?.let(::vary) ?: List(BARS) { 0f }
 
 /** The loudest has the whole height, also when all of it is quiet. The height is 30 decibels, because music is never much quieter than its loudest part. */
 fun heights(powers: List<Double>, top: Double = powers.maxOrNull() ?: 0.0): List<Float> {

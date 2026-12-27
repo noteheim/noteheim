@@ -18,11 +18,17 @@ const shrink = (powers: number[]) => Array.from({ length: BARS }, (_, i) => {
 const encode = (bars: number[]) => btoa(String.fromCharCode(...bars.map((l) => Math.round(l * 255))));
 /** From the power of every moment. */
 export const pack = (powers: number[]) => encode(heights(shrink(powers)));
+/** Music is about as loud all the time and would look like a brick. This makes its differences bigger, until the usual bar has 70% of the height. */
+export function vary(levels: number[]) {
+  const usual = [...levels].sort((a, b) => a - b)[levels.length >> 1];
+  const bend = Math.min(12, Math.max(1, Math.log(0.7) / Math.log(Math.min(usual, 0.999))));
+  return levels.map((l) => l ** bend);
+}
 /** A sound that nobody could measure has a flat line. */
 export function unpack(waveform?: string) {
   try {
     const levels = Array.from(atob(waveform ?? ""), (c) => c.charCodeAt(0) / 255);
-    if (levels.length) return levels.slice(0, BARS);
+    if (levels.length) return vary(levels.slice(0, BARS));
   } catch { /* not from us */ }
   return Array<number>(BARS).fill(0);
 }

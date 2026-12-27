@@ -1,5 +1,6 @@
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { type Server, test } from "./server";
+import { vary } from "../src/lib/wave";
 
 const bubbles = (p: Page) => p.locator("article");
 const saved = (p: Page) => p.getByTitle("Saved", { exact: true });
@@ -172,6 +173,11 @@ test("a quiet sound has a waveform as high as a loud one", async ({ server, brow
   const [loud, quiet] = await Promise.all([1, 2].map((i) => heights(bubbles(page).nth(i))));
   for (const i of [2, 25, 45]) expect(Math.abs(loud[i] - quiet[i])).toBeLessThan(0.5);
   expect(quiet[25]).toBeCloseTo(12, 0);
+});
+
+test("music doesn't look like a brick", () => {
+  for (const [levels, wanted] of [[[0.9, 0.95, 1], [0.48, 0.7, 1]], [[0, 0.5, 1], [0, 0.5, 1]], [[1, 1, 1], [1, 1, 1]], [[0, 0, 0], [0, 0, 0]]])
+    vary(levels).forEach((l, i) => expect(l).toBeCloseTo(wanted[i], 2));
 });
 
 test("an audio file shows how loud it is, also when an older app has sent it", async ({ server, browser }) => {

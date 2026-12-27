@@ -4,7 +4,7 @@ export default defineConfig({
   testDir: "tests",
   fullyParallel: true,
   workers: process.env.CI ? 2 : 4,
-  timeout: 20_000,
+  timeout: process.env.CLOUD ? 60_000 : 20_000, // some write hundreds of notes first, which is slower there
   retries: process.env.CI ? 1 : 0,
   reporter: "list",
   projects: [

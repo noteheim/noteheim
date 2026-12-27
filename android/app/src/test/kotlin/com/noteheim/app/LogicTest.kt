@@ -349,6 +349,14 @@ class LogicTest {
         assertTrue(short.length <= FOLD + 1 && short.endsWith("word…"))
     }
 
+    /** The same numbers are in the web tests. */
+    @Test
+    fun musicIsNotABrick() {
+        fun thirds(a: Float, b: Float, c: Float) = vary(List(BARS) { listOf(a, b, c)[it / 16] }).let { listOf(it[0], it[20], it[40]) }
+        for ((got, want) in listOf(thirds(.9f, .95f, 1f) to listOf(.48f, .7f, 1f), thirds(0f, .5f, 1f) to listOf(0f, .5f, 1f), thirds(1f, 1f, 1f) to listOf(1f, 1f, 1f), thirds(0f, 0f, 0f) to listOf(0f, 0f, 0f)))
+            for (i in 0..2) assertEquals(want[i], got[i], .01f)
+    }
+
     @Test
     fun loudnessFillsTheHeight() {
         val h = heights(List(BARS) { if (it < 16) 1e-3 else if (it < 32) 1e-1 else 0.0 })
