@@ -62,6 +62,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -360,9 +361,10 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         }
                         HorizontalDivider(color = c.staff)
                         Section(if (part != null) "Downloading… ${(part * 100).toInt()}%" else if (chosen.isEmpty()) "Language that you speak" else "Another language that you speak") {
+                            val locales = LocalConfiguration.current.locales
                             // The phone's first language that isn't there yet, or English.
                             var language by remember(Speech.langs) {
-                                val spoken = context.resources.configuration.locales.run { List(size()) { get(it).language.replace("nb", "no") } } + "en"
+                                val spoken = locales.run { List(size()) { get(it).language.replace("nb", "no") } } + "en"
                                 mutableStateOf(spoken.firstNotNullOfOrNull { s -> rest.find { it.code.split('-', '_')[0] == s } } ?: rest.first())
                             }
                             if (part != null) LinearProgressIndicator({ part }, Modifier.fillMaxWidth().height(8.dp), Marigold, c.field, drawStopIndicator = {})

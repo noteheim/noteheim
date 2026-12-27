@@ -43,6 +43,7 @@ fun folded(body: String): String? = if (body.length > FOLD * 1.5) body.take(FOLD
  * Turns memos into text on this phone, like web/src/lib/speech.svelte.ts, with the same table of downloads and the same
  * script. It runs in a WebView that nobody sees and that has no network. State changes on the main thread only.
  */
+@SuppressLint("StaticFieldLeak") // the application context lives as long as the process
 object Speech {
     @Serializable
     data class Source(val path: String, val size: Long, val sha256: String, val languages: Map<String, String> = emptyMap())
@@ -63,7 +64,6 @@ object Speech {
     )
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
-    @SuppressLint("StaticFieldLeak") // the application context lives as long as the process
     private lateinit var context: Context
     private lateinit var prefs: SharedPreferences
 
@@ -253,9 +253,10 @@ object Speech {
         }
     }
 
+    @SuppressLint("ApplySharedPref") // it has to be there if the app ends right now
     private fun keep(now: List<Job>) {
         jobs = now
-        prefs.edit().putString("jobs", json.encodeToString(now)).commit() // it has to be there if the app ends right now
+        prefs.edit().putString("jobs", json.encodeToString(now)).commit()
     }
 
     private fun drop(id: String) {
