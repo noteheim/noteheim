@@ -39,7 +39,8 @@ export const getPlans = () =>
   (plans ??= fetch(`${server.url}/plans.json`, { signal: AbortSignal.timeout(15_000) })
     .then((r) => (r.ok ? r.json() : Promise.reject(new ApiError(r.status, "The plans can't be loaded."))))
     .catch((e) => ((plans = undefined), Promise.reject(e))));
-export const nextPlan = (p: Plans, plan: PlanName) => p.plans[p.plans.findIndex((x) => x.id === plan) + 1];
+/** None after the biggest one, or after one that isn't in the list. */
+export const nextPlan = (p: Plans, plan: PlanName) => p.plans.find((_, i) => p.plans[i - 1]?.id === plan);
 
 type Page = { url?: string; confirm?: { text: string; yes: string } };
 /** True when the plan has changed at once, false when there is a page to pay on, null when they changed their mind. */
