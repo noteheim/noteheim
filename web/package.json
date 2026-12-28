@@ -11,6 +11,11 @@
     "test": "playwright test"
   },
   "devDependencies": {
+    "@codemirror/commands": "^6.11.2",
+    "@codemirror/language": "^6.13.1",
+    "@codemirror/state": "^6.7.6",
+    "@codemirror/view": "^6.44.5",
+    "@lezer/markdown": "^1.8.3",
     "@noble/ciphers": "^2.5.0",
     "@noble/hashes": "^2.5.1",
     "@playwright/test": "^1.66.1",
@@ -20,6 +25,7 @@
     "emoji-picker-element": "^1.30.2",
     "emoji-picker-element-data": "^1.9.0",
     "hash-wasm": "^4.13.0",
+    "marked": "^18.4.4",
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "thumbhash": "^0.1.1",

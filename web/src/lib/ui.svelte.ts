@@ -12,7 +12,9 @@ class Ui {
   poll = $state(false);
   /** The id of the poll whose options can be deleted. */
   pruning = $state("");
-  /** The file, location, checklist or poll whose public link is open. */
+  /** The snippet that is open. Without an id it's a new one. */
+  snippet = $state.raw<{ id?: string; body?: string; write?: boolean } | null>(null);
+  /** The file, location, checklist, snippet or poll whose public link is open. */
   sharing = $state.raw<FileInfo | Message | null>(null);
   /** The table of plans is open, "links" when somebody wanted a public link, "live" a long live location, "lists" a link to change a checklist. */
   plans = $state.raw<"" | "links" | "live" | "lists" | null>(null);
@@ -39,6 +41,11 @@ class Ui {
     // An iPhone only shows the keyboard right after a tap, and keeps it when another field gets the focus.
     if (!list.id || list.add) document.querySelector<HTMLElement>("footer textarea")?.focus();
     this.list = list;
+  }
+
+  openSnippet(snippet: { id?: string; body?: string; write?: boolean }) {
+    if (!snippet.id || snippet.write) document.querySelector<HTMLElement>("footer textarea")?.focus(); // the same as above
+    this.snippet = snippet;
   }
 
   private timer = 0;

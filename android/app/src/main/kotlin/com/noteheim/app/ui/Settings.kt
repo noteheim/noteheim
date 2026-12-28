@@ -98,6 +98,7 @@ import com.noteheim.app.listShares
 import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
 import com.noteheim.app.parsePoll
+import com.noteheim.app.parseSnippet
 import com.noteheim.app.manage
 import com.noteheim.app.revokeShare
 import com.noteheim.app.setFull
@@ -160,7 +161,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
         if (page == Page.Links) links = listShares().map { s ->
             val name = if (s.file_id.isNotEmpty()) Repo.file(s.message_id, s.file_id)?.name else Repo.find(s.message_id)?.let {
-                if (s.poll != null) parsePoll(it)?.question ?: "a poll" else if (s.list != null) parseList(it)?.run { title.ifEmpty { rows.first().text } } ?: "a checklist" else if (parsePlace(it.body)?.live != null) "a live location" else "a location"
+                if (s.poll != null) parsePoll(it)?.question ?: "a poll" else if (s.list != null) parseSnippet(it)?.run { title.ifEmpty { "a snippet" } } ?: parseList(it)?.run { title.ifEmpty { rows.first().text } } ?: "a checklist" else if (parsePlace(it.body)?.live != null) "a live location" else "a location"
             }
             s to (name ?: "something that isn't on this phone yet")
         }
@@ -342,7 +343,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                     }
 
                     Page.Links -> Section {
-                        Quiet("Anyone with one of these links can open its file, location, checklist or poll without signing in. To make one, hold a note and choose \"Public link\".")
+                        Quiet("Anyone with one of these links can open its file, location, checklist, snippet or poll without signing in. To make one, hold a note and choose \"Public link\".")
                         Problem()
                         val all = links
                         if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)

@@ -93,19 +93,19 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 3) {
         .use { c -> buildList { while (c.moveToNext()) add(json.decodeFromString<Message>(c.getString(0))) } }
 
     /** Newest first, with this phone's unsent changes. */
-    fun search(query: String, outbox: List<Op>): List<Message> {
+    fun search(query: String, snippets: Boolean, outbox: List<Op>): List<Message> {
         val wanted = words(query)
-        if (wanted.isEmpty()) return emptyList()
+        if (wanted.isEmpty() && !snippets) return emptyList()
         index()
         // Words have only letters and numbers, so there is nothing to escape.
-        val fits = wanted.joinToString(" AND ") { "instr(words, ' $it') > 0" }
+        val fits = (wanted.map { "instr(words, ' $it') > 0" } + if (snippets) listOf("instr(json, '\"body\":\"#') > 0") else emptyList()).joinToString(" AND ")
         val ids = outbox.mapTo(HashSet()) { it.id }
         val found = readableDatabase.rawQuery("SELECT json FROM search JOIN message USING (id) WHERE deleted = 0 AND $fits", null).use { c ->
             buildList { while (c.moveToNext()) json.decodeFromString<Message>(c.getString(0)).let { if (it.id !in ids) add(it) } }
         }
         val matches = matcher(query)
-        val changed = overlay(ids.mapNotNull(::get).filter { !it.deleted }, outbox)
-        return (found + changed.filter { matches(searchable(it)) }).sortedByDescending { it.created_at }
+        val changed = overlay(ids.mapNotNull(::get).filter { !it.deleted }, outbox).filter { wanted.isEmpty() || matches(searchable(it)) }
+        return (found + changed).filter { !snippets || parseSnippet(it) != null }.sortedByDescending { it.created_at }
     }
 
     fun meta(key: String): Long? = readableDatabase.rawQuery("SELECT value FROM meta WHERE key = ?", arrayOf(key))

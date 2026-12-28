@@ -114,7 +114,7 @@ pub async fn unshare(State(app): State<Arc<App>>, user: User, Path(id): Path<Str
             params![id, user.id],
         )?;
         // For apps that don't know links to checklists. They show them all as links to notes.
-        db.execute("DELETE FROM list_share WHERE message_n = (SELECT n FROM message WHERE id = ? AND user_id = ?)", params![id, user.id])?;
+        db.execute("DELETE FROM note_copy WHERE message_n = (SELECT n FROM message WHERE id = ? AND user_id = ?)", params![id, user.id])?;
         // The same for polls. The votes stay.
         db.execute(
             "UPDATE poll SET read_token = NULL, read_at = NULL, write_token = NULL, write_at = NULL

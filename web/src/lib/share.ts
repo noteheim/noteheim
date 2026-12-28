@@ -13,11 +13,11 @@ import type { FileInfo, Message } from "./types";
  */
 export interface Share {
   token: string;
-  /** Empty when the link leads to a note, which is a location, a checklist or a poll. */
+  /** Empty when the link leads to a note, which is a location, a checklist, a snippet or a poll. */
   file_id: string;
   message_id: string;
   created_at: number;
-  /** Only for a checklist. */
+  /** Only for a checklist and a snippet. */
   list?: Kind | null;
   /** Only for a poll. */
   poll?: Kind | null;

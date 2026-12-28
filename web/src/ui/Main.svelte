@@ -2,9 +2,9 @@
   import { onMount, tick, untrack } from "svelte";
   import { isVisual } from "../lib/media";
   import { getMessage } from "../lib/db";
-  import { copy, installUpdate, onReminder } from "../lib/platform";
-  import { readable } from "../lib/geo";
-  import { parseList } from "../lib/list";
+  import { isSnippet, parseSnippet, unmarked } from "../lib/snippet";
+  import { copy, installUpdate, isTouch, onReminder } from "../lib/platform";
+  import { parsePlace, readable } from "../lib/geo";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/sync";
   import { fold, matcher, matches } from "../lib/text";
@@ -32,6 +32,9 @@
   let at = $state(0);
   /** The list of matches is open. */
   let listing = $state(false);
+  /** Only snippets, also all of them. There is a button for it when there are any. */
+  let only = $state(false);
+  let any = $state(false);
   let input = $state<HTMLInputElement>();
   let panel = $state<HTMLElement>();
   let list = $state<HTMLElement>();
@@ -159,7 +162,7 @@
   const current = $derived<Message | undefined>(found[index]);
 
   // Already while the first letters are typed.
-  $effect(() => void (searching && store.all(true)));
+  $effect(() => void (searching && store.all(true).then((all) => (any = all.some((m) => !m.files.length && isSnippet(m.body))))));
 
   let asked = 0;
   let shown = "";
@@ -167,20 +170,22 @@
     const q = query.trim();
     const mine = ++asked;
     void store.complete; // searches again when the last of the older notes arrives
-    if (!q) return void (results = null);
+    const some = only;
+    if (!q && !some) return void (results = null);
     const timer = setTimeout(async () => {
       const all = await store.all(true);
-      const fits = matcher(q);
+      const fits = q ? matcher(q) : () => true;
       const fitting: Message[] = [];
       for (let i = all.length - 1; i >= 0; i--) {
         if (mine !== asked) return;
-        if (fits(folded(all[i]))) fitting.push(all[i]);
+        if ((!some || (!all[i].files.length && isSnippet(all[i].body))) && fits(folded(all[i]))) fitting.push(all[i]);
         if (i % 5000 === 0) await new Promise((r) => setTimeout(r)); // so that typing stays smooth
       }
       if (mine !== asked) return;
-      const reading = q === shown && results ? current?.id : undefined;
+      const searched = `${some} ${q}`;
+      const reading = searched === shown && results ? current?.id : undefined;
       results = fitting;
-      shown = q;
+      shown = searched;
       const same = found.findIndex((m) => m.id === reading);
       if (same >= 0) return void (at = same);
       rows = 100;
@@ -204,7 +209,7 @@
       : d.toLocaleDateString([], { dateStyle: "short" });
   }
   /** One line that starts shortly before the match. */
-  function snippet(m: Message) {
+  function line(m: Message) {
     const s = text(m);
     const from = (matches(s, query)[0]?.[0] ?? 0) - 24;
     return from > 0 ? "…" + s.slice(s.indexOf(" ", from) + 1, from + 240) : s.slice(0, 240);
@@ -286,6 +291,7 @@
     listing = false;
     if (matchMedia("(pointer: coarse)").matches) input?.blur(); // the keyboard would cover the note
     void go(i);
+    if (only) ui.openSnippet({ id: found[i].id, body: found[i].body });
   }
 
   function searchKey(e: KeyboardEvent) {
@@ -302,6 +308,7 @@
   function closeSearch() {
     searching = false;
     query = "";
+    only = false;
     results = null;
     store.forgetAll();
     jumps++;
@@ -309,7 +316,7 @@
 
   const selected = $derived(store.visible.filter((m) => ui.selected.has(m.id)));
   async function copySelected() {
-    await copy(selected.map((m) => (parseList(m.body) ? m.body : readable(m.body))).filter(Boolean).join("\n\n"));
+    await copy(selected.map((m) => (parsePlace(m.body) ? readable(m.body) : m.body)).filter(Boolean).join("\n\n"));
     ui.selected = new Set();
     ui.say("Copied");
   }
@@ -394,20 +401,22 @@
       <div bind:this={bottom}></div>
     </div>
   </div>
-  {#if results && listing}
+  {#if searching && (results ? listing : any && !query.trim())}
     <div class="column results" bind:this={panel} onscroll={() => panel!.scrollHeight - panel!.scrollTop < panel!.clientHeight + 600 && rows < found.length && (rows += 100)}>
+      {#if any}<div class="kinds"><button aria-pressed={only} onclick={() => { only = !only; listing = true; if (!isTouch) input?.focus(); }}><Icon name="snippet" size={18} />Snippets</button></div>{/if}
       {#if found.length}
         <ul aria-label="Matches" bind:this={list}>
           {#each found.slice(0, Math.max(rows, index + 2)) as m, i (m.id)}
             <li>
               <button aria-current={i === index} title={text(m).slice(0, 600)} onclick={() => pick(i)}>
-                <span>{snippet(m)}</span><time datetime={new Date(m.created_at).toISOString()}>{shortDate(m.created_at)}</time>
+                <span>{#if only}<b>{parseSnippet(m.body)?.title || "Snippet"}</b>&ensp;{/if}{line(only ? { ...m, body: unmarked(parseSnippet(m.body)?.text ?? m.body) } : m)}</span><time datetime={new Date(m.created_at).toISOString()}>{shortDate(m.created_at)}</time>
               </button>
             </li>
           {/each}
         </ul>
       {/if}
-      {#if !store.complete}
+      {#if !results}<!-- nothing to say yet -->
+      {:else if !store.complete}
         <p>{found.length ? "Older" : "Nothing found yet, older"} notes are still on their way to this device.</p>
       {:else if !found.length}
         <p>Nothing found</p>
@@ -425,6 +434,7 @@
 {#if ui.locating}{#await import("./Locate.svelte") then { default: Locate }}<Locate />{/await}{/if}
 {#if ui.poll}<NewPoll />{/if}
 {#key ui.list}{#if ui.list}<List {...ui.list} />{/if}{/key}
+{#key ui.snippet}{#if ui.snippet}{#await import("./Snippet.svelte") then { default: Snippet }}<Snippet {...ui.snippet} />{/await}{/if}{/key}
 {#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}
 {#if ui.full}{#await import("./Full.svelte") then { default: Full }}<Full />{/await}{/if}
 {#if ui.plans !== null}{#await import("./Plans.svelte") then { default: Plans }}<Plans />{/await}{/if}
@@ -464,9 +474,14 @@
   .results button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .results time { flex: none; font-size: 13px; color: var(--quiet); }
   .results [aria-current="true"] { background: color-mix(in srgb, var(--marigold) 26%, transparent); }
+  .results b { font-weight: 600; }
+  .results .kinds { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .kinds:last-child { border: 0; }
+  .results .kinds button { width: auto; min-height: 36px; padding: 0 14px 0 10px; align-items: center; gap: 7px; border-radius: 18px; background: var(--field); font-size: 15px; }
+  .results .kinds [aria-pressed="true"] { background: var(--marigold); color: var(--on-marigold); }
   .results button:active { background: var(--field); }
   .results p { margin: 0; padding: 14px 16px; color: var(--quiet); }
-  @media (hover: hover) { .results button:not([aria-current="true"]):hover { background: var(--field); } }
+  @media (hover: hover) { .results button:not([aria-current="true"], [aria-pressed="true"]):hover { background: var(--field); } }
   /* A phone has room for the date only until something is found. */
   @media (max-width: 480px) { .spare { display: none; } }
   .empty { margin: 30vh auto 0; max-width: 30ch; text-align: center; color: var(--quiet); }

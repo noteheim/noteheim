@@ -630,9 +630,56 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     // The database of version 0.2.0 gets the new tables and column.
     server.child.kill().unwrap();
     server.child.wait().unwrap();
-    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch("DROP TABLE list_share; DROP TABLE ballot; DROP TABLE poll_option; DROP TABLE poll; ALTER TABLE session DROP COLUMN push_app; PRAGMA user_version = 6").unwrap();
+    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch("DROP TABLE note_copy; DROP TABLE ballot; DROP TABLE poll_option; DROP TABLE poll; ALTER TABLE session DROP COLUMN push_app; PRAGMA user_version = 6").unwrap();
     server.child = Server::spawn(&server.dir, server.port, &server.env);
-    assert_eq!(me.call("PUT", &format!("/api/messages/{other}/list/read"), json!({ "data": "x", "seq": 2 })).0, 200);
+    let kept = text(&me.call("PUT", &format!("/api/messages/{other}/list/read"), json!({ "data": "x", "seq": 2 })).1["read"]);
+
+    // And the one of version 7 takes its links along.
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    let v7 = include_str!("../src/v7.sql");
+    let back = "INSERT INTO list_share SELECT message_n, data, version, seq, read_token, read_at, write_token, write_at FROM note_copy; DROP TABLE note_copy; ALTER TABLE session DROP COLUMN push_app; PRAGMA user_version = 8";
+    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch(&format!("{v7}{back}")).unwrap();
+    server.child = Server::spawn(&server.dir, server.port, &server.env);
+    assert_eq!(guest("GET", &kept, Value::Null).1, json!({ "data": "x", "version": 1, "write": false }));
+}
+
+#[test]
+fn one_request_saves_a_snippet_and_what_is_behind_its_link() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let id = me.send("one");
+    let path = format!("/api/messages/{id}");
+    let seq = || me.list("")[0]["seq"].clone();
+    let save = |data: &str, copy: Value| me.call("PATCH", &path, json!({ "data": data, "copy": copy })).1;
+    let link = |kind: &str, data: &str| me.call("PUT", &format!("{path}/list/{kind}"), json!({ "data": data, "seq": seq() }));
+    let long = "x".repeat(512 * 1024);
+    let read = link("read", &long).1["read"].as_str().unwrap().to_string();
+    let open = || ureq::get(&format!("{}/api/shares/{read}", me.base)).call().unwrap().into_json::<Value>().unwrap();
+    assert_eq!(open()["data"], json!(long));
+    assert_eq!((link("write", "x").0, link("other", "x").0), (413, 404));
+
+    let mut device = me.events(seq().as_i64().unwrap()).unwrap();
+    device.next();
+    let saved = save("two", json!({ "data": "copy two", "version": 1 }));
+    assert_eq!((&saved["data"], &saved["linked"]), (&json!("two"), &json!({ "id": id, "version": 2, "seq": saved["seq"] })));
+    assert_eq!(open(), json!({ "data": "copy two", "version": 2, "write": false }));
+    let e = device.next().unwrap();
+    assert_eq!((&e["lists"][0]["seq"], &e["messages"][0]["data"]), (&saved["seq"], &json!("two")), "both at once, so nobody asks whether the copy is old");
+
+    // An old copy, an old note, and one that is too long. The note is always saved, if it isn't the old one.
+    assert_eq!((&save("three", json!({ "data": "late", "version": 1 }))["linked"], &open()["data"]), (&Value::Null, &json!("copy two")));
+    let stale = me.call("PATCH", &path, json!({ "data": "old", "seq": 1, "copy": { "data": "old", "version": 2 } })).1;
+    assert_eq!((&stale["data"], &stale["linked"], &open()["data"]), (&json!("three"), &Value::Null, &json!("copy two")));
+    let more = save("four", json!({ "data": format!("{long}x"), "version": 2 }));
+    assert_eq!((&more["data"], &more["linked"]), (&json!("four"), &Value::Null));
+    assert_eq!(me.call("PUT", &format!("{path}/list"), json!({ "data": format!("{long}x"), "version": 2 })).0, 413);
+
+    // What a stranger has written isn't overwritten, and copies that strangers can change stay short.
+    let write = link("write", "x").1["write"].as_str().unwrap().to_string();
+    assert_eq!(save("five", json!({ "data": "x".repeat(48 * 1024 + 1), "version": 2 }))["linked"], Value::Null);
+    assert_eq!(ureq::put(&format!("{}/api/shares/{write}", me.base)).send_json(json!({ "data": "theirs", "version": 2 })).unwrap().status(), 200);
+    assert_eq!((&save("six", json!({ "data": "mine", "version": 3 }))["linked"], &open()["data"]), (&Value::Null, &json!("theirs")));
 }
 
 /// What somebody without an account gets.

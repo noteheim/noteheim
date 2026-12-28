@@ -90,6 +90,16 @@ export async function save(f: FileInfo) {
   }
 }
 
+/** The same for a text that isn't a file yet. */
+export async function saveText(name: string, text: string) {
+  if (isDesktop) return invoke("local_file", new TextEncoder().encode(text), { headers: { name: encodeURIComponent(name), open: "false" } }).catch(() => ui.say(`${name} couldn't be saved`));
+  const a = document.createElement("a");
+  a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+  a.download = name;
+  a.click();
+  setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+}
+
 export async function open(f: FileInfo) {
   if (!canOpen(f)) return save(f);
   if (isDesktop) return native("open_file", f).catch(() => failed(f));

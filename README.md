@@ -23,6 +23,7 @@ Noteheim syncs links, photos, files and lists between your devices. Run the serv
 
 - **Encrypted on your device, always.** Text, files, their names and reminders. There's no switch to forget and no extra passphrase.
 - **Voice memos and locations** are encrypted too. Your device can turn memos into text by itself, and a live location is sent only while somebody looks at it.
+- **Snippets** for longer texts in Markdown, with a page of their own to read and write them. A link lets anyone read one.
 - **Checklists** you can share with a link, only to look or to change together. Nobody else needs an account.
 - **Polls** anyone can vote in with a link, with names or anonymous. The server counts who has voted, but can't see for what.
 - **A tiny server.** One Rust binary with SQLite, about 3 MB of RAM. A Raspberry Pi is more than enough.

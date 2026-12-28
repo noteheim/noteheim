@@ -12,6 +12,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.withStyle
+import com.noteheim.app.each
 import com.noteheim.app.fold
 import com.noteheim.app.word
 import com.noteheim.app.words
@@ -71,12 +72,12 @@ fun trimLink(link: String): String {
     return url
 }
 
-private val link = Regex("""(?:https?://|www\.)[^\s<>"]+""")
+internal val address = Regex("""(?:https?://|www\.)[^\s<>"]+""")
 
 /** The address, when the message is a single link and nothing else. */
 fun onlyLink(body: String): String? {
     val url = body.trim()
-    if (!link.matches(url) || trimLink(url) != url) return null
+    if (!address.matches(url) || trimLink(url) != url) return null
     return if (url.startsWith("www.")) "https://$url" else url
 }
 
@@ -91,16 +92,17 @@ fun isBigEmoji(body: String): Boolean {
 }
 
 /** Where the search matched. The same rules as [com.noteheim.app.matcher]. */
-fun matches(text: String, query: String): List<IntRange> {
+fun matches(text: String, query: String): Sequence<IntRange> {
     val terms = words(query).sortedByDescending { it.length }
-    if (terms.isEmpty()) return emptyList()
-    return word.findAll(text).mapNotNull { w ->
-        val folded = fold(w.value)
+    if (terms.isEmpty()) return emptySequence()
+    return word.each(text).mapNotNull { at ->
+        val w = text.substring(at)
+        val folded = fold(w)
         val term = terms.firstOrNull(folded::startsWith) ?: return@mapNotNull null
-        var end = w.value.length
-        while (fold(w.value.take(end)).length > term.length) end--
-        w.range.first until w.range.first + end
-    }.toList()
+        var end = w.length
+        while (fold(w.take(end)).length > term.length) end--
+        at.first until at.first + end
+    }
 }
 
 /** What to highlight in the note that the search is showing. */

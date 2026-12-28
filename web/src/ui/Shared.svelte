@@ -1,12 +1,14 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { ApiError, CLOUD, SITE } from "../lib/api";
+  import { api, ApiError, CLOUD, SITE } from "../lib/api";
   import { blur, formatSize, loadFile } from "../lib/media";
   import { isLive, parsePlace, type Place as At } from "../lib/geo";
   import { Notes } from "../lib/crypto";
-  import type { Guest } from "../lib/guest.svelte";
+  import type { Guest, Shared } from "../lib/guest.svelte";
   import { lines, parseList } from "../lib/list";
   import type { VisitedPoll } from "../lib/polls.svelte";
+  import { fileName, parseSnippet } from "../lib/snippet";
+  import { copy, saveText } from "../lib/platform";
   import { followShare, openPosition, openShare } from "../lib/share";
   import type { FileInfo } from "../lib/types";
   import { measure } from "../lib/wave";
@@ -38,8 +40,9 @@
   let poll = $state.raw<VisitedPoll | null>(null);
   let items = $state<Items>();
   /** Read-only. An older app may have made something else of it. */
+  const snippet = $derived(guest && parseSnippet(guest.body));
   const list = $derived(guest && lines(guest.body));
-  const what = $derived(place ? "location" : guest ? "checklist" : poll ? "poll" : "file");
+  const what = $derived(place ? "location" : snippet ? "snippet" : guest ? "checklist" : poll ? "poll" : "file");
   /** What the server has instead of the name. */
   let sealed = $state("");
   let report = $state("");
@@ -76,6 +79,17 @@
       const unreachable = e instanceof TypeError || e instanceof DOMException || (e instanceof ApiError && e.status !== 404);
       retry = unreachable;
       error = e instanceof ApiError && e.status === 429 ? e.message : unreachable ? "The server can't be reached." : e instanceof ApiError ? gone : "This link is not complete. Copy all of it, or ask for it again.";
+      return;
+    }
+    if (snippet) {
+      document.title = snippet.title || "Snippet";
+      let last = Date.now();
+      // Most people read it once, so nothing stays open for it. Whoever comes back later sees what it says now.
+      document.addEventListener("visibilitychange", () => {
+        if (document.hidden || Date.now() - last < 30_000) return;
+        last = Date.now();
+        void api<Shared>("GET", `/api/shares/${token}`).then((s) => guest!.got(s), (e) => (guest!.over ||= e instanceof ApiError && e.status === 404));
+      });
       return;
     }
     if (guest) {
@@ -132,6 +146,15 @@
       }
     })());
 
+  /** The title is only there if it has one. */
+  const whole = () => (snippet!.title ? guest!.body : snippet!.text);
+  let copied = $state(false);
+  async function copyText() {
+    await copy(whole());
+    copied = true;
+    setTimeout(() => (copied = false), 1500);
+  }
+
   async function save() {
     const a = document.createElement("a");
     try {
@@ -158,7 +181,7 @@
     <header><a class="logo" href={SITE}><img src="/mark.svg" alt="" width="34" height="34" />Noteheim</a><a href="/">Create free account</a></header>
   {/if}
   <section class="stage">
-    <div class={["note", { media: preview && kind !== "audio", sheet: guest, poll }]}>
+    <div class={["note", { media: preview && kind !== "audio", sheet: guest, text: snippet && !guest?.over, poll }]}>
       {#if f}
         {#if preview && kind === "image"}
           {@render frame(picture)}
@@ -182,6 +205,15 @@
       {:else if guest && list}
         {#if guest.over && !guest.waiting}
           <p class="error" role="alert">{gone}</p>
+        {:else if snippet}
+          <article>
+            {#if snippet.title}<h1>{snippet.title}</h1>{/if}
+            {#await import("./Markdown.svelte")}<p class="plain">{snippet.text.slice(0, 3000)}</p>{:then { default: Markdown }}<Markdown text={snippet.text} />{/await}
+          </article>
+          <div class="file">
+            <button class="primary" onclick={copyText}><Icon name={copied ? "check" : "copy"} size={20} />{copied ? "Copied" : "Copy"}</button>
+            <button class="secondary" onclick={() => saveText(fileName(snippet!.title), whole())}>Save as .md</button>
+          </div>
         {:else if guest.write}
           <Items bind:this={items} body={guest.body} save={(before, now) => guest!.save(before, now)} start="none" />
           <p class="state" role="status">{guest.problem ? `Not saved yet. ${guest.problem}` : guest.waiting ? "Saving…" : "Everyone with this link can change it"}</p>
@@ -206,7 +238,7 @@
       <div class="about">
         <div>
           <p>Whoever sent you this link uses Noteheim, a chat with yourself that nobody else can read. Send a photo, a link or a PDF from your laptop and open it on your phone.</p>
-          <p class="small">{#if poll}Polls are free, for you and for everybody who votes.{:else if guest}Sharing a checklist to look at is free. Links that can change it are in the <a href="{SITE}/#plans">paid plans</a>.{:else}Links for other people, like this one, are in the <a href="{SITE}/#plans">paid plans</a>.{/if}</p>
+          <p class="small">{#if poll}Polls are free, for you and for everybody who votes.{:else if snippet}Sharing a text like this one is free.{:else if guest}Sharing a checklist to look at is free. Links that can change it are in the <a href="{SITE}/#plans">paid plans</a>.{:else}Links for other people, like this one, are in the <a href="{SITE}/#plans">paid plans</a>.{/if}</p>
         </div>
         <div class="start"><a class="button" href="/">Create free account</a><a href="{SITE}/download">Android, Windows, macOS and Linux apps</a></div>
       </div>
@@ -262,6 +294,12 @@
   .sheet { --quiet: var(--quiet-on-note); --line: color-mix(in srgb, var(--ink) 10%, transparent); padding: 10px 0 4px; }
   .sheet p.danger { padding-top: 6px; }
   .sheet .state { padding: 6px 14px 10px; font-size: 13px; }
+  .text { --code: var(--note-code); width: min(100%, 760px); padding: 0; }
+  article { padding: 30px clamp(20px, 6%, 44px) 26px; font-size: 17px; user-select: text; }
+  article h1 { margin-bottom: 14px; font-size: 30px; line-height: 1.2; text-wrap: balance; }
+  .note .plain { white-space: pre-wrap; color: inherit; }
+  .text .file { padding: 12px clamp(20px, 6%, 44px); border-top: 1px solid var(--line); }
+  .text .secondary { min-height: 44px; background: color-mix(in srgb, var(--ink) 7%, transparent); }
   .list { padding: 4px 16px 10px; user-select: text; }
   .asked { padding: 16px 18px; }
   .asked :global(.question) { font-size: 19px; }

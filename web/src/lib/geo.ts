@@ -1,5 +1,6 @@
 import { merge, parseList, plain } from "./list";
 import { parsePoll } from "./poll";
+import { parseSnippet, unmarked } from "./snippet";
 import type { Op } from "./types";
 
 /**
@@ -37,6 +38,8 @@ export const readable = (body: string) => {
   const p = parsePlace(body);
   if (p) return `${p.live ? "Live location" : "Location"} ${coordinates(p)}`;
   if (parsePoll(body)) return body.slice(0, body.lastIndexOf("\n"));
+  const snippet = parseSnippet(body);
+  if (snippet) return `${snippet.title}\n${unmarked(snippet.text)}`.trim();
   const list = parseList(body);
   return list ? plain(list) : body;
 };
@@ -57,7 +60,7 @@ export const metres = (m: number) => (m < 1000 ? `${Math.ceil(m)} m` : `${(m / 1
 /** Whether somebody shares it right now. */
 export const isLive = (p: Place | null, now = Date.now()) => !!p?.live && p.live > now;
 
-/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Checklists are merged. */
+/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Checklists and snippets are merged. */
 export function written(body: string, o: Op) {
   if (o.kind !== "edit") return body;
   if (o.base !== undefined) return merge(o.base, o.body, body);

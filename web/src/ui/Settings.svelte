@@ -12,6 +12,7 @@
   import { parseList } from "../lib/list";
   import { unlinkPoll } from "../lib/ownpoll";
   import { parsePoll } from "../lib/poll";
+  import { parseSnippet } from "../lib/snippet";
   import { listShares, revokeShare, type Share } from "../lib/share";
   import { addLanguage, languages, removeLanguage, sizeOf, speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
@@ -82,6 +83,8 @@
       const named = (s: Share) => {
         const body = bodies.get(s.message_id);
         if (s.file_id || body === undefined) return names.get(s.file_id);
+        const snippet = parseSnippet(body);
+        if (s.list && snippet) return snippet.title || "a snippet";
         const list = parseList(body);
         if (s.poll) return parsePoll(body)?.question ?? "a poll";
         return s.list ? list?.title || list?.rows[0]?.text || "a checklist" : parsePlace(body)?.live ? "a live location" : "a location";
@@ -286,7 +289,7 @@
       </section>
     {:else if page === "links"}
       <section>
-        <p>Anyone with one of these links can open its file, location, checklist or poll without signing in. To make one, choose "Public link" in the menu of a note.</p>
+        <p>Anyone with one of these links can open its file, location, checklist, snippet or poll without signing in. To make one, choose "Public link" in the menu of a note.</p>
         {@render problem()}
         {#if links}
           <ul>

@@ -47,7 +47,8 @@ fun geoLink(p: Place) = "${digits(p.lat)},${digits(p.lon)}".let { "geo:$it?q=$it
 
 /** What a note says where there is no map, no checkbox and no poll: in the search, in reminders and when several are copied. */
 fun readable(body: String): String =
-    parsePlace(body)?.let { "${if (it.live != null) "Live location" else "Location"} ${coordinates(it)}" } ?: parsePoll(body)?.let { body.substringBeforeLast('\n') } ?: parseList(body)?.let(::plain) ?: body
+    parsePlace(body)?.let { "${if (it.live != null) "Live location" else "Location"} ${coordinates(it)}" } ?: parsePoll(body)?.let { body.substringBeforeLast('\n') }
+        ?: parseSnippet(body)?.let { "${it.title}\n${unmarked(it.text)}".trim() } ?: parseList(body)?.let(::plain) ?: body
 
 /** In metres. Good enough for the distances somebody moves in half a minute. */
 fun distance(a: Place, b: Place): Double {
@@ -63,10 +64,10 @@ fun metres(m: Double) = if (m < 1000) "${ceil(m).toInt()} m" else "${(if (m < 10
 
 fun isLive(p: Place?, now: Long = System.currentTimeMillis()) = p?.live != null && p.live > now
 
-/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Checklists are merged. */
+/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Checklists and snippets are merged. */
 fun written(body: String, o: Op) = when {
     o.kind != Kind.Edit -> body
-    o.base != null -> mergeLists(o.base, o.body, body)
+    o.base != null -> mergeNotes(o.base, o.body, body)
     o.quiet && body.isNotEmpty() && parsePlace(body)?.live == null -> body
     else -> o.body
 }

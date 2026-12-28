@@ -17,7 +17,7 @@ class Store {
   connection = $state(0);
   /** Files the cloud has deleted to make space. Their notes are still here. */
   removed = $state.raw<ReadonlySet<string>>(new Set());
-  /** Checklists with a public link, and which version of the note its copy says. 0 after somebody has changed the copy. */
+  /** Checklists and snippets with a public link, and which version of the note its copy says. 0 after somebody has changed the copy. */
   lists = $state.raw<{ id: string; version: number; seq: number }[]>([]);
   /** The server wakes up this browser for reminders. */
   push = $state(false);

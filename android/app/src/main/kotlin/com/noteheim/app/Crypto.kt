@@ -100,7 +100,7 @@ class Notes(key: String) {
     /** They all have the same length, otherwise it would tell something about the place. */
     fun sealPosition(p: Place) = seal(key, json.encodeToString(formatPlace(p).padEnd(120)).toByteArray(), "live")
 
-    /** What people with a link to a checklist see. */
+    /** What people with a link to a checklist or a snippet see. */
     fun sealCopy(c: ListCopy) = seal(key, json.encodeToString(c).toByteArray(), "list")
     fun openCopy(data: String): ListCopy? =
         unseal(key, data, "list")?.let { runCatching { json.decodeFromString<ListCopy>(it.decodeToString()) }.getOrNull() }

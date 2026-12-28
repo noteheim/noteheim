@@ -366,7 +366,7 @@ test("a server from before says that it doesn't know links to checklists", async
   await create(a, "Party", "cake");
   await a.route("**/api/messages/*/list", (r) => r.fulfill({ status: 404, json: { error: "Not found" } }));
   await menu(a, "Public link");
-  await expect(a.getByRole("alert")).toHaveText("Your server is too old for links to checklists. Update it first.");
+  await expect(a.getByRole("alert")).toHaveText("Your server is too old for links to checklists and snippets. Update it first.");
 });
 
 test("the free plan has links to look, the other ones need Plus", async ({ server, browser }) => {

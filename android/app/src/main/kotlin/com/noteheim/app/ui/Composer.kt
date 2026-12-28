@@ -82,6 +82,7 @@ import com.noteheim.app.Repo
 import com.noteheim.app.blur
 import com.noteheim.app.formatDuration
 import com.noteheim.app.formatSize
+import com.noteheim.app.isLong
 import java.io.File
 
 @Composable
@@ -140,6 +141,8 @@ fun Composer(ui: Ui, sent: () -> Unit) {
                             field()
                         },
                     )
+                    if (ui.editing == null && ui.staged.isEmpty() && ui.preparing == 0 && isLong(ui.text.text))
+                        IconButton(ui::expand) { Icon(Icons.expand.value, "Open as a snippet", Modifier.size(20.dp), c.quiet) }
                 }
                 if (recording != null) MemoBar(memo, recording, Modifier.matchParentSize())
             }
@@ -180,6 +183,7 @@ private fun Add(ui: Ui, add: (List<Uri>) -> Unit, sent: () -> Unit) {
                         runCatching { camera.launch(uri) }.onFailure { say(context, "There is no camera app") }
                     })
                     Item(Icons.checklist, "Checklist", choose { ui.openList() })
+                    Item(Icons.snippet, "Snippet", choose { ui.openSnippet() })
                     if (!Repo.local) Item(Icons.poll, "Poll", choose { ui.poll = PollEditor() })
                     Item(Icons.pin, "Location", choose { locating = true })
                 }

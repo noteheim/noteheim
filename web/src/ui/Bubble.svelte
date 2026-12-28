@@ -6,6 +6,7 @@
   import { formatList, parseList } from "../lib/list";
   import { ownPoll } from "../lib/ownpoll";
   import { parsePoll } from "../lib/poll";
+  import { formatSnippet, parseSnippet } from "../lib/snippet";
   import { speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
   import { addWaveform, editList, retry } from "../lib/sync";
@@ -14,6 +15,7 @@
   import { ui } from "../lib/ui.svelte";
   import { isAudio, isMemo } from "../lib/wave";
   import Audio from "./Audio.svelte";
+  import Card from "./Card.svelte";
   import Checks from "./Checks.svelte";
   import Icon from "./Icon.svelte";
   import Picture from "./Picture.svelte";
@@ -32,6 +34,7 @@
   const folded = $derived(!unfolded && !search && m.body.length > FOLD * 1.5 && others.some(isAudio));
   const working = $derived(speech.working[m.id]);
   const shown = $derived(folded ? `${m.body.slice(0, FOLD).replace(/\s+\S*$/, "")}… ` : m.body);
+  const snippet = $derived(m.files.length ? null : parseSnippet(m.body));
   const list = $derived(m.files.length ? null : parseList(m.body));
   const asked = $derived(m.files.length ? null : parsePoll(m.body));
   const poll = $derived(asked && ownPoll(m.id, asked));
@@ -57,7 +60,7 @@
   const ending = $derived(m.body || m.remind_at || m.edited_at || working !== undefined ? undefined : others.slice(-1).find((f) => isAudio(f) && !store.removed.has(f.id)));
   const selecting = $derived(ui.selected.size > 0);
   /** The note that the menu or the editing is about. */
-  const active = $derived(ui.menu?.message.id === m.id || ui.editing?.id === m.id || ui.list?.id === m.id);
+  const active = $derived(ui.menu?.message.id === m.id || ui.editing?.id === m.id || ui.list?.id === m.id || ui.snippet?.id === m.id);
   /** Just written, here or on another device. The history doesn't move. */
   // svelte-ignore state_referenced_locally
   const fresh = Math.abs(Date.now() - m.created_at) < 2000;
@@ -136,7 +139,7 @@
   <button class="more" aria-label="Message options" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menu({ clientX: r.left, clientY: r.bottom, target: e.currentTarget }); }}>
     <Icon name="more" size={20} />
   </button>
-  <div class={["bubble", { big, place, list, asked, media: visuals.length, many: visuals.length > 1, bare: visuals.length && !m.body && !others.length }]}>
+  <div class={["bubble", { big, place, list: list || snippet, asked, media: visuals.length, many: visuals.length > 1, bare: visuals.length && !m.body && !others.length }]}>
     {#if visuals.length}
       <div class={["album", { single: visuals.length === 1 }]}>
         {#each visuals as f, i (f.id)}
@@ -168,6 +171,9 @@
     {:else if list}
       <Checks {list} {search} limit={search ? Infinity : 10} tick={check} more={() => ui.openList({ id: m.id })} />
       <div class="last"><button class="add" onclick={() => ui.openList({ id: m.id, add: true })}><Icon name="plus" size={18} />Add item</button>{@render stamp()}</div>
+    {:else if snippet}
+      <Card {snippet} {search} open={() => ui.openSnippet({ id: m.id })} change={(text) => editList(m.id, m.body, formatSnippet({ ...snippet, text }))} />
+      <div class="last"><button class="unfold" onclick={() => ui.openSnippet({ id: m.id })}>Open</button>{@render stamp()}</div>
     {:else if !ending}<div class="text">
       {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}<Rich text={shown} {search} />{#if folded}<button class="unfold" onclick={() => (unfolded = true)}>Show all</button>{:else if working !== undefined && !m.body}<span class="working">Transcribing…{working > 0 ? ` ${Math.floor(working * 100)}%` : ""}</span>{/if}{/if}{@render stamp()}</div>{/if}
     {#if op?.error}
@@ -203,6 +209,7 @@
   .asked { width: min(360px, 86%); }
   .last { display: flex; align-items: flex-end; justify-content: space-between; }
   .add { display: flex; align-items: center; gap: 11px; min-height: 32px; color: var(--quiet-on-note); }
+  .last .unfold { min-height: 32px; padding-right: 20px; }
   .add:hover { color: var(--ink); }
   .stamp { float: right; display: inline-flex; align-items: center; gap: 4px; margin: 7px -3px -3px 12px; font-size: 12px; line-height: 16px; color: var(--quiet-on-note); white-space: nowrap; user-select: none; }
   .stamp > span { display: inline-flex; }
@@ -238,7 +245,7 @@
   @media (hover: hover) { article:hover .more { opacity: 1; } }
   @media (pointer: coarse) {
     .more { display: none; }
-    .add { min-height: 40px; }
+    .add, .last .unfold { min-height: 40px; }
     article { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
   }
 </style>

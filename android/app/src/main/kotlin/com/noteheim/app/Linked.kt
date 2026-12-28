@@ -6,11 +6,14 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.serialization.EncodeDefault
+import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.json.JsonObject
 import java.io.IOException
 import kotlin.random.Random
 
-/** Which of the two public links of a checklist: one to look and one to change. */
+/** Which of the two public links of a checklist: one to look and one to change. A snippet has only the first one. */
 enum class LinkKind { read, write }
 
 /** The copy that people with a link see, null without one. [seq] is of the note that says the same, 0 after somebody with the link has changed the copy. */
@@ -18,14 +21,18 @@ enum class LinkKind { read, write }
     fun token(kind: LinkKind) = if (kind == LinkKind.read) read else write
 }
 
-/** What is encrypted in [Links.data]. [note] is what the note said when both were last the same. */
-@Serializable data class ListCopy(val body: String = "", val note: String = "")
+/**
+ * What is encrypted in [Links.data]. [note] is what the note said when both were last the same, null if that is [body].
+ * A snippet can be long, so it's there once. The apps before snippets need both in a checklist.
+ */
+@OptIn(ExperimentalSerializationApi::class)
+@Serializable data class ListCopy(val body: String = "", @EncodeDefault(EncodeDefault.Mode.NEVER) val note: String? = null)
 
-/** A checklist with a public link, as the server announces it. */
+/** A checklist or a snippet with a public link, as the server announces it. */
 @Serializable data class Linked(val id: String, val version: Long = 0, val seq: Long = 0)
 
 /**
- * Public links to checklists. The same as web/src/lib/linked.ts, which explains how the note and its copy are kept the
+ * Public links to checklists and snippets. The same as web/src/lib/linked.ts, which explains how the note and its copy are kept the
  * same. On the main thread only, like [Repo].
  */
 object Lists {
@@ -36,12 +43,12 @@ object Lists {
 
     private fun path(id: String) = "/api/messages/$id/list"
     private fun notes(id: String) = Notes(shareKey(Repo.api.session.key, id))
-    private fun seal(id: String, body: String) = notes(id).sealCopy(ListCopy(body, body))
+    private fun seal(id: String, body: String) = notes(id).sealCopy(ListCopy(body, body.takeIf { parseSnippet(it) == null }))
 
     private suspend fun call(method: String, path: String, vararg body: Pair<String, Any?>): Links = try {
         Repo.api.call(method, path, if (body.isEmpty()) null else obj(*body))
     } catch (e: ApiException) {
-        if (e.status == 404 || e.status == 405) throw ApiException(e.status, "Your server is too old for links to checklists. Update it first.")
+        if (e.status == 404 || e.status == 405) throw ApiException(e.status, "Your server is too old for links to checklists and snippets. Update it first.")
         throw e
     }
 
@@ -61,12 +68,26 @@ object Lists {
         return if (kind == LinkKind.read) last.copy(read = null) else last.copy(write = null)
     }
 
-    /** The note after the changes in a copy. Strangers have written it, so nothing but a checklist gets out of it. */
+    /** What a note says goes along when it's changed, so the server has to be asked only once. */
+    fun copy(m: Message, body: String): JsonObject? =
+        all.find { it.id == m.id && it.seq != 0L && it.seq == m.seq && fitsLink(body) }?.let { obj("data" to seal(m.id, body), "version" to it.version) }
+
+    fun changed(now: Linked) {
+        all = all.map { if (it.id == now.id) now else it }
+    }
+
+    /** The note after the changes in a copy. Strangers have written it, so nothing but a checklist or a snippet gets out of it, whichever the note is. */
     private suspend fun take(id: String, data: String): Message? {
         val copy = notes(id).openCopy(data) ?: return Repo.saved(id) // the note replaces it
-        val list = checklistOf(copy.body)
-        val body = formatList(tidy(list.copy(rows = list.rows.map { it.copy(done = it.done == true) })))
-        return Repo.change(Op(0, Kind.Edit, id, body, lane = Lane.Text, created_at = System.currentTimeMillis(), quiet = true, base = copy.note))
+        val saved = Repo.saved(id)
+        val body = if (saved != null && parseSnippet(saved) != null) {
+            if (parseSnippet(copy.body) == null) return saved
+            copy.body
+        } else {
+            val list = checklistOf(copy.body)
+            formatList(tidy(list.copy(rows = list.rows.map { it.copy(done = it.done == true) })))
+        }
+        return Repo.change(Op(0, Kind.Edit, id, body, lane = Lane.Text, created_at = System.currentTimeMillis(), quiet = true, base = copy.note ?: copy.body))
     }
 
     /** Makes the note and its copy the same. Several devices can do it at once, only the first one changes something. */
@@ -75,7 +96,7 @@ object Lists {
         while (true) {
             val data = copy.data ?: break
             val note = if (copy.seq == 0L) take(id, data) else Repo.saved(id)
-            if (note == null || note.deleted || copy.seq!! >= note.seq) break
+            if (note == null || note.deleted || copy.seq!! >= note.seq || !fitsLink(note.body)) break
             copy = try {
                 Repo.api.call("PUT", path(id), obj("data" to seal(id, note.body), "version" to copy.version, "seq" to note.seq))
             } catch (e: ApiException) {
@@ -84,6 +105,16 @@ object Lists {
             }
         }
         all = all.mapNotNull { if (it.id != id) it else if (copy.data == null) null else Linked(id, copy.version!!, copy.seq!!) }
+    }
+
+    private enum class Old { Note, Copy }
+
+    /** Which of the two is older, null when they are the same. A text that is too long keeps the last copy that wasn't. */
+    private suspend fun stale(id: String): Old? {
+        val copy = all.find { it.id == id } ?: return null
+        if (copy.seq == 0L) return Old.Note
+        val note = Repo.saved(id) ?: return null
+        return Old.Copy.takeIf { note.seq > copy.seq && fitsLink(note.body) }
     }
 
     /** When it happens, 0 while it does. */
@@ -96,6 +127,11 @@ object Lists {
         before?.second?.cancel()
         val job = scope.launch {
             delay(ms)
+            // The device that has changed the note usually sends the copy together with it.
+            if (stale(id) == null) {
+                timers.remove(id)
+                return@launch
+            }
             timers[id] = 0L to timers.getValue(id).second
             val failed = try {
                 bring(id)
@@ -119,9 +155,10 @@ object Lists {
      * did it is faster, and the others only do it if it couldn't.
      */
     suspend fun check(own: String? = null) {
-        for ((id, _, seq) in all) {
-            if (seq == 0L) later(id, Random.nextLong(1, 300) + if (Repo.front.value) 0 else 3000)
-            else if ((Repo.saved(id)?.seq ?: 0) > seq) later(id, if (own == id) 1 else Random.nextLong(3000, 6000))
+        for ((id) in all) when (stale(id)) {
+            Old.Note -> later(id, Random.nextLong(1, 300) + if (Repo.front.value) 0 else 3000)
+            Old.Copy -> later(id, if (own == id) 1 else Random.nextLong(3000, 6000))
+            null -> {}
         }
     }
 

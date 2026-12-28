@@ -264,9 +264,9 @@ pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<
              JOIN message m ON m.n = f.message_n WHERE m.user_id = ?1
              UNION ALL SELECT s.token, '', m.id, s.created_at, NULL, NULL FROM note_share s JOIN message m ON m.n = s.message_n
              WHERE m.user_id = ?1 AND coalesce(s.until > ?2, 1)
-             UNION ALL SELECT read_token, '', m.id, read_at, 'read', NULL FROM list_share JOIN message m ON n = message_n
+             UNION ALL SELECT read_token, '', m.id, read_at, 'read', NULL FROM note_copy JOIN message m ON n = message_n
              WHERE m.user_id = ?1 AND read_token IS NOT NULL
-             UNION ALL SELECT write_token, '', m.id, write_at, 'write', NULL FROM list_share JOIN message m ON n = message_n
+             UNION ALL SELECT write_token, '', m.id, write_at, 'write', NULL FROM note_copy JOIN message m ON n = message_n
              WHERE m.user_id = ?1 AND write_token IS NOT NULL
              UNION ALL SELECT read_token, '', m.id, read_at, NULL, 'read' FROM poll JOIN message m ON n = message_n
              WHERE m.user_id = ?1 AND read_token IS NOT NULL
