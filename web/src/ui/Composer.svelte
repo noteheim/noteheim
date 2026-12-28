@@ -3,6 +3,7 @@
   import { blur, formatDuration, formatSize, isVideo, prepare, type Prepared } from "../lib/media";
   import { isTouch, nativeClipboardImage, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
   import { parsePlace } from "../lib/geo";
+  import { parseList } from "../lib/list";
   import { store } from "../lib/store.svelte";
   import { wrote } from "../lib/speech.svelte";
   import { edit, send } from "../lib/sync";
@@ -107,7 +108,10 @@
       ui.editing = null;
     } else if (e.key === "ArrowUp" && !text && !staged.length) {
       const last = store.visible.findLast((m) => m.body && !parsePlace(m.body));
-      if (last) (e.preventDefault(), (ui.editing = last));
+      if (!last) return;
+      e.preventDefault();
+      if (!last.files.length && parseList(last.body)) ui.openList({ id: last.id, add: true });
+      else ui.editing = last;
     }
   }
 
@@ -208,7 +212,7 @@
     {/if}
     <div class={["row", { recording }]}>
       <button class={["icon-button", "add", { adding }]} aria-label="Add" aria-haspopup="menu" aria-expanded={!!adding} onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); adding = { x: r.left, y: r.top - 6 }; }}><Icon name="plus" /></button>
-      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["pin", "Location", () => (ui.locating = true)]]} />{/if}
+      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ["pin", "Location", () => (ui.locating = true)]]} />{/if}
       <input bind:this={chooser} type="file" multiple hidden onchange={() => (add([...chooser.files!]), (chooser.value = ""))} />
       <textarea bind:this={input} bind:value={text} rows="1" placeholder={staged.length ? "Add a caption" : "Write a note"} aria-label="Note" enterkeyhint={isTouch ? "enter" : "send"} {onkeydown} onbeforeinput={(e) => recording && e.preventDefault()}></textarea>
       {#if !isTouch}

@@ -2,13 +2,26 @@
   import { ApiError, server } from "../lib/api";
   import { parsePlace } from "../lib/geo";
   import { copy } from "../lib/platform";
+  import { createLink, getLinks, revokeLink, type Kind, type Links } from "../lib/linked";
+  import { parseList } from "../lib/list";
   import { createShare, idsOf, listShares, revokeShare, shareLink, type Shareable } from "../lib/share";
+  import { store } from "../lib/store.svelte";
+  import type { Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
 
   let { of: f }: { of: Shareable } = $props();
   const place = $derived("body" in f ? parsePlace(f.body) : null);
   // svelte-ignore state_referenced_locally
   const ids = idsOf(f);
+
+  /** A checklist has a link to look at it and another one to change it. */
+  // svelte-ignore state_referenced_locally
+  const list = "body" in f && !f.files.length ? parseList(f.body) : null;
+  let links = $state.raw<Links>();
+  const kinds: [Kind, string, string][] = [
+    ["read", "Read-only link", "Anyone with it sees the checklist, and every change right away."],
+    ["write", "Link that can change it", "Anyone with it can also tick, add, edit and delete items. The rest of your notes stays out of reach."],
+  ];
 
   /** Null when there is no link, undefined until the server says. */
   let token = $state<string | null>();
@@ -27,21 +40,56 @@
     }
     busy = false;
   }
-  const load = () => run(async () => (token = (await listShares()).find((s) => (ids.file_id ? s.file_id === ids.file_id : !s.file_id && s.message_id === ids.message_id))?.token ?? null));
+  const load = () => run(async () => {
+    if (list) links = await getLinks(ids.message_id);
+    else token = (await listShares()).find((s) => (ids.file_id ? s.file_id === ids.file_id : !s.file_id && s.message_id === ids.message_id))?.token ?? null;
+  });
   void load();
 
-  const copyLink = async () => (await copy(shareLink(f, token!)), ui.say("Copied"));
+  const copyLink = async (t: string) => (await copy(shareLink(f, t)), ui.say("Copied"));
+  const create = (kind: Kind) => {
+    if (kind === "write" && store.me?.plan === "free") return (dialog.close(), (ui.plans = "lists"));
+    // As the server has it, because that is what the version belongs to.
+    return run(async () => (links = await createLink(store.messages.find((m) => m.id === ids.message_id) ?? (f as Message), kind)));
+  };
+  async function revokeKind(kind: Kind) {
+    if (!(await ui.ask(`Revoke this link? It stops working for everyone who has it.${kind === "write" ? " What they have changed stays." : ""}`, "Revoke"))) return;
+    await run(async () => ((links = await revokeLink(ids.message_id, kind)), ui.say("The link was revoked")));
+  }
   async function revoke() {
     if (!(await ui.ask("Revoke this link? It stops working for everyone who has it.", "Revoke"))) return;
     await run(async () => (await revokeShare(ids), (token = null), ui.say("The link was revoked")));
   }
 
-  const show = (d: HTMLDialogElement) => d.showModal();
+  let dialog: HTMLDialogElement;
+  const show = (d: HTMLDialogElement) => ((dialog = d), d.showModal());
 </script>
 
 <dialog aria-labelledby="share-title" {@attach show} onclose={() => (ui.sharing = null)} onpointerdown={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
   <form method="dialog">
-    <h1 id="share-title">Public link</h1>
+    <h1 id="share-title">Public link{list ? "s" : ""}</h1>
+    {#if list}
+      <p class="name">{list.title || "Checklist"}</p>
+      {#each links ? kinds : [] as [kind, title, text] (kind)}
+        {const link = $derived(links![kind])}
+        <section aria-labelledby="share-{kind}">
+          <h2 id="share-{kind}">{title}</h2>
+          <p>{text}</p>
+          {#if link}
+            <input class="field" readonly aria-label={title} value={shareLink(f, link)} onfocus={(e) => e.currentTarget.select()} />
+            <div class="buttons">
+              <button class="secondary danger" type="button" onclick={() => revokeKind(kind)} disabled={busy}>Revoke</button>
+              <span></span>
+              <button class="primary" type="button" onclick={() => copyLink(link)}>Copy link</button>
+            </div>
+          {:else}
+            <button class="secondary" type="button" onclick={() => create(kind)} disabled={busy}>Create link</button>
+          {/if}
+        </section>
+      {/each}
+      {#if !links && !failed}<p class="late">Loading…</p>{/if}
+      {#if links && !server.cloud}<p>Links lead to <span class="host">{host}</span>, so people have to be able to reach that address.</p>{/if}
+    {:else}
     <p class="name">{"name" in f ? f.name : place?.live ? "Live location" : "Location"}</p>
     {#if token}
       <input class="field" readonly aria-label="Public link" value={shareLink(f, token)} onfocus={(e) => e.currentTarget.select()} />
@@ -52,16 +100,17 @@
     {:else if !failed}
       <p class="late">Loading…</p>
     {/if}
+    {/if}
     {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
     <div class="buttons">
       {#if token}<button class="secondary danger" type="button" onclick={revoke} disabled={busy}>Revoke</button>{/if}
       <span></span>
       <button class="secondary">Close</button>
       {#if token}
-        <button class="primary" type="button" onclick={copyLink}>Copy link</button>
+        <button class="primary" type="button" onclick={() => copyLink(token!)}>Copy link</button>
       {:else if token === null}
         <button class="primary" type="button" onclick={() => run(async () => (token = await createShare(f)))} disabled={busy}>Create link</button>
-      {:else if failed}
+      {:else if failed && !links}
         <button class="primary" type="button" onclick={load}>Try again</button>
       {/if}
     </div>
@@ -77,6 +126,11 @@
   p { margin: 0; font-size: 15px; color: var(--quiet); overflow-wrap: anywhere; }
   .name, .host { color: var(--ink); }
   p.danger { color: var(--danger); }
+  section { display: grid; gap: 10px; padding-top: 14px; border-top: 1px solid var(--line); }
+  h2 { margin: 0; font-size: 16px; font-weight: 600; }
+  section h2 + p { margin-top: -8px; }
+  section .buttons { margin-top: 0; }
+  section > .secondary { justify-self: start; min-height: 44px; }
   .buttons { display: flex; align-items: center; gap: 10px; margin-top: 4px; }
   .buttons span { flex: 1; }
   .buttons button { min-height: 44px; }

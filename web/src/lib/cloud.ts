@@ -31,6 +31,8 @@ export interface Plans {
   links: string;
   /** Why to have one for a live location of 8 hours. */
   live?: string;
+  /** Why to have one for a link that can change a checklist. */
+  lists?: string;
   /** Shown instead of the buttons while plans can't be bought. */
   soon?: string;
 }

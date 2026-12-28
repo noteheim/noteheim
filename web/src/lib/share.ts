@@ -2,6 +2,8 @@ import { key } from "./account";
 import { api, ApiError, CLOUD, server } from "./api";
 import { Notes, shareKey } from "./crypto";
 import { parsePlace, type Place } from "./geo";
+import { Guest, type Shared } from "./guest.svelte";
+import type { Kind } from "./linked";
 import type { FileInfo, Message } from "./types";
 
 /**
@@ -10,10 +12,12 @@ import type { FileInfo, Message } from "./types";
  */
 export interface Share {
   token: string;
-  /** Empty when the link leads to a note, which is a location. */
+  /** Empty when the link leads to a note, which is a location or a checklist. */
   file_id: string;
   message_id: string;
   created_at: number;
+  /** Only for a checklist. */
+  list?: Kind | null;
 }
 
 export const listShares = () => api<Share[]>("GET", "/api/shares");
@@ -41,9 +45,11 @@ export async function createShare(x: Shareable) {
 }
 
 /** For whoever got the link. Throws something else than ApiError and TypeError when the key is wrong. */
-export async function openShare(token: string, key: string): Promise<{ file?: FileInfo; body: string; data: string; report?: string }> {
+export async function openShare(token: string, key: string): Promise<{ file?: FileInfo; guest?: Guest; body: string; data: string; report?: string }> {
   // The cloud also says where to write about illegal files.
-  const { data, report } = await api<{ data: string; report?: string }>("GET", `/api/shares/${token}`);
+  const shared = await api<{ data: string; report?: string } | (Shared & { report?: string })>("GET", `/api/shares/${token}`);
+  const { data, report } = shared;
+  if ("version" in shared) return { guest: new Guest(token, key, shared), body: "", data, report };
   const { body, files } = new Notes(key).open("share", data);
   return { file: files[0] && { ...files[0], key }, body, data, report };
 }
@@ -58,13 +64,13 @@ export function openPosition(notes: Notes, data: string, before?: Place | null):
   }
 }
 
-/** The positions behind a link, for as long as the page is open. The device only sends them while it is. */
-export function followShare(token: string, got: (data: string) => void, over: () => void) {
+/** What changes behind a link, for as long as the page is open. A device only sends its positions while it is. */
+export function followShare(token: string, got: (m: { live?: string; list?: Shared }) => void, over: () => void) {
   let connection: WebSocket | EventSource;
   let [timer, again, closed] = [0, 0, false];
   const heard = ({ data }: MessageEvent) => {
     const m = JSON.parse(data);
-    if (m.live) got(m.live);
+    if (m.live || m.list) got(m);
     if (m.over) (stop(), over());
   };
   const lost = () => {

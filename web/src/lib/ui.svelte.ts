@@ -6,10 +6,12 @@ class Ui {
   selected = $state.raw<Set<string>>(new Set());
   menu = $state.raw<{ message: Message; file?: FileInfo; x: number; y: number } | null>(null);
   viewing = $state.raw<FileInfo | null>(null);
-  /** The file or location whose public link is open. */
+  /** The checklist that is being edited. Without an id it's a new one, and `add` starts a new item in it. */
+  list = $state.raw<{ id?: string; add?: boolean } | null>(null);
+  /** The file, location or checklist whose public link is open. */
   sharing = $state.raw<FileInfo | Message | null>(null);
-  /** The table of plans is open, "links" when somebody wanted a public link, "live" a long live location. */
-  plans = $state.raw<"" | "links" | "live" | null>(null);
+  /** The table of plans is open, "links" when somebody wanted a public link, "live" a long live location, "lists" a link to change a checklist. */
+  plans = $state.raw<"" | "links" | "live" | "lists" | null>(null);
   /** The question which location to send is open. */
   locating = $state(false);
   /** Maps are there right away, and not only after a tap. */
@@ -27,6 +29,13 @@ class Ui {
   toast = $state("");
   highlight = $state("");
   asking = $state.raw<{ text: string; yes: string; danger: boolean; answer: (ok: boolean) => void } | null>(null);
+
+  /** Opens the editor of a checklist. */
+  openList(list: { id?: string; add?: boolean }) {
+    // An iPhone only shows the keyboard right after a tap, and keeps it when another field gets the focus.
+    if (!list.id || list.add) document.querySelector<HTMLElement>("footer textarea")?.focus();
+    this.list = list;
+  }
 
   private timer = 0;
   say(text: string, ms = 3500) {

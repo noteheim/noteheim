@@ -1,3 +1,4 @@
+import { merge, parseList, plain } from "./list";
 import type { Op } from "./types";
 
 /**
@@ -30,10 +31,12 @@ export const coordinates = (p: Place) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5
 /** Opens the maps app on phones, and works for people without one. */
 export const mapsLink = (p: Place) => `https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
 
-/** What a note says where there is no map: in the search, in reminders and when several are copied. */
+/** What a note says where there is no map and no checkbox: in the search, in reminders and when several are copied. */
 export const readable = (body: string) => {
   const p = parsePlace(body);
-  return p ? `${p.live ? "Live location" : "Location"} ${coordinates(p)}` : body;
+  if (p) return `${p.live ? "Live location" : "Location"} ${coordinates(p)}`;
+  const list = parseList(body);
+  return list ? plain(list) : body;
 };
 
 /** In metres. Good enough for the distances somebody moves in half a minute. */
@@ -52,5 +55,9 @@ export const metres = (m: number) => (m < 1000 ? `${Math.ceil(m)} m` : `${(m / 1
 /** Whether somebody shares it right now. */
 export const isLive = (p: Place | null, now = Date.now()) => !!p?.live && p.live > now;
 
-/** What the note says after a change. A quiet one only fills an empty note or moves a live location. */
-export const written = (body: string, o: Op) => (o.kind === "edit" && !(o.quiet && body && !parsePlace(body)?.live) ? o.body : body);
+/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Checklists are merged. */
+export function written(body: string, o: Op) {
+  if (o.kind !== "edit") return body;
+  if (o.base !== undefined) return merge(o.base, o.body, body);
+  return o.quiet && body && !parsePlace(body)?.live ? body : o.body;
+}
