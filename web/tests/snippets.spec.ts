@@ -221,6 +221,7 @@ test("a snippet is written, read and changed @phone", async ({ server, browser }
   await open(a);
   await a.keyboard.type("Moving out");
   await a.keyboard.press("Enter");
+  await expect(field(a)).toBeFocused(); // the editor may still be loading
   await a.keyboard.type("## Keys\n\n- [ ] landlord\nneighbour\n");
   await hasText(a, "## Keys\n\n- [ ] landlord\n- [ ] neighbour\n- [ ] ");
   await a.keyboard.press("Enter");
