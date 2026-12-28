@@ -2,7 +2,6 @@
   import { isLive, metres, type Place } from "../lib/geo";
   import { mapsUrl, openLink } from "../lib/platform";
   import { ago } from "../lib/text";
-  import Map from "./Map.svelte";
 
   /** `waiting`: somebody looks at it here, and the device that is there can still answer. */
   let { place: p, waiting = false, always = false, stop }: { place: Place; waiting?: boolean; always?: boolean; stop?: () => void } = $props();
@@ -25,7 +24,7 @@
   };
 </script>
 
-<Map place={p} {always} />
+{#await import("./Map.svelte")}<div class="map"></div>{:then { default: Map }}<Map place={p} {always} />{/await}
 <div class="about">
   <div>
     <strong>{#if live}<span class="dot"></span>{/if}{p.live ? "Live location" : "Location"}</strong>
@@ -40,6 +39,7 @@
 </div>
 
 <style>
+  .map { height: 180px; }
   .about { display: flex; align-items: center; gap: 6px 14px; }
   .about > div { flex: 1; min-width: 0; }
   strong { display: flex; align-items: center; gap: 7px; font-weight: 600; }

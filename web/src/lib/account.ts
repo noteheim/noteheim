@@ -1,5 +1,5 @@
 import { api, ApiError, deviceName, isDesktop, server, setServer } from "./api";
-import { fromPassword, legacyHash, newKey, Notes, oldNotesKey, unwrapKey, wrapKey } from "./crypto";
+import { newKey, Notes, unwrapKey, wrapKey } from "./crypto";
 import { store } from "./store.svelte";
 import type { Me, WireMessage } from "./types";
 import { hexToBytes } from "@noble/hashes/utils.js";
@@ -25,26 +25,28 @@ interface Session {
   key: string | null;
   token?: string;
   media_key?: string;
-  /** The account still has its password from version 0.1. This is the salt. */
-  legacy?: string;
 }
 export interface Status {
   app: string;
-  id?: string;
+  id: string;
+  /** Which version of the protocol it speaks. */
+  api?: number;
   needs_setup: boolean;
-  dates?: boolean;
   cloud?: boolean;
 }
 
 export async function status() {
   const s = await api<Status>("GET", "/api/status");
   if (s.app !== "noteheim") throw new ApiError(0, "There is no Noteheim server at this address.");
-  if (!s.id) throw new ApiError(0, "This server is too old for this app. Update the server first.");
+  if (s.api !== 1) throw new ApiError(0, "This app and the server have different versions. Update both.");
   if (!!s.cloud !== !!server.cloud) setServer({ ...server, cloud: s.cloud });
-  if (store.local && !s.dates) throw new ApiError(0, "This server is too old to keep the dates of your notes. Update the server first.");
   return s;
 }
-const passwordKeys = async (name: string, password: string) => fromPassword((await status()).id!, name, password);
+/** Argon2 is only loaded for somebody who types a password. */
+const passwordKeys = async (name: string, password: string) => {
+  const [{ fromPassword }, { id }] = await Promise.all([import("./password"), status()]);
+  return fromPassword(id, name, password);
+};
 
 const accept = (s: Session) => {
   if (s.token) setServer({ ...server, token: s.token, media_key: s.media_key! });
@@ -64,9 +66,7 @@ interface More {
 export async function signIn(name: string, password: string, setup: boolean, { code, replace, empty, human }: More = {}): Promise<SignedIn> {
   const { auth, wrap } = await passwordKeys(name, password);
   const path = setup ? "/api/setup" : "/api/login";
-  const body = { name, auth, device: deviceName(), native: isDesktop, code, replace, human };
-  let s = await api<Session>("POST", path, body);
-  if (s.legacy) s = await api<Session>("POST", path, { ...body, legacy: await legacyHash(password, s.legacy) });
+  const s = await api<Session>("POST", path, { name, auth, device: deviceName(), native: isDesktop, code, replace, human });
   accept(s);
   try {
     if (empty) {
@@ -91,7 +91,7 @@ async function accountKey(s: Session, wrap: Uint8Array) {
   if (s.key && !(mine && (await fits(mine))))
     throw new ApiError(0, "The password was reset on the server, but your notes are still locked with the old one. Sign in first on a device where you used Noteheim before, then here.", { locked: true });
   const k = s.key ? mine : newKey(); // never one from an account on another server
-  await api("PUT", "/api/key", { key: wrapKey(wrap, k), replaces: s.key, old_notes_key: s.key ? null : oldNotesKey(k) });
+  await api("PUT", "/api/key", { key: wrapKey(wrap, k), replaces: s.key });
   return k;
 }
 

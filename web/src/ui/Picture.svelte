@@ -1,8 +1,8 @@
 <script lang="ts">
-  import { onMount } from "svelte";
-  import { blur, formatDuration, isVideo, loadFile, loadThumb, movesAlone } from "../lib/media";
+  import { loadFile, loadThumb } from "../lib/files";
+  import { blur, formatDuration, isVideo, movesAlone } from "../lib/media";
   import { store } from "../lib/store.svelte";
-  import { localFile } from "../lib/sync";
+  import { localFile } from "../lib/outbox";
   import type { FileInfo } from "../lib/types";
   import Icon from "./Icon.svelte";
 
@@ -21,11 +21,17 @@
     if (local) return local.thumb ?? (isVideo(f) ? null : local.file);
     return f.has_thumb ? loadThumb(f) : isVideo(f) ? null : loadFile(f);
   };
-  onMount(() => {
+  /** Not before it comes near the screen. A hundred notes are drawn at once, and somebody may never scroll up to them. */
+  const near = (el: HTMLElement) => {
     let gone = false;
-    picture().then((blob) => blob && !gone && (src = URL.createObjectURL(blob)), () => {}); // offline: the blurred preview stays
-    return () => ((gone = true), URL.revokeObjectURL(src));
-  });
+    const screen = new IntersectionObserver((e) => {
+      if (!e.at(-1)!.isIntersecting) return;
+      screen.disconnect();
+      picture().then((blob) => blob && !gone && (src = URL.createObjectURL(blob)), () => {}); // offline: the blurred preview stays
+    }, { root: el.closest(".scroller"), rootMargin: "1000px" });
+    screen.observe(el);
+    return () => ((gone = true), screen.disconnect(), URL.revokeObjectURL(src));
+  };
 
   /** It has started. Until then, or where a browser doesn't let it start by itself, it has the button to play. */
   let moving = $state(false);
@@ -47,6 +53,7 @@
 <button
   class={{ crop, wide }}
   data-file={f.id}
+  {@attach near}
   aria-label="Open {f.name}"
   onclick={onopen}
   style:width={crop ? undefined : `${width}px`}

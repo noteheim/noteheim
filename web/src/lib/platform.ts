@@ -1,37 +1,15 @@
-import { ui } from "./ui.svelte";
-import { fileUrl, isDesktop } from "./api";
-import { setMeta } from "./db";
+import { isDesktop } from "./api";
 import { mapsLink, type Place } from "./geo";
-import { forSaving, loadFile } from "./media";
-import { store } from "./store.svelte";
-import type { FileInfo, Preview } from "./types";
+import type { Preview } from "./types";
+import { ui } from "./ui.svelte";
 
 /** The few things a browser tab and the desktop app do differently. */
-const invoke = (command: string, args?: object, options?: object): Promise<any> => (window as any).__TAURI__.core.invoke(command, args, options);
+export const invoke = (command: string, args?: object, options?: object): Promise<any> => (window as any).__TAURI__.core.invoke(command, args, options);
 
 /** Whose look the desktop app takes on, see shell.css. */
 export const shell = !isDesktop ? "" : /Mac/.test(navigator.userAgent) ? "macos" : /Linux/.test(navigator.userAgent) ? "linux" : "";
 
 export const isTouch = matchMedia("(pointer: coarse)").matches;
-
-/** Types a viewer can open. Everything else is only saved, so a click never starts a program. */
-export const canOpen = (f: FileInfo) => /^(text|image|video|audio)\/|^application\/pdf$/.test(f.mime);
-
-/** What the desktop app needs to download and decrypt a file by itself. */
-const source = (f: FileInfo) => ({ url: fileUrl(f.id), key: f.key, size: f.size, mime: f.mime, name: f.name });
-
-const failed = (f: FileInfo) =>
-  ui.say(store.removed.has(f.id) ? `${f.name} was removed to make space` : store.local ? `${f.name} couldn't be opened or saved` : `${f.name} couldn't be downloaded`);
-
-/** Without a server there is nothing to download, only this page has the file. It also converts a WebP before saving it. */
-async function native(command: "save_file" | "open_file", f: FileInfo) {
-  const saves = command === "save_file";
-  if (!store.local && !(saves && f.mime === "image/webp")) return invoke(command, { file: source(f) });
-  // ponytail: the whole file goes through memory. Send it in pieces if someone keeps files too big for that.
-  const whole = await loadFile(f);
-  const { name, file } = saves ? await forSaving(f, whole) : { name: f.name, file: whole };
-  return invoke("local_file", await file.arrayBuffer(), { headers: { name: encodeURIComponent(name), open: String(!saves) } });
-}
 
 /** The desktop app can write WebP where its webview can't, on a Mac. Null in a browser. */
 export async function nativeWebp(c: HTMLCanvasElement, quality: number): Promise<Blob | null> {
@@ -42,94 +20,19 @@ export async function nativeWebp(c: HTMLCanvasElement, quality: number): Promise
   return webp?.byteLength ? new Blob([webp], { type: "image/webp" }) : null;
 }
 
-/**
- * An address that decrypts while it downloads, so a video starts at once and can be skipped through. Null where nothing
- * can do that: without a server, on plain http:// there is no service worker, and WebKitGTK plays only from the network or from memory.
- */
-function streamUrl(f: FileInfo): string | null {
-  if (store.local) return null;
-  if (isDesktop) return /Linux/.test(navigator.userAgent) ? null : (window as any).__TAURI__.core.convertFileSrc(JSON.stringify(source(f)), "stream");
-  if (!navigator.serviceWorker?.controller) return null;
-  // The service worker finds the key here. In the address it would end up in the browser's history.
-  void setMeta(`file:${f.id}`, { key: f.key, size: f.size, mime: f.mime, name: f.name });
-  return fileUrl(f.id);
-}
-
-/** Bigger ones are not downloaded a second time just to find out that the browser can't play them. */
-const RETRY_LIMIT = 200 * 1024 * 1024;
-
-/** For <video> and <audio>. `here`: the file isn't on the server yet. */
-export const play = (f: FileInfo, here = false) => (el: HTMLMediaElement) => {
-  let url = "";
-  let gone = false;
-  const whole = () => loadFile(f).then((b) => void (gone || (el.src = url = URL.createObjectURL(b))), () => {});
-  const stream = here ? null : streamUrl(f);
-  if (stream) {
-    el.addEventListener("error", () => gone || f.size > RETRY_LIMIT || void whole(), { once: true });
-    el.src = stream;
-  } else void whole();
-  return () => {
-    gone = true;
-    el.removeAttribute("src");
-    URL.revokeObjectURL(url);
-  };
-};
-
-/** Shows the progress in the message. */
-async function fetchWhole(f: FileInfo) {
-  store.progress[f.id] = 0;
-  try {
-    return await loadFile(f, (part) => (store.progress[f.id] = part));
-  } finally {
-    delete store.progress[f.id];
-  }
-}
-
-export async function save(f: FileInfo) {
-  if (isDesktop) return native("save_file", f).catch(() => failed(f));
-  try {
-    // ponytail: the whole file goes through the browser's blob storage. Stream it with the service worker if someone
-    // saves files too big for that, Safari can't do it though.
-    const { name, file } = await forSaving(f, await fetchWhole(f));
-    const url = URL.createObjectURL(file);
-    const a = document.createElement("a");
-    a.href = url;
-    a.download = name;
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch {
-    failed(f);
-  }
-}
-
-/** The same for a text that isn't a file yet. */
-export async function saveText(name: string, text: string) {
-  if (isDesktop) return invoke("local_file", new TextEncoder().encode(text), { headers: { name: encodeURIComponent(name), open: "false" } }).catch(() => ui.say(`${name} couldn't be saved`));
+/** What a click on a link to it would do. */
+export function download(name: string, file: Blob) {
   const a = document.createElement("a");
-  a.href = URL.createObjectURL(new Blob([text], { type: "text/markdown;charset=utf-8" }));
+  a.href = URL.createObjectURL(file);
   a.download = name;
   a.click();
   setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
 }
 
-export async function open(f: FileInfo) {
-  if (!canOpen(f)) return save(f);
-  if (isDesktop) return native("open_file", f).catch(() => failed(f));
-  const stream = streamUrl(f);
-  if (stream) return void window.open(stream, "_blank", "noopener");
-  // Opened during the click, otherwise the browser blocks it.
-  const tab = window.open("", "_blank");
-  try {
-    const blob = await fetchWhole(f);
-    // This tab counts as a part of the app. A page or a drawing with a script in it could read the notes, so it is shown as text.
-    const safe = /^(image\/(?!svg)|video\/|audio\/|application\/pdf$)/i.test(f.mime) ? f.mime : "text/plain;charset=utf-8";
-    const url = URL.createObjectURL(blob.slice(0, blob.size, safe));
-    if (tab) tab.location.href = url;
-    setTimeout(() => URL.revokeObjectURL(url), 60_000);
-  } catch {
-    tab?.close();
-    failed(f);
-  }
+/** Saves a text that isn't a file yet. */
+export async function saveText(name: string, text: string) {
+  if (isDesktop) return invoke("local_file", new TextEncoder().encode(text), { headers: { name: encodeURIComponent(name), open: "false" } }).catch(() => ui.say(`${name} couldn't be saved`));
+  download(name, new Blob([text], { type: "text/markdown;charset=utf-8" }));
 }
 
 /** In one tab at a time, the others wait for their turn. Without HTTPS browsers can't do that. */
@@ -242,19 +145,6 @@ export async function copy(text: string) {
     document.execCommand("copy");
     t.remove();
   }
-}
-
-export async function copyImage(f: FileInfo) {
-  const png = async () => {
-    const img = await createImageBitmap(await loadFile(f));
-    const c = document.createElement("canvas");
-    c.width = img.width;
-    c.height = img.height;
-    c.getContext("2d")!.drawImage(img, 0, 0);
-    return new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/png"));
-  };
-  // Safari only allows this when the promise is handed over during the click.
-  await navigator.clipboard.write([new ClipboardItem({ "image/png": png() })]);
 }
 
 /** Files on the clipboard. Office apps add a picture of copied text; the text is what was meant. */

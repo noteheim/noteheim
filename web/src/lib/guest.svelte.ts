@@ -73,7 +73,7 @@ export class Guest {
     while (this.mine && this.write) {
       const { mine, copy, body } = this;
       try {
-        if (body !== copy.body) this.got(await api<Shared>("PUT", `/api/shares/${this.token}`, { data: this.lock.seal({ body, note: copy.note }), version: copy.version }));
+        if (body !== copy.body) this.got(await api<Shared>("PUT", `/api/shared/${this.token}`, { data: this.lock.seal({ body, note: copy.note }), version: copy.version }));
         // More may have been written in the meantime.
         this.mine = this.mine === mine ? null : { base: mine.body, body: this.mine.body };
         this.problem = "";

@@ -1,6 +1,7 @@
 import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
-import { fromPassword, legacyHash, Notes, oldNotesKey, openFile, sealedSize, sealPart, unwrapKey, wrapKey } from "../src/lib/crypto";
+import { FRAME, Notes, openFile, openFrames, SEALED_FRAME, sealedSize, sealPart, unwrapKey, wrapKey } from "../src/lib/crypto";
+import { fromPassword } from "../src/lib/password";
 import { fold, matcher } from "../src/lib/text";
 
 const key = "07".repeat(32);
@@ -15,7 +16,6 @@ test("formats match the server and the Android app", async () => {
   const k = await fromPassword("00112233445566778899aabbccddeeff", " Me", "password1");
   expect(k.auth).toBe("3cd67768c8a005a40614344513667b554c7226eaceae78c3a82987aded4274c4");
   expect(unwrapKey(k.wrap, "dLpU/o5KHxF9OBGqTry9fPkznE5NzaQhvdR+luo6I8lxxFD6W1ti+l4v6yBA+vK7lyMGgtJfg/6W6w1T")).toBe(key);
-  expect(await legacyHash("password1", "000102030405060708090a0b0c0d0e0f")).toBe("61c8374effe66cae3d2fe355f181a4a45621ffae860b879e6540b6df0aee8580");
   const note = "CyXmIsvqOfFkF5oQz30ZcnXZcNsW9IG4CNus2gfyC4EkGw7W6QCadindULPs9nIYOF/fubso9bkuvTi1yb3hd5LHoQ==";
   expect(new Notes(key).open(id, note)).toEqual({ body: "Žltý kôň 🐎", files: [] });
   const file = await sealPart(key, new Blob([data]), 0, 1e9);
@@ -27,7 +27,7 @@ test("passwords work without WebAssembly", async () => {
   const wasm = globalThis.WebAssembly;
   delete (globalThis as any).WebAssembly;
   try {
-    expect(await legacyHash("password1", "000102030405060708090a0b0c0d0e0f")).toBe("61c8374effe66cae3d2fe355f181a4a45621ffae860b879e6540b6df0aee8580");
+    expect((await fromPassword("00112233445566778899aabbccddeeff", " Me", "password1")).auth).toBe("3cd67768c8a005a40614344513667b554c7226eaceae78c3a82987aded4274c4");
   } finally {
     globalThis.WebAssembly = wasm;
   }
@@ -40,7 +40,6 @@ test("anything changed by the server is refused", async () => {
   expect(() => notes.open(id, `${note[0] === "A" ? "B" : "A"}${note.slice(1)}`)).toThrow();
   expect(() => new Notes("08".repeat(32)).open(id, note)).toThrow();
   expect(() => unwrapKey(new Uint8Array(32), wrapKey(new Uint8Array(32).fill(1), key))).toThrow();
-  expect(oldNotesKey(key)).not.toBe(key);
 
   const sealed = await sealPart(key, new Blob([data]), 0, 1e9);
   const open = (b: Blob) => openFile(key, data.length, "a/b", b.stream());
@@ -48,6 +47,13 @@ test("anything changed by the server is refused", async () => {
   const frame = 64 * 1024 + 16;
   await expect(open(sealed.slice(0, 2 * frame))).rejects.toThrow("not complete");
   await expect(open(new Blob([sealed.slice(frame, 2 * frame), sealed.slice(0, frame), sealed.slice(2 * frame)]))).rejects.toThrow();
+});
+
+test("a file can be read from the middle", async () => {
+  const sealed = await sealPart(key, new Blob([data]), 0, 1e9);
+  const parts: Uint8Array[] = [];
+  for await (const part of openFrames(key, sealed.slice(SEALED_FRAME).stream(), 1)) parts.push(part);
+  expect(Buffer.concat(parts).equals(data.subarray(FRAME))).toBe(true);
 });
 
 test("an upload that continues later sends the same bytes", async () => {

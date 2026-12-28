@@ -7,18 +7,21 @@ const MIN_CHUNK = 256 * 1024;
 const STALLED = 30_000;
 let chunkSize = 8 * 1024 * 1024;
 
-/** Uploads what the server doesn't have yet. Calling it again after any failure resumes. */
+/** So much of the encrypted file goes in one request. */
+const piece = () => Math.floor(chunkSize / SEALED_FRAME) * SEALED_FRAME;
+
+/** Uploads what the server doesn't have yet. Calling it again after any failure resumes. A file that fits into one request needs only that. */
 export async function sendFile(f: FileInfo, { file, thumb }: Upload, signal: AbortSignal, progress: (part: number) => void) {
   const size = sealedSize(file.size);
-  let { received } = await api<{ received: number }>("POST", "/api/files", { id: f.id, size });
+  let received = 0;
+  if (!size || size > piece()) ({ received } = await api<{ received: number }>("POST", "/api/files", { id: f.id, size }));
   while (received < size) {
     signal.throwIfAborted();
     const frame = Math.floor(received / SEALED_FRAME);
     const start = frame * SEALED_FRAME;
     try {
-      received = await patch(f.id, await sealPart(f.key, file, frame * FRAME, Math.floor(chunkSize / SEALED_FRAME) * FRAME), start, signal, (sent) =>
-        progress((start + sent) / size),
-      );
+      const part = await sealPart(f.key, file, frame * FRAME, (piece() / SEALED_FRAME) * FRAME);
+      received = await patch(`${f.id}?offset=${start}${start ? "" : `&size=${size}`}`, part, signal, (sent) => progress((start + sent) / size));
     } catch (e) {
       // A proxy in front of the server allows only smaller requests.
       if (e instanceof ApiError && e.status === 413 && chunkSize > MIN_CHUNK) chunkSize /= 2;
@@ -31,7 +34,7 @@ export async function sendFile(f: FileInfo, { file, thumb }: Upload, signal: Abo
 }
 
 /** XMLHttpRequest, because fetch can't report upload progress. */
-function patch(id: string, chunk: Blob, offset: number, signal: AbortSignal, progress: (sent: number) => void) {
+function patch(where: string, chunk: Blob, signal: AbortSignal, progress: (sent: number) => void) {
   return new Promise<number>((resolve, reject) => {
     const xhr = new XMLHttpRequest();
     const abort = () => xhr.abort();
@@ -40,7 +43,7 @@ function patch(id: string, chunk: Blob, offset: number, signal: AbortSignal, pro
       clearTimeout(timer);
       timer = window.setTimeout(abort, STALLED);
     };
-    xhr.open("PATCH", `${server.url}/api/files/${id}?offset=${offset}`);
+    xhr.open("PATCH", `${server.url}/api/files/${where}`);
     for (const [k, v] of Object.entries(headers())) xhr.setRequestHeader(k, v);
     xhr.upload.onprogress = (e) => (alive(), progress(e.loaded));
     xhr.onload = () => {

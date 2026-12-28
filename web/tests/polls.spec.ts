@@ -172,7 +172,7 @@ test("names that only the author sees, and a correct answer", async ({ server, b
   });
   const { write, read } = await links(a);
   const [ann, reader] = [await visit(browser, write), await visit(browser, read)];
-  const [first] = await Promise.all([ann.waitForResponse((r) => /\/api\/shares\/\w+\?/.test(r.url())), ann.reload()]);
+  const [first] = await Promise.all([ann.waitForResponse((r) => /\/api\/shared\/\w+\?/.test(r.url())), ann.reload()]);
   await expect(ann.getByText("Only the author sees the names")).toBeVisible();
   expect((await first.json()).poll.answer).toBeNull();
   await vote(ann, "Sydney", "Ann");
@@ -217,7 +217,8 @@ test("a poll ends, and what was missed offline comes in", async ({ server, brows
   const a = await server.device(browser);
   const { call, notes } = await server.client();
   const id = crypto.randomUUID();
-  await call("PUT", `/api/messages/${id}`, { data: notes.seal(id, { body: BODY.replace("revote", `revote until=${Date.now() + 9000}`), files: [] }) });
+  const data = notes.seal(id, { body: BODY.replace("revote", `revote until=${Date.now() + 9000}`), files: [] });
+  await call("PUT", "/api/messages", { messages: [{ id, data }] });
   await a.getByText("Where to eat?").click({ button: "right" });
   await a.getByRole("menuitem", { name: "Public link" }).click();
   await expect(sharing(a).getByRole("button", { name: "Create link" })).toHaveCount(2);

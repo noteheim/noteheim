@@ -60,7 +60,7 @@ async function fill(server: Server) {
   for (const [i, id] of ids.entries()) {
     const m = crypto.randomUUID();
     const files = [{ id, key: "0".repeat(64), name: `old ${i}.bin`, mime: "application/octet-stream", size, width: null, height: null, duration: null, thumb: false }];
-    await call("PUT", `/api/messages/${m}`, { data: notes.seal(m, { body: `note ${i}`, files: files as any }), files: [id] });
+    await call("PUT", "/api/messages", { messages: [{ id: m, data: notes.seal(m, { body: `note ${i}`, files: files as any }), files: [id] }] });
   }
   return () => call("DELETE", "/api/account", { auth });
 }
@@ -289,16 +289,18 @@ test("notes over the limit arrive later by themselves", async ({ server, browser
   const other = await server.device(browser);
   let tries = 0;
   const until = Date.now() + 4000;
-  await page.context().route("**/api/messages/*", (r) => {
+  await page.context().route("**/api/messages", (r) => {
+    if (r.request().method() !== "PUT") return r.continue();
     tries++;
-    return Date.now() < until ? r.fulfill({ status: 429, json: { error: "Too much", kind: "changes", until } }) : r.continue();
+    const refused = (m: { id: string }) => ({ id: m.id, status: 429, error: "Too much", kind: "changes", until });
+    return Date.now() < until ? r.fulfill({ json: { messages: r.request().postDataJSON().messages.map(refused) } }) : r.continue();
   });
   await write(page, "one");
   await toast(page, "That's a lot of notes for one day.");
   await write(page, "two");
   await expect(other.getByText("two")).toBeVisible({ timeout: 10_000 });
   await expect(other.locator("article")).toHaveText([/one/, /two/]);
-  expect(tries).toBe(3); // it waited, instead of trying all the time
+  expect(tries).toBe(2); // it waited, instead of trying all the time, and then both went together
 });
 
 test("a busy day of the whole service looks like being offline", async ({ server, browser }) => {
@@ -374,7 +376,7 @@ test("the desktop app's requests need no questions from the webview", async ({ s
   expect((await me).postDataJSON()).toMatchObject({ method: "GET", path: "/api/me" });
   await write(page, "x".repeat(70_000)); // too long for it
   await expect(saved(page)).toHaveCount(2);
-  expect(asked).toEqual([expect.stringMatching(/^PUT \/api\/messages\//)]);
+  expect(asked).toEqual([expect.stringMatching(/^PUT \/api\/messages$/)]);
 });
 
 test("coming back to the window keeps a connection that works", async ({ server, browser }) => {

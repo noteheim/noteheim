@@ -1,6 +1,6 @@
 <script lang="ts">
   import { angle, cropped, dragged, fromPicture, isLabel, labelAt, NONE, paint, reach, render, toPicture, turned, type Box, type Edits, type Label, type Line } from "../lib/edit";
-  import { renamed, toBlob } from "../lib/media";
+  import { renamed, toBlob } from "../lib/prepare";
   import { ui } from "../lib/ui.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 

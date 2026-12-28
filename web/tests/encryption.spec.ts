@@ -1,7 +1,6 @@
 import { expect, type Page } from "@playwright/test";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import { DatabaseSync } from "node:sqlite";
 import { CLOUD, test } from "./server";
 
 const note = (p: Page) => p.getByLabel("Note", { exact: true });
@@ -237,45 +236,4 @@ test("a shared picture is shown right away, also on a plain http:// address", as
   const visitor = await (await browser.newContext()).newPage();
   await visitor.goto(await dialog.getByRole("textbox").inputValue());
   await expect.poll(() => visitor.getByRole("img", { name: /^icon\./ }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(180);
-});
-
-test("notes from version 0.1 are encrypted after the first sign-in", async ({ server, browser }) => {
-  await server.stop();
-  rmSync(server.dir, { recursive: true });
-  server.account = false;
-  mkdirSync(join(server.dir, "files"), { recursive: true });
-  const db = new DatabaseSync(join(server.dir, "noteheim.db"));
-  db.exec(readFileSync(join(import.meta.dirname, "../../server/src/schema.sql"), "utf8"));
-  // "password1", hashed by version 0.1.
-  const salt = Buffer.from([...Array(16).keys()]).toString("base64").replace(/=+$/, "");
-  const hash = Buffer.from("61c8374effe66cae3d2fe355f181a4a45621ffae860b879e6540b6df0aee8580", "hex").toString("base64").replace(/=+$/, "");
-  db.prepare("INSERT INTO user VALUES (1, 'me', ?, 1, 40)").run(`$argon2id$v=19$m=7168,t=5,p=1$${salt}$${hash}`);
-  db.exec("INSERT INTO thread (id, user_id, is_default) VALUES (1, 1, 1)");
-  const message = db.prepare("INSERT INTO message (id, user_id, thread_id, body, search, created_at, seq) VALUES (?, 1, 1, ?, ?, ?, ?)");
-  for (let i = 1; i <= 40; i++) message.run(crypto.randomUUID(), `readable ${i}.`, `readable ${i}.`, 1.7e12 + i, i);
-  const [file, unfinished] = [crypto.randomUUID(), crypto.randomUUID()];
-  const insert = db.prepare("INSERT INTO file (id, user_id, name, mime, size) VALUES (?, 1, 'readable.txt', 'text/plain', ?)");
-  const content = "readable content ".repeat(10_000);
-  insert.run(file, content.length), insert.run(unfinished, 99);
-  db.exec(`INSERT INTO message_file VALUES (40, '${file}', 0); PRAGMA user_version = 1`);
-  db.close();
-  writeFileSync(join(server.dir, "files", file), content);
-  writeFileSync(join(server.dir, "files", unfinished), "readable");
-  await server.start();
-
-  const page = await server.device(browser);
-  await expect(bubbles(page)).toHaveCount(40);
-  await expect(bubbles(page).last()).toContainText("readable 40.");
-  await expect(bubbles(page).last()).toContainText("readable.txt");
-  const [download] = await Promise.all([page.waitForEvent("download"), page.getByRole("button", { name: "Save readable.txt" }).click()]);
-  expect(readFileSync(await download.path(), "utf8")).toBe(content);
-  await bubbles(page).first().click({ button: "right" });
-  await page.getByRole("menuitem", { name: "Edit" }).click();
-  await write(page, "changed");
-  await expect(bubbles(page).first()).toContainText("edited");
-
-  await expect.poll(() => server.disk().includes("readable")).toBe(false);
-  const other = await server.device(browser);
-  await expect(bubbles(other)).toHaveCount(40);
-  await expect(bubbles(other).first()).toContainText("changed");
 });

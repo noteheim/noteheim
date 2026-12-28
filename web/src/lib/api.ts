@@ -1,4 +1,4 @@
-import { warn, type Kind } from "./limits";
+import type { Kind } from "./limits";
 
 /** In the desktop app the UI is local and the server is elsewhere; on the web both share an origin. */
 export const isDesktop = "__TAURI__" in window;
@@ -12,7 +12,7 @@ interface Server {
   url: string;
   token: string;
   media_key: string;
-  /** It is the hosted service, which sends live changes over a WebSocket and has plans. */
+  /** It is the hosted service, which has plans. */
   cloud?: boolean;
 }
 
@@ -102,9 +102,13 @@ export function refusal(status: number, text: string) {
     // Cloudflare's own page: the service has used up its day, which ends at midnight in UTC.
     if (server.cloud && status === 429 && text.includes("1027")) body = { kind: "service", until: Math.ceil(Date.now() / 86400_000) * 86400_000 };
   }
-  if (body?.kind && body.until) warn(body.kind, 0, body.until);
+  return refused(status, body ?? {});
+}
+/** Also for a single one of the notes in a request. */
+export function refused(status: number, body: Refusal) {
+  if (body.kind && body.until) void import("./limits").then((m) => m.warn(body.kind!, 0, body.until!));
   // A proxy in front of a stopped server answers with its own error page. That is "unreachable", not a refusal.
-  return new ApiError(status, body?.error ?? `The server answered with error ${status}`, body ?? {});
+  return new ApiError(status, body.error ?? `The server answered with error ${status}`, body);
 }
 
 /** Browsers have a cookie. The desktop app's key is in the address, because a header would need a question first, see plain(). */

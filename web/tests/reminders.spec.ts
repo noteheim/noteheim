@@ -138,10 +138,12 @@ test("the server wakes up a closed browser once that is turned on", async ({ ser
     fake.subscribe = async () => (sub = { options: {}, unsubscribe: async () => ((sub = null), true), toJSON: () => ({ endpoint, keys: { p256dh, auth: b64(16, 9) } }) });
   }, endpoint);
   const page = await context.newPage();
+  /** What the server says to all devices. */
+  let on: boolean | undefined;
+  page.on("websocket", (ws) => ws.on("framereceived", ({ payload }) => void (on = payload === "pong" ? on : (JSON.parse(String(payload)).push ?? on))));
   await page.goto(server.url);
   await server.signIn(page);
   await write(page, "Žltý kôň");
-  const on = () => page.evaluate(async () => (await (await fetch("/api/push")).json()).on);
 
   await page.getByRole("button", { name: "Settings" }).click();
   const toggle = page.getByRole("switch", { name: "Reminders when Noteheim is closed" });
@@ -150,11 +152,11 @@ test("the server wakes up a closed browser once that is turned on", async ({ ser
   await expect(page.getByRole("alertdialog")).toContainText("their times will no longer be encrypted. What the notes say stays encrypted.");
   await page.getByRole("button", { name: "Cancel" }).click();
   await expect(toggle).not.toBeChecked();
-  expect(await on()).toBe(false);
+  expect(on).toBe(false);
   await toggle.click();
   await page.getByRole("button", { name: "Turn on" }).click();
   await expect(toggle).toBeChecked();
-  expect(await on()).toBe(true);
+  await expect.poll(() => on).toBe(true);
   await page.getByRole("button", { name: "Close" }).click();
 
   // Set on another device, for the minute that has just begun. That is due at once.

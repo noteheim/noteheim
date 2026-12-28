@@ -1,8 +1,9 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 import { readable, written } from "../src/lib/geo";
 import { merge, parseList } from "../src/lib/list";
-import { addTable, changes, eraseCell, fileName, fitsLink, formatSnippet, indent, link, mark, mergeText, newline, parseSnippet, prefix, toSnippet, type Change } from "../src/lib/snippet";
+import { fileName, fitsLink, formatSnippet, mergeText, parseSnippet, toSnippet } from "../src/lib/snippet";
 import type { Op } from "../src/lib/types";
+import { addTable, changes, eraseCell, indent, link, mark, newline, prefix, type Change } from "../src/lib/typing";
 import { test } from "./server";
 
 /** Every letter is a line. The same cases are in the Android tests. */

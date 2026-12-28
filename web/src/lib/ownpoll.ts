@@ -1,7 +1,6 @@
 import { key as account } from "./account";
 import { api, ApiError } from "./api";
 import { shareKey } from "./crypto";
-import type { Kind } from "./linked";
 import { valid, type NewPoll } from "./poll";
 import { Poll, type View } from "./polls.svelte";
 import { store } from "./store.svelte";
@@ -14,16 +13,11 @@ export class OwnPoll extends Poll {
     const { question, options, names, multiple, adding, revote, shuffle, right, until } = note;
     this.state = {
       question, names, multiple, adding, revote, shuffle, right, until, options: options.map((text, id) => ({ id, text })),
-      over: !!until && until <= Date.now(), version: 0, removed: 0, votes: 0, results: true, since: 0, ballots: new Map(), mine: null, read: null, write: null,
+      over: !!until && until <= Date.now(), version: 0, removed: 0, votes: 0, results: true, since: 0, ballots: new Map(), mine: null,
     };
   }
-  private async request(method: string, path = "", body?: object): Promise<{ poll: View | null }> {
-    try {
-      return await api(method, `/api/messages/${this.id}/poll${path}`, body);
-    } catch (e) {
-      if (e instanceof ApiError && [404, 405].includes(e.status)) throw new ApiError(e.status, "Your server is too old for polls. Update it first.");
-      throw e;
-    }
+  private request(method: string, path = "", body?: object) {
+    return api<{ poll: View | null }>(method, `/api/messages/${this.id}/poll${path}`, body);
   }
   private connection = 0;
   /** It's on the screen. After that the server says what has changed, for as long as the connection lasts. */
@@ -32,7 +26,7 @@ export class OwnPoll extends Poll {
     this.connection = store.connection;
     this.reload();
   }
-  private async start() {
+  async start() {
     if (this.state.version) return;
     const { question, options, names, multiple, adding, revote, shuffle, right, until } = this.note;
     const { notes } = this;
@@ -61,16 +55,7 @@ export class OwnPoll extends Poll {
       }
     }
   }
-  async link(kind: Kind) {
-    await this.start();
-    this.take((await this.request("PUT", `/${kind}`)).poll);
-  }
-  async unlink(kind: Kind) {
-    this.take((await unlinkPoll(this.id, kind)).poll);
-  }
 }
-/** The votes stay. */
-export const unlinkPoll = (id: string, kind: Kind) => api<{ poll: View | null }>("DELETE", `/api/messages/${id}/poll/${kind}`);
 
 const own = new Map<string, OwnPoll>();
 export function ownPoll(id: string, note: NewPoll) {

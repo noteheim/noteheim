@@ -1,15 +1,16 @@
 <script lang="ts">
   import { isVideo, isVisual } from "../lib/media";
-  import { canOpen, copy, copyImage, open, save } from "../lib/platform";
+  import { canOpen, copyImage, open, save } from "../lib/files";
+  import { copy } from "../lib/platform";
   import { coordinates, isLive, mapsLink, readable } from "../lib/geo";
   import { current, stopLive } from "../lib/live.svelte";
   import { formatList, parseList, tidy, type Row } from "../lib/list";
   import { parsePoll } from "../lib/poll";
   import { formatSnippet, isLong, parseSnippet, toSnippet } from "../lib/snippet";
   import { speech, startTranscript, stopTranscript } from "../lib/speech.svelte";
-  import type { Shareable } from "../lib/share";
+  import type { Shareable } from "../lib/linked";
   import { store } from "../lib/store.svelte";
-  import { editList, remove } from "../lib/sync";
+  import { editList, remove } from "../lib/outbox";
   import type { FileInfo, Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import Popup, { type Item } from "./Popup.svelte";

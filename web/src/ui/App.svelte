@@ -1,17 +1,17 @@
 <script lang="ts">
   import { key as current, setKey, type SignedIn } from "../lib/account";
-  import { api, isDesktop, server } from "../lib/api";
+  import { api, isDesktop } from "../lib/api";
   import { checkForUpdate } from "../lib/platform";
   import "../lib/linked";
   import { resumeLive } from "../lib/live.svelte";
   import { transcribeAll } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
-  import { moveToOutbox, setSignedOutHandler, start, stop } from "../lib/sync";
+  import { moveToOutbox } from "../lib/outbox";
+  import { setSignedOutHandler, start, stop } from "../lib/sync";
   import type { Me } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import Ask from "./Ask.svelte";
   import Main from "./Main.svelte";
-  import SignIn from "./SignIn.svelte";
 
   /** An open dialog covers everything outside of it, so the toast has to be inside. */
   const onTop = (el: HTMLElement) => void [...document.querySelectorAll("dialog[open]")].at(-1)?.append(el);
@@ -25,10 +25,9 @@
     void resumeLive();
     void transcribeAll();
     if (store.local) return;
-    // Renews the cookie and picks up a changed name. Not needed to show anything. In the cloud every request counts, so
-    // there it's once a day. A name can't change there, and the plan comes with the live changes.
+    // Renews the cookie, once a day. What changes in the account comes with the notes.
     const today = `${store.me.id} ${new Date().toDateString()}`;
-    if (server.cloud && localStorage.getItem("renewed") === today) return;
+    if (localStorage.getItem("renewed") === today) return;
     void api<Me>("GET", "/api/me").then((me) => ((store.me = me), localStorage.setItem("renewed", today)), () => {});
   }
   void boot();
@@ -63,7 +62,7 @@
 </script>
 
 {#if signIn}
-  <SignIn done={signedIn} back={() => (signIn = false)} />
+  {#await import("./SignIn.svelte") then { default: SignIn }}<SignIn done={signedIn} back={() => (signIn = false)} />{/await}
 {:else}
   <Main signedOut={() => (signIn = true)} />
 {/if}

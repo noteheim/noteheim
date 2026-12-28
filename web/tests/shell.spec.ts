@@ -46,6 +46,10 @@ for (const system of ["linux", "macos"] as const)
   test(`plans on ${system} don't cover the window buttons`, async ({ server, browser }) => {
     const page = await desktop(server, browser, systems[system], { viewport: { width: 480, height: 400 } });
     await page.context().route("**/api/me", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), plan: "free" } }));
+    await page.routeWebSocket("**/api/events?*", (ws) => {
+      const real = ws.connectToServer();
+      real.onMessage((m) => ws.send(`${m}`.replace('"me":{', '"me":{"plan":"free",')));
+    });
     const plan = (id: string) => ({ id, name: id, price: "€10 a year", space: "20 GB", note: "", button: `Get ${id}` });
     const plans = { plans: ["free", "plus", "power"].map(plan), rows: [{ name: "Space", values: ["1 GB", "20 GB", "200 GB"] }], notes: [], small: "", links: "Links are a Plus feature." };
     await page.context().route("**/plans.json", (r) => r.fulfill({ json: plans }));

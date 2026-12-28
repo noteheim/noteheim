@@ -304,8 +304,8 @@ test("a checklist is shared to look at and to change @phone", async ({ server, b
 
   // Whoever can only look can't write, whatever they send.
   const token = new URL(look).pathname.split("/")[2];
-  const copy = await (await fetch(`${server.url}/api/shares/${token}`)).json();
-  expect((await fetch(`${server.url}/api/shares/${token}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(copy) })).status).toBe(403);
+  const copy = await (await fetch(`${server.url}/api/shared/${token}`)).json();
+  expect((await fetch(`${server.url}/api/shared/${token}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify(copy) })).status).toBe(403);
 
   // Revoking one of them, with something unsaved on the page.
   await guest.context().setOffline(true);
@@ -352,21 +352,12 @@ test("what guests change while every device is away comes in later", async ({ se
   await typed(guest).toBe("*big cake, *candles");
   // Nothing but a checklist gets into the note.
   const token = new URL(change).pathname.split("/")[2];
-  const { version } = await (await fetch(`${server.url}/api/shares/${token}`)).json();
-  const put = (data: string, version: number) => fetch(`${server.url}/api/shares/${token}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data, version }) });
+  const { version } = await (await fetch(`${server.url}/api/shared/${token}`)).json();
+  const put = (data: string, version: number) => fetch(`${server.url}/api/shared/${token}`, { method: "PUT", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ data, version }) });
   expect((await put("nonsense", version)).status).toBe(200);
-  await expect.poll(async () => (await (await fetch(`${server.url}/api/shares/${token}`)).json()).data).not.toBe("nonsense");
+  await expect.poll(async () => (await (await fetch(`${server.url}/api/shared/${token}`)).json()).data).not.toBe("nonsense");
   await typed(await visit(browser, change)).toBe("*big cake, *candles");
   await shown(a).toBe("*big cake, *candles");
-});
-
-test("a server from before says that it doesn't know links to checklists", async ({ server, browser }) => {
-  test.skip(!!CLOUD, "the cloud is always new");
-  const a = await server.device(browser, { serviceWorkers: "block" }); // in WebKit it would hide the request from route()
-  await create(a, "Party", "cake");
-  await a.route("**/api/messages/*/list", (r) => r.fulfill({ status: 404, json: { error: "Not found" } }));
-  await menu(a, "Public link");
-  await expect(a.getByRole("alert")).toHaveText("Your server is too old for links to checklists and snippets. Update it first.");
 });
 
 test("the free plan has links to look, the other ones need Plus", async ({ server, browser }) => {

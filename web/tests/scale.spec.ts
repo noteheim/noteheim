@@ -12,7 +12,7 @@ async function fill(server: Server) {
   const { notes } = await server.client();
   const db = new DatabaseSync(join(server.dir, "noteheim.db"));
   db.exec("PRAGMA busy_timeout = 5000; BEGIN IMMEDIATE");
-  const add = db.prepare("INSERT INTO message (id, user_id, thread_id, data, created_at, seq) SELECT ?, u.id, t.id, ?, ?, ? FROM user u JOIN thread t ON t.user_id = u.id");
+  const add = db.prepare("INSERT INTO message (id, user_id, data, created_at, seq) SELECT ?, id, ?, ?, ? FROM user");
   const start = Date.now() - COUNT * MINUTES;
   for (let i = 0; i < COUNT; i++) {
     const id = crypto.randomUUID();

@@ -1,7 +1,7 @@
 import { key } from "./account";
-import { api, ApiError, isDesktop, server } from "./api";
+import { api, isDesktop } from "./api";
 import * as db from "./db";
-import { readable } from "./geo";
+import { summary } from "./geo";
 import { notify } from "./platform";
 import { store } from "./store.svelte";
 import type { Message } from "./types";
@@ -30,7 +30,11 @@ const subscription = async () => (await navigator.serviceWorker.getRegistration(
 export async function load() {
   loaded = false;
   tracked.clear();
-  for (const m of await store.all()) if (m.remind_at && !tracked.has(m.id)) tracked.set(m.id, m);
+  const kept = await db.withReminder();
+  // One that was just set isn't in the note yet.
+  for (const o of store.outbox) if (o.kind === "remind") kept.push(...[await db.getMessage(o.id)].filter((m) => !!m));
+  const known = new Map([...kept, ...store.messages].map((m) => [m.id, m]));
+  for (const m of store.overlay([...known.values()])) if (m.remind_at && !m.deleted && !tracked.has(m.id)) tracked.set(m.id, m);
   store.push = canPush && Notification.permission === "granted" && !!(await subscription());
   loaded = true;
   for (const m of tracked.values()) track(m);
@@ -44,9 +48,6 @@ export function forget() {
   localStorage.removeItem("pushed");
 }
 
-/** What a notification says. The service worker has the same rule. */
-const text = (m: Message) => (m.preview?.title || readable(m.body) || m.files.map((f) => f.name).join(", ")).slice(0, 300);
-
 /** Rings what is due, also what was missed in the last week while the app was closed. Never what is older than this sign-in. */
 function ring() {
   if (!loaded || !store.me) return;
@@ -59,22 +60,11 @@ function ring() {
   for (const m of due) rung.done[m.id] = m.remind_at!;
   const after = JSON.stringify(rung);
   if (after !== before) localStorage.setItem("rung", after);
-  if (!store.push) for (const m of due) void notify(m.id, text(m)); // otherwise the service worker does it
+  if (!store.push) for (const m of due) void notify(m.id, summary(m)); // otherwise the service worker does it
 }
 setInterval(ring, 5000);
 
 /* ---------- Waking up a closed browser ---------- */
-
-/** The time for the server, if some browser of this account needs it. */
-export async function pushAt(at: number | null | undefined) {
-  if (!at) return undefined;
-  try {
-    return (await api<{ on: boolean }>("GET", "/api/push")).on ? at : undefined;
-  } catch (e) {
-    if (e instanceof ApiError && e.status === 404) return undefined; // an older server
-    throw e;
-  }
-}
 
 async function register() {
   const { key: signer } = await api<{ key: string }>("GET", "/api/push");
@@ -96,12 +86,13 @@ const today = (endpoint?: string) => `${new Date().toDateString()} ${endpoint}`;
 
 /**
  * Once after every start, when all of the history is here. The browser may have changed the address, or this is a new
- * sign-in. In the cloud every request counts, so there the same address is sent once a day.
+ * sign-in. The same address is sent once a day.
  */
 export async function renew() {
   if (renewed || !loaded || !store.push || !store.complete || !store.online) return;
   renewed = true;
-  if (server.cloud && localStorage.getItem("pushed") === today((await subscription())?.endpoint)) return;
+  // The server says that nobody wants to be woken up when it has lost its database.
+  if (localStorage.getItem("wakes") && localStorage.getItem("pushed") === today((await subscription())?.endpoint)) return;
   await register().catch(() => (renewed = false));
 }
 

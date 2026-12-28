@@ -5,7 +5,8 @@ import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync } from "node
 import { createServer } from "node:net";
 import { networkInterfaces, tmpdir } from "node:os";
 import { join } from "node:path";
-import { fromPassword, newKey, Notes, unwrapKey, wrapKey } from "../src/lib/crypto";
+import { newKey, Notes, unwrapKey, wrapKey } from "../src/lib/crypto";
+import { fromPassword } from "../src/lib/password";
 
 const build = (kind: string) => join(import.meta.dirname, "../../server/target", kind, "noteheim");
 const binary = [build("debug"), build("release")].find(existsSync)!;
@@ -162,10 +163,11 @@ export class Server {
   /** Adds messages without a browser. */
   async seed(count: number, body = (i: number) => `message ${i}.`) {
     const { call, notes } = await this.client();
-    for (let i = 0; i < count; i++) {
+    const messages = Array.from({ length: count }, (_, i) => {
       const id = crypto.randomUUID();
-      await call("PUT", `/api/messages/${id}`, { data: notes.seal(id, { body: body(i), files: [] }) });
-    }
+      return { id, data: notes.seal(id, { body: body(i), files: [] }) };
+    });
+    for (let i = 0; i < count; i += 200) await call("PUT", "/api/messages", { messages: messages.slice(i, i + 200) });
   }
 }
 

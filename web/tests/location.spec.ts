@@ -87,10 +87,9 @@ const isolated = { serviceWorkers: "block" } as const;
 const prepare = (page: Page) =>
   page.context().route("https://tiles.openfreemap.org/**", (r) => (tiles.push(r.request().url()), r.fulfill({ headers: { "Access-Control-Allow-Origin": "*" }, body: Buffer.from(WATER, "hex") })));
 
-/** Positions that leave the device, over either kind of connection. */
+/** Positions that leave the device. */
 function sent(page: Page) {
   const list: string[] = [];
-  page.on("request", (r) => /\/api\/messages\/[\w-]+\/live$/.test(r.url()) && list.push(r.postData()!));
   page.on("websocket", (ws) => ws.on("framesent", ({ payload }) => String(payload).startsWith('{"live"') && list.push(String(payload))));
   return list;
 }
@@ -251,8 +250,8 @@ test("anyone with the link follows a live location until it ends", async ({ serv
   await menu(a, "Stop sharing");
   await expect(guest.getByRole("alert")).toContainText("has ended", { timeout: 15_000 });
   await expect(guest.locator(".map")).toHaveCount(0);
-  // The device deletes the link right after it has told the visitors.
-  await expect.poll(async () => (await guest.request.get(url.replace("/s/", "/api/shares/").split("#")[0])).status()).toBe(404);
+  // The link ends together with it.
+  await expect.poll(async () => (await guest.request.get(url.replace("/s/", "/api/shared/").split("#")[0])).status()).toBe(404);
   await guest.reload();
   await expect(guest.getByRole("alert")).toContainText("doesn't work");
 });

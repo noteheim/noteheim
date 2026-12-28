@@ -1,16 +1,16 @@
 <script lang="ts">
   import { formatSize, isVisual } from "../lib/media";
-  import { canOpen, open, openLink, save } from "../lib/platform";
-  import { isLive } from "../lib/geo";
+  import { canOpen, open, play, save } from "../lib/files";
+  import { openLink } from "../lib/platform";
+  import { isLive, readable } from "../lib/geo";
   import { current, isHere, look, stopLive, whileSeen } from "../lib/live.svelte";
   import { formatList, parseList } from "../lib/list";
-  import { ownPoll } from "../lib/ownpoll";
   import { parsePoll } from "../lib/poll";
   import { formatSnippet, parseSnippet } from "../lib/snippet";
   import { speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
-  import { addWaveform, editList, retry } from "../lib/sync";
-  import { isBigEmoji, onlyLink, split } from "../lib/text";
+  import { editList, retry } from "../lib/outbox";
+  import { clock, isBigEmoji, onlyLink, split } from "../lib/text";
   import type { FileInfo, Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import { isAudio, isMemo } from "../lib/wave";
@@ -20,7 +20,6 @@
   import Icon from "./Icon.svelte";
   import Picture from "./Picture.svelte";
   import Place from "./Place.svelte";
-  import Poll from "./Poll.svelte";
   import Rich from "./Rich.svelte";
 
   /** `search` is set on the match that the search is showing. */
@@ -37,17 +36,6 @@
   const snippet = $derived(m.files.length ? null : parseSnippet(m.body));
   const list = $derived(m.files.length ? null : parseList(m.body));
   const asked = $derived(m.files.length ? null : parsePoll(m.body));
-  const poll = $derived(asked && ownPoll(m.id, asked));
-  let onScreen = $state(false);
-  function notice(el: Element) {
-    const screen = new IntersectionObserver((e) => (onScreen = e.at(-1)!.isIntersecting));
-    screen.observe(el);
-    return () => screen.disconnect();
-  }
-  $effect(() => {
-    void store.connection;
-    if (poll && onScreen && !store.pending(m.id)) poll.seen();
-  });
   const check = (i: number) => editList(m.id, m.body, formatList({ ...list!, rows: list!.rows.with(i, { ...list!.rows[i], done: !list!.rows[i].done }) }));
   const link = $derived(m.preview?.title ? onlyLink(m.body) : null);
   const big = $derived(!m.files.length && isBigEmoji(m.body));
@@ -64,11 +52,11 @@
   /** Just written, here or on another device. The history doesn't move. */
   // svelte-ignore state_referenced_locally
   const fresh = Math.abs(Date.now() - m.created_at) < 2000;
-  const time = $derived(new Date(m.created_at).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" }));
+  const time = $derived(clock.format(m.created_at));
 
   function reminder(at: number) {
-    const today = new Date(at).toDateString() === new Date().toDateString();
-    return new Date(at).toLocaleString([], { ...(!today && { day: "numeric", month: "short" }), hour: "numeric", minute: "2-digit" });
+    if (new Date(at).toDateString() === new Date().toDateString()) return clock.format(at);
+    return new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   }
 
   function menu(e: { clientX: number; clientY: number; target: EventTarget | null }) {
@@ -151,7 +139,7 @@
       {const gone = $derived(store.removed.has(f.id))}
       {#if isAudio(f) && !gone}
         <div class="file" data-file={f.id}>
-          <Audio file={f} here={!!op} onfirst={() => addWaveform(m.id, f)} note={(store.progress[f.id] ?? 1) < 1 ? badge(f) : isMemo(f) ? "" : formatSize(f.size)} end={f === ending ? stamp : undefined}>
+          <Audio file={f} load={(el) => play(f, !!op)(el)} note={(store.progress[f.id] ?? 1) < 1 ? badge(f) : isMemo(f) ? "" : formatSize(f.size)} end={f === ending ? stamp : undefined}>
             {#if !isMemo(f)}<span class="name">{@render marked(f.name)}</span>{/if}
           </Audio>
         </div>
@@ -166,8 +154,8 @@
       {/if}
     {/each}
     {#if place}<div class="card" {@attach looking && watch}><Place {place} waiting={looking} stop={() => stopLive(m.id, m.body)} /></div>{/if}
-    {#if poll}
-      <div {@attach notice}><Poll {poll} owner votes={!store.local} {search} pruning={ui.pruning === m.id} end={stamp} /></div>
+    {#if asked}
+      {#await import("./Asked.svelte")}<div class="text"><strong>{asked.question}</strong></div>{:then { default: Asked }}<Asked id={m.id} {asked} {search} end={stamp} />{:catch}<Rich text={readable(m.body)} />{/await}
     {:else if list}
       <Checks {list} {search} limit={search ? Infinity : 10} tick={check} more={() => ui.openList({ id: m.id })} />
       <div class="last"><button class="add" onclick={() => ui.openList({ id: m.id, add: true })}><Icon name="plus" size={18} />Add item</button>{@render stamp()}</div>
