@@ -24,6 +24,7 @@ Noteheim syncs links, photos, files and lists between your devices. Run the serv
 - **Encrypted on your device, always.** Text, files, their names and reminders. There's no switch to forget and no extra passphrase.
 - **Voice memos and locations** are encrypted too. Your device can turn memos into text by itself, and a live location is sent only while somebody looks at it.
 - **Checklists** you can share with a link, only to look or to change together. Nobody else needs an account.
+- **Polls** anyone can vote in with a link, with names or anonymous. The server counts who has voted, but can't see for what.
 - **A tiny server.** One Rust binary with SQLite, about 3 MB of RAM. A Raspberry Pi is more than enough.
 - **Fast apps without Electron.** Native Android in Kotlin, and Windows, macOS and Linux apps up to 7 MB. They open in under 0.5 s.
 - **Works offline**, search too. On one device you don't even need an account.
@@ -52,6 +53,7 @@ What to know before you trust it:
 - Maps come from [OpenFreeMap](https://openfreemap.org), which sees your IP address and roughly what area you look at. Turn off "Show maps right away" in Settings to load them only after a tap.
 - While you share a live location, the server can tell when somebody looks at it and whether you move, but not where you are.
 - Whoever has the link that can change a checklist can also empty it. The server sees when they change it, but not what.
+- Whoever has the voting link of a poll can vote again from another browser. The server sees when somebody votes, but not their name or choice.
 - Transcripts are made on your device. Turning them on downloads the languages you choose from GitHub.
 - Update checks send anonymous stats. To stop them, turn off "Check for updates" in Settings of the apps, and set `NOTEHEIM_UPDATES=off` on the server.
 

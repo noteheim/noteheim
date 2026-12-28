@@ -1,7 +1,7 @@
 use crate::{
     auth::{random_hex, MediaUser, User},
     db::now,
-    lists, App, Error, Result,
+    lists, polls, App, Error, Result,
 };
 use axum::{
     body::{Body, Bytes},
@@ -260,18 +260,23 @@ pub async fn unshare(State(app): State<Arc<App>>, user: User, Path(id): Path<Str
 pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<Value>>> {
     app.run(move |db| {
         let mut q = db.prepare(
-            "SELECT s.token, s.file_id, m.id, s.created_at, NULL FROM share s JOIN message_file f ON f.file_id = s.file_id
+            "SELECT s.token, s.file_id, m.id, s.created_at, NULL, NULL FROM share s JOIN message_file f ON f.file_id = s.file_id
              JOIN message m ON m.n = f.message_n WHERE m.user_id = ?1
-             UNION ALL SELECT s.token, '', m.id, s.created_at, NULL FROM note_share s JOIN message m ON m.n = s.message_n
+             UNION ALL SELECT s.token, '', m.id, s.created_at, NULL, NULL FROM note_share s JOIN message m ON m.n = s.message_n
              WHERE m.user_id = ?1 AND coalesce(s.until > ?2, 1)
-             UNION ALL SELECT read_token, '', m.id, read_at, 'read' FROM list_share JOIN message m ON n = message_n
+             UNION ALL SELECT read_token, '', m.id, read_at, 'read', NULL FROM list_share JOIN message m ON n = message_n
              WHERE m.user_id = ?1 AND read_token IS NOT NULL
-             UNION ALL SELECT write_token, '', m.id, write_at, 'write' FROM list_share JOIN message m ON n = message_n
+             UNION ALL SELECT write_token, '', m.id, write_at, 'write', NULL FROM list_share JOIN message m ON n = message_n
+             WHERE m.user_id = ?1 AND write_token IS NOT NULL
+             UNION ALL SELECT read_token, '', m.id, read_at, NULL, 'read' FROM poll JOIN message m ON n = message_n
+             WHERE m.user_id = ?1 AND read_token IS NOT NULL
+             UNION ALL SELECT write_token, '', m.id, write_at, NULL, 'write' FROM poll JOIN message m ON n = message_n
              WHERE m.user_id = ?1 AND write_token IS NOT NULL ORDER BY 4 DESC",
         )?;
         let rows = q.query_map(params![user.id, now()], |r| {
             Ok(json!({ "token": r.get::<_, String>(0)?, "file_id": r.get::<_, String>(1)?,
-                "message_id": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?, "list": r.get::<_, Option<String>>(4)? }))
+                "message_id": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?, "list": r.get::<_, Option<String>>(4)?,
+                "poll": r.get::<_, Option<String>>(5)? }))
         })?;
         Ok(Json(rows.collect::<rusqlite::Result<_>>()?))
     })
@@ -279,11 +284,14 @@ pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<
 }
 
 /// Public. The token can't be guessed, and without the key from the link the answer is useless.
-pub async fn shared(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Response> {
+pub async fn shared(State(app): State<Arc<App>>, Path(token): Path<String>, Query(visitor): Query<polls::Visitor>) -> Result<Response> {
     let body: Value = app
         .run(move |db| {
             if let Some((_, copy)) = lists::behind(db, &token)? {
                 return Ok(copy);
+            }
+            if let Some(poll) = polls::behind(db, &token, visitor)? {
+                return Ok(poll);
             }
             db.query_row(
                 "SELECT data FROM share WHERE token = ?1

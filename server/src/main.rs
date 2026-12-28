@@ -3,6 +3,7 @@ mod db;
 mod files;
 mod lists;
 mod live;
+mod polls;
 mod push;
 mod seal;
 mod sync;
@@ -173,13 +174,19 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/messages/{id}/share", put(live::share).delete(live::unshare))
         .route("/api/messages/{id}/list", get(lists::get).put(lists::put))
         .route("/api/messages/{id}/list/{kind}", put(lists::create).delete(lists::revoke))
+        .route("/api/messages/{id}/poll", get(polls::get).put(polls::start))
+        .route("/api/messages/{id}/poll/vote", put(polls::vote))
+        .route("/api/messages/{id}/poll/options", post(polls::add_option))
+        // The ids of up to 10,000 votes
+        .route("/api/messages/{id}/poll/options/{n}", delete(polls::remove_option).layer(DefaultBodyLimit::max(1 << 20)))
+        .route("/api/messages/{id}/poll/{kind}", put(polls::link).delete(polls::unlink))
         .route("/api/push", get(push::status).put(push::subscribe).delete(push::unsubscribe).layer(DefaultBodyLimit::max(2 << 20)))
         .route("/api/files", post(files::create))
         .route("/api/files/{id}", patch(files::upload).layer(DefaultBodyLimit::disable()))
         .route("/api/files/{id}/thumb", put(files::put_thumb).layer(DefaultBodyLimit::max(1 << 20)))
         .route("/api/files/{id}/share", put(files::share).delete(files::unshare))
         .route("/api/shares", get(files::shares))
-        .route("/api/shares/{token}", get(files::shared).put(lists::change)) // this one and the next two are public
+        .route("/api/shares/{token}", get(files::shared).put(polls::put_shared).post(polls::post_shared)) // this one and the next two are public
         .route("/api/shares/{token}/file", get(files::shared_file))
         .route("/api/shares/{token}/live", get(live::follow))
         .route("/files/{id}", get(files::get_file))

@@ -417,13 +417,23 @@ private fun Items(editor: ListEditor, modifier: Modifier) {
 }
 
 @Composable
-private fun Tick(done: Boolean, enabled: Boolean = true) {
-    val shape = RoundedCornerShape(6.dp)
+fun Tick(done: Boolean, enabled: Boolean = true, round: Boolean = false) {
+    val shape = RoundedCornerShape(if (round) 10.dp else 6.dp)
     val c = LocalPalette.current
     Box(
         Modifier.size(20.dp).then(if (done) Modifier.background(Marigold, shape) else Modifier.border(2.dp, c.quietOnNote.copy(alpha = if (enabled) 1f else .45f), shape)),
         Alignment.Center,
     ) { if (done) Icon(Icons.check.value, null, Modifier.size(16.dp), OnMarigold) }
+}
+
+/** Text in the chat with its links, but without blocks. */
+@Composable
+fun Line(text: String, selecting: Boolean, modifier: Modifier = Modifier, done: Boolean = false, weight: FontWeight? = null) {
+    val c = LocalPalette.current
+    val rich = remember(text, c, selecting) {
+        buildAnnotatedString { for (p in parse(text, c, links = !selecting)) if (p is Part.Rich) append(p.text) else append((p as Part.Block).text) }
+    }
+    Text(marked(rich), modifier, if (done) c.quietOnNote else c.ink, fontSize = 16.sp, lineHeight = 22.sp, fontWeight = weight, textDecoration = TextDecoration.LineThrough.takeIf { done })
 }
 
 /** One or two more aren't worth a button. */
@@ -435,13 +445,6 @@ fun Checks(list: Checklist, m: Message, selecting: Boolean, tap: () -> Unit, pre
     val c = LocalPalette.current
     val searching = LocalSearch.current.isNotEmpty()
     val items = list.rows.filter { it.done != null && it.text.isNotEmpty() }
-    @Composable
-    fun Line(text: String, modifier: Modifier = Modifier, done: Boolean = false) {
-        val rich = remember(text, c, selecting) {
-            buildAnnotatedString { for (p in parse(text, c, links = !selecting)) if (p is Part.Rich) append(p.text) else append((p as Part.Block).text) }
-        }
-        Text(marked(rich), modifier, if (done) c.quietOnNote else c.ink, fontSize = 16.sp, lineHeight = 22.sp, textDecoration = TextDecoration.LineThrough.takeIf { done })
-    }
     fun does(click: () -> Unit) = Modifier.combinedClickable(onLongClick = press) { if (selecting) tap() else click() }
 
     if (list.title.isNotEmpty()) Row(Modifier.fillMaxWidth(), Arrangement.spacedBy(14.dp)) {
@@ -450,7 +453,7 @@ fun Checks(list: Checklist, m: Message, selecting: Boolean, tap: () -> Unit, pre
     }
     val shown = if (searching || list.rows.size <= SHOWN + 2) list.rows else list.rows.take(SHOWN)
     shown.forEachIndexed { i, r ->
-        if (r.done == null) Line(r.text, Modifier.padding(vertical = 9.dp))
+        if (r.done == null) Line(r.text, selecting, Modifier.padding(vertical = 9.dp))
         else if (r.text.isNotEmpty()) Row(
             Modifier.fillMaxWidth().then(does {
                 Repo.editList(m.id, m.body, formatList(list.copy(rows = list.rows.mapIndexed { at, row -> if (at == i) row.copy(done = !r.done) else row })))
@@ -461,7 +464,7 @@ fun Checks(list: Checklist, m: Message, selecting: Boolean, tap: () -> Unit, pre
             Arrangement.spacedBy(12.dp),
         ) {
             Box(Modifier.padding(top = 1.dp)) { Tick(r.done) }
-            Line(r.text, Modifier.weight(1f), r.done)
+            Line(r.text, selecting, Modifier.weight(1f), r.done)
         }
     }
     if (shown.size < list.rows.size) Text("Show all ${list.rows.size}", Modifier.fillMaxWidth().then(does { open(false) }).padding(vertical = 10.dp), c.link, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)

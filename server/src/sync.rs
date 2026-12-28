@@ -2,7 +2,7 @@ use crate::{
     auth::User,
     db::{next_seq, now},
     files::{check_id, unlink},
-    lists, App, Error, Result,
+    lists, polls, App, Error, Result,
 };
 use axum::{
     body::Body,
@@ -204,6 +204,7 @@ pub async fn delete(State(app): State<Arc<App>>, user: User, Path(id): Path<Stri
         )?;
         tx.execute("DELETE FROM note_share WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
         tx.execute("DELETE FROM list_share WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
+        tx.execute("DELETE FROM poll WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
         tx.commit()?;
         files.iter().for_each(|f| unlink(&a, f));
         Ok(())
@@ -255,10 +256,13 @@ struct Batch {
     reset: bool,
     /// The public links to checklists.
     lists: String,
+    /// What has changed in polls, and the versions this device knows then.
+    polls: Vec<serde_json::Value>,
+    seen: polls::Seen,
 }
 
 /// None when the session no longer exists.
-fn batch(db: &mut rusqlite::Connection, user: User, since: i64) -> Result<Option<Batch>> {
+fn batch(db: &mut rusqlite::Connection, user: User, since: i64, seen: Option<polls::Seen>) -> Result<Option<Batch>> {
     let tx = db.transaction()?;
     let last: Option<i64> = tx
         .query_row(
@@ -270,7 +274,7 @@ fn batch(db: &mut rusqlite::Connection, user: User, since: i64) -> Result<Option
     let Some(last) = last else { return Ok(None) };
     // The client knows more than we do: the database was restored from a backup. It has to start over.
     if since > last {
-        return Ok(Some(Batch { messages: vec![], cursor: last, reset: true, lists: String::new() }));
+        return Ok(Some(Batch { messages: vec![], cursor: last, reset: true, lists: String::new(), polls: vec![], seen: polls::Seen::new() }));
     }
     let mut cursor = since;
     let messages = if since == last {
@@ -287,7 +291,8 @@ fn batch(db: &mut rusqlite::Connection, user: User, since: i64) -> Result<Option
         .collect::<rusqlite::Result<_>>()?
     };
     let lists = lists::of(&tx, user.id)?;
-    Ok(Some(Batch { messages, cursor, reset: false, lists }))
+    let (polls, seen) = polls::news(&tx, user.id, seen)?;
+    Ok(Some(Batch { messages, cursor, reset: false, lists, polls, seen }))
 }
 
 #[derive(Deserialize)]
@@ -303,15 +308,20 @@ pub async fn events(State(app): State<Arc<App>>, user: User, Query(Since { since
         let mut live = app.live.subscribe();
         let mut cursor = since;
         let mut lists = "[]".to_string();
+        let mut seen = None;
         let mut hello = true; // the first batch is sent even when empty: it tells the client it is live
         loop {
             changed.borrow_and_update();
             loop {
-                let Ok(Some(b)) = app.run(move |db| batch(db, user, cursor)).await else { return };
+                let Ok(Some(b)) = app.run(move |db| batch(db, user, cursor, seen)).await else { return };
                 let full = b.messages.len() == BATCH;
                 cursor = b.cursor;
+                seen = Some(b.seen);
                 // After the notes they belong to. Older apps ignore them.
-                let linked = if full || b.reset || b.lists == lists { String::new() } else { format!(",\"lists\":{}", b.lists) };
+                let mut linked = if full || b.reset || b.lists == lists { String::new() } else { format!(",\"lists\":{}", b.lists) };
+                if !b.polls.is_empty() {
+                    linked += &format!(",\"polls\":{}", serde_json::Value::from(b.polls));
+                }
                 if hello || b.reset || !b.messages.is_empty() || !linked.is_empty() {
                     hello = false;
                     yield Ok::<_, Infallible>(format!(

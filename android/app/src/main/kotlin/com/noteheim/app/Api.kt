@@ -106,7 +106,7 @@ fun obj(vararg fields: Pair<String, Any?>) = JsonObject(
             is Boolean -> JsonPrimitive(v)
             is Number -> JsonPrimitive(v)
             is JsonObject -> v
-            is List<*> -> kotlinx.serialization.json.JsonArray(v.map { JsonPrimitive("$it") })
+            is List<*> -> kotlinx.serialization.json.JsonArray(v.map { if (it is Number) JsonPrimitive(it) else JsonPrimitive("$it") })
             else -> JsonPrimitive(v?.toString())
         }
     },

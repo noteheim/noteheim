@@ -180,6 +180,7 @@ private fun Add(ui: Ui, add: (List<Uri>) -> Unit, sent: () -> Unit) {
                         runCatching { camera.launch(uri) }.onFailure { say(context, "There is no camera app") }
                     })
                     Item(Icons.checklist, "Checklist", choose { ui.openList() })
+                    if (!Repo.local) Item(Icons.poll, "Poll", choose { ui.poll = PollEditor() })
                     Item(Icons.pin, "Location", choose { locating = true })
                 }
             }

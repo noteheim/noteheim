@@ -623,9 +623,229 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     // The database of version 0.2.0 gets the new table.
     server.child.kill().unwrap();
     server.child.wait().unwrap();
-    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch("DROP TABLE list_share; PRAGMA user_version = 6").unwrap();
+    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch("DROP TABLE list_share; DROP TABLE ballot; DROP TABLE poll_option; DROP TABLE poll; PRAGMA user_version = 6").unwrap();
     server.child = Server::spawn(&server.dir, server.port, &server.env);
     assert_eq!(me.call("PUT", &format!("/api/messages/{other}/list/read"), json!({ "data": "x", "seq": 2 })).0, 200);
+}
+
+/// What somebody without an account gets.
+fn guest(me: &Client, method: &str, link: &str, body: Value) -> (u16, Value) {
+    let req = ureq::request(method, &format!("{}/api/shares/{link}", me.base));
+    match if body.is_null() { req.call() } else { req.send_json(body) } {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_json().unwrap_or(Value::Null)),
+        Err(e) => panic!("{e}"),
+    }
+}
+
+struct Poll {
+    path: String,
+    read: String,
+    write: String,
+}
+
+fn poll(me: &Client, settings: Value) -> Poll {
+    let path = format!("/api/messages/{}/poll", me.send("a poll"));
+    let mut body = json!({ "data": "question", "names": "all", "revote": true, "options": ["pizza", "sushi", "soup"] });
+    settings.as_object().unwrap().iter().for_each(|(k, v)| body[k] = v.clone());
+    assert_eq!(me.call("PUT", &path, body).0, 200);
+    let link = |kind: &str| me.call("PUT", &format!("{path}/{kind}"), Value::Null).1["poll"][kind].as_str().unwrap().to_string();
+    Poll { read: link("read"), write: link("write"), path }
+}
+
+impl Poll {
+    fn vote(&self, me: &Client, voter: char, data: &str, removed: i64) -> (u16, Value) {
+        let vote = json!({ "data": data, "name": format!("name of {voter}"), "removed": removed });
+        guest(me, "PUT", &format!("{}?voter={}", self.write, voter.to_string().repeat(32)), vote)
+    }
+    fn open(&self, me: &Client, voter: char) -> Value {
+        guest(me, "GET", &format!("{}?voter={}", self.write, voter.to_string().repeat(32)), Value::Null).1["poll"].clone()
+    }
+}
+
+fn watch(me: &Client, link: &str) -> impl Iterator<Item = Value> {
+    let r = ureq::get(&format!("{}/api/shares/{link}", me.base)).call().unwrap();
+    BufReader::new(r.into_reader()).lines().map_while(Result::ok).filter_map(|l| l.strip_prefix("data: ").map(|d| serde_json::from_str(d).unwrap()))
+}
+
+#[test]
+fn a_poll_has_a_link_to_vote_and_another_one_with_the_results() {
+    let mut server = Server::start();
+    let me = server.client("/api/setup", "me");
+    me.call("POST", "/api/users", json!({ "name": "eve", "auth": auth("password1") }));
+    let eve = server.client("/api/login", "eve");
+    let p = poll(&me, json!({ "answer": "sushi is right" }));
+    let note = p.path.trim_end_matches("/poll").to_string();
+    let id = note.rsplit('/').next().unwrap();
+    let own = json!({ "poll": {
+        "data": "question", "names": "all", "adding": false, "revote": true, "until": null, "over": false, "version": 1, "removed": 0, "votes": 0,
+        "options": [{ "id": 0, "data": "pizza" }, { "id": 1, "data": "sushi" }, { "id": 2, "data": "soup" }], "results": true,
+        "answer": "sushi is right", "since": 0, "ballots": [], "mine": null, "read": p.read, "write": p.write } });
+    assert_eq!(me.call("GET", &p.path, Value::Null), (200, own.clone()));
+    // Nothing can be edited, and there is one link of each kind.
+    assert_eq!(me.call("PUT", &p.path, json!({ "data": "another", "names": "none", "options": ["x"] })), (200, own.clone()));
+    assert_eq!(me.call("PUT", &format!("{}/read", p.path), Value::Null), (200, own));
+    let shares = me.call("GET", "/api/shares", Value::Null).1;
+    let mut kinds: Vec<_> = shares.as_array().unwrap().iter().map(|s| (s["poll"].as_str().unwrap(), s["token"].as_str().unwrap(), s["message_id"].as_str().unwrap(), &s["list"])).collect();
+    kinds.sort_by_key(|k| k.0);
+    assert_eq!(kinds, [("read", p.read.as_str(), id, &Value::Null), ("write", &p.write, id, &Value::Null)]);
+
+    let vote = json!({ "data": "0", "name": "x", "removed": 0 });
+    for (method, path, body) in [("GET", "", Value::Null), ("PUT", "", json!({ "data": "x", "names": "none", "options": ["x"] })), ("PUT", "/read", Value::Null), ("DELETE", "/write", Value::Null),
+        ("PUT", "/vote", vote.clone()), ("POST", "/options", json!({ "data": "x" })), ("DELETE", "/options/0", json!({ "version": 1, "ballots": [] }))] {
+        assert_eq!(eve.call(method, &format!("{}{path}", p.path), body).0, 404, "{method} {path}");
+    }
+
+    let mut device = me.events(1).unwrap();
+    let mut on_eve = eve.events(0).unwrap();
+    assert!(device.next().unwrap().get("polls").is_none() && on_eve.next().unwrap().get("polls").is_none());
+    let mut reader = watch(&me, &format!("{}/live", p.read));
+    let mut ann = watch(&me, &format!("{}/live?voter={}", p.write, "a".repeat(32)));
+    let mut bob = watch(&me, &format!("{}/live?voter={}", p.write, "b".repeat(32)));
+    for live in [&mut reader as &mut dyn Iterator<Item = Value>, &mut ann, &mut bob] {
+        let first = &live.next().unwrap()["poll"];
+        assert_eq!((&first["version"], &first["since"], &first["ballots"]), (&json!(1), &json!(1), &json!([])));
+    }
+
+    // The results come after voting.
+    let (status, voted) = p.vote(&me, 'a', "0", 0);
+    let ballots = json!([{ "id": 1, "data": "0", "name": "name of a" }]);
+    let voted = &voted["poll"];
+    assert_eq!((status, &voted["votes"], &voted["answer"], &voted["ballots"]), (200, &json!(1), &json!("sushi is right"), &ballots));
+    assert_eq!((&voted["mine"], &voted["write"]), (&json!({ "data": "0", "name": "name of a" }), &json!(true)));
+    assert_eq!(&p.open(&me, 'a'), voted);
+    for voter in ['b', 'X'] {
+        let v = p.open(&me, voter);
+        assert_eq!((&v["votes"], &v["results"], &v["answer"], &v["ballots"], &v["mine"]), (&json!(1), &json!(false), &Value::Null, &json!([]), &Value::Null));
+    }
+    let v = guest(&me, "GET", &format!("{}?voter={}", p.read, "a".repeat(32)), Value::Null).1["poll"].clone();
+    assert_eq!((&v["results"], &v["ballots"], &v["mine"], &v["write"]), (&json!(true), &ballots, &Value::Null, &json!(false)));
+    assert!(!v.to_string().contains(&"a".repeat(32)));
+    for live in [&mut reader as &mut dyn Iterator<Item = Value>, &mut ann] {
+        let v = &live.next().unwrap()["poll"];
+        assert_eq!((&v["version"], &v["since"], &v["ballots"]), (&json!(2), &json!(1), &ballots));
+    }
+    let v = &bob.next().unwrap()["poll"];
+    assert_eq!((&v["votes"], &v["results"], &v["answer"], &v["ballots"]), (&json!(1), &json!(false), &Value::Null, &json!([])));
+    let e = device.next().unwrap();
+    assert_eq!((&e["polls"][0]["id"], &e["polls"][0]["since"], &e["polls"][0]["ballots"], &e["messages"]), (&json!(id), &json!(1), &ballots, &json!([])));
+
+    // Another choice is still one vote. Whoever knows a part gets only the rest.
+    p.vote(&me, 'b', "1", 0);
+    assert_eq!(p.vote(&me, 'a', "1", 0).1["poll"]["votes"], 2);
+    let since = |n: i64| guest(&me, "GET", &format!("{}?since={n}", p.read), Value::Null).1["poll"].clone();
+    assert_eq!([3, 2, 99].map(|n| (since(n)["since"].as_i64().unwrap(), since(n)["ballots"].as_array().unwrap().len())), [(3, 1), (2, 2), (0, 2)]);
+
+    // The account votes too, and nobody gets its vote for theirs.
+    assert_eq!(me.call("PUT", &format!("{}/vote", p.path), vote.clone()).1["poll"]["mine"], json!({ "data": "0", "name": "x" }));
+    let v = guest(&me, "GET", &p.write, Value::Null).1;
+    assert_eq!((&v["poll"]["mine"], &v["poll"]["results"]), (&Value::Null, &json!(false)));
+    assert_eq!(guest(&me, "PUT", &p.write, vote.clone()).0, 400);
+
+    let as_ann = |token: &str| format!("{token}?voter={}", "a".repeat(32));
+    assert_eq!((guest(&me, "PUT", &as_ann(&p.read), vote.clone()).0, guest(&me, "PUT", &as_ann("x"), vote.clone()).0), (403, 404));
+    for wrong in [json!({ "data": "" }), json!({ "data": "x".repeat(1025) }), json!({ "name": null }), json!({ "name": "" }), json!({ "name": "x".repeat(1025) }), json!({ "removed": "x" })] {
+        let mut body = vote.clone();
+        wrong.as_object().unwrap().iter().for_each(|(k, v)| body[k] = v.clone());
+        assert_eq!(guest(&me, "PUT", &as_ann(&p.write), body).0, 400, "{wrong}");
+    }
+    assert_eq!(guest(&me, "POST", &as_ann(&p.write), json!({ "data": "tacos" })).0, 403);
+    // A checklist takes 120 changes a minute from a link. A poll has no such limit.
+    assert!((0..150).all(|_| p.vote(&me, 'a', "0", 0).0 == 200));
+
+    // Revoking the link to vote keeps the votes, also after a crash. Apps from before polls revoke both.
+    server.crash_and_restart();
+    let v = me.call("DELETE", &format!("{}/write", p.path), Value::Null).1;
+    assert_eq!((&v["poll"]["write"], &v["poll"]["read"], &v["poll"]["votes"]), (&Value::Null, &json!(p.read), &json!(3)));
+    assert_eq!((guest(&me, "GET", &p.write, Value::Null).0, guest(&me, "GET", &p.read, Value::Null).0), (404, 200));
+    let mut reader = watch(&me, &format!("{}/live", p.read));
+    reader.next();
+    assert_eq!(me.call("DELETE", &format!("{note}/share"), Value::Null).0, 204);
+    assert_eq!((reader.next(), reader.next()), (Some(json!({ "over": true })), None));
+    assert_eq!(me.call("GET", "/api/shares", Value::Null).1, json!([]));
+    assert_eq!(me.call("GET", &p.path, Value::Null).1["poll"]["votes"], 3);
+    me.call("PUT", &format!("{}/read", p.path), Value::Null);
+    assert_eq!(me.call("DELETE", &note, Value::Null).0, 204);
+    assert_eq!((me.call("GET", &p.path, Value::Null).0, me.call("GET", "/api/shares", Value::Null).1), (404, json!([])));
+    let db = rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap();
+    let left: i64 = db.query_row("SELECT (SELECT count(*) FROM poll) + (SELECT count(*) FROM poll_option) + (SELECT count(*) FROM ballot)", [], |r| r.get(0)).unwrap();
+    assert_eq!(left, 0);
+}
+
+#[test]
+fn the_settings_of_a_poll() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let get = |token: &str| guest(&me, "GET", token, Value::Null).1["poll"].clone();
+    let add = |token: &str, data: &str| guest(&me, "POST", &format!("{token}?voter={}", "a".repeat(32)), json!({ "data": data }));
+
+    // Names only for the owner
+    let p = poll(&me, json!({ "names": "owner" }));
+    let mut live = watch(&me, &format!("{}/live", p.read));
+    live.next();
+    let voted = p.vote(&me, 'a', "0", 0).1["poll"]["ballots"].clone();
+    for ballots in [&voted, &get(&p.read)["ballots"], &live.next().unwrap()["poll"]["ballots"]] {
+        assert_eq!(ballots, &json!([{ "id": 1, "data": "0" }]));
+    }
+    assert_eq!(me.call("GET", &p.path, Value::Null).1["poll"]["ballots"][0]["name"], "name of a");
+
+    let p = poll(&me, json!({ "names": "none", "revote": false }));
+    let vote = |body: Value| guest(&me, "PUT", &format!("{}?voter={}", p.write, "a".repeat(32)), body).0;
+    assert_eq!(p.vote(&me, 'a', "0", 0).0, 400, "nobody is asked for a name");
+    assert_eq!((vote(json!({ "data": "0", "removed": 0 })), vote(json!({ "data": "1", "removed": 0 }))), (200, 403));
+
+    let p = poll(&me, json!({ "adding": true }));
+    let v = &add(&p.write, "tacos").1["poll"];
+    assert_eq!((&v["version"], &v["results"], &v["options"][3]), (&json!(2), &json!(false), &json!({ "id": 3, "data": "tacos" })));
+    assert_eq!([add(&p.read, "x").0, add(&p.write, "").0, add(&p.write, &"x".repeat(1025)).0], [403, 400, 400]);
+    assert_eq!(me.call("POST", &format!("{}/options", p.path), json!({ "data": "stew" })).0, 200);
+    assert_eq!((0..30).filter(|_| add(&p.write, "more").0 == 200).count(), 25);
+
+    // After the end everybody sees the results and nobody votes.
+    let soon = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap().as_millis() as i64 + 1000;
+    let p = poll(&me, json!({ "until": soon, "adding": true, "answer": "1" }));
+    assert_eq!((p.vote(&me, 'a', "0", 0).0, p.open(&me, 'b')["results"].clone()), (200, json!(false)));
+    sleep(Duration::from_millis(1100));
+    let v = p.open(&me, 'b');
+    assert_eq!((&v["over"], &v["results"], &v["answer"], &v["ballots"][0]["data"]), (&json!(true), &json!(true), &json!("1"), &json!("0")));
+    assert_eq!((p.vote(&me, 'b', "0", 0).0, add(&p.write, "x").0), (403, 403));
+    assert_eq!(me.call("PUT", &format!("{}/vote", p.path), json!({ "data": "0", "name": "x", "removed": 0 })).0, 403);
+
+    let path = format!("/api/messages/{}/poll", me.send("another"));
+    for wrong in [json!({ "data": "" }), json!({ "data": "x".repeat(4097) }), json!({ "names": "some" }), json!({ "answer": "x".repeat(1025) }), json!({ "options": [] }), json!({ "options": [""] }),
+        json!({ "options": ["x".repeat(1025)] }), json!({ "options": vec!["a"; 13] })] {
+        let mut body = json!({ "data": "question", "names": "all", "options": ["a"] });
+        wrong.as_object().unwrap().iter().for_each(|(k, v)| body[k] = v.clone());
+        assert_eq!(me.call("PUT", &path, body).0, 400);
+    }
+    assert_eq!(me.call("GET", &path, Value::Null), (200, json!({ "poll": null })));
+    assert_eq!((me.call("PUT", &format!("{path}/read"), Value::Null).0, me.call("PUT", &format!("{}/admin", p.path), Value::Null).0), (404, 404));
+}
+
+#[test]
+fn a_deleted_option_takes_its_votes_with_it() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let p = poll(&me, json!({ "revote": false }));
+    p.vote(&me, 'a', "0", 0);
+    p.vote(&me, 'b', "0 and 1", 0);
+    let remove = |n: i64, version: i64, ballots: Value| me.call("DELETE", &format!("{}/options/{n}", p.path), json!({ "version": version, "ballots": ballots, "since": version }));
+    let mut ann = watch(&me, &format!("{}/live?voter={}", p.write, "a".repeat(32)));
+    ann.next();
+    let (status, v) = remove(0, 2, json!([1]));
+    assert_eq!((status, &v["poll"]["version"]), (409, &json!(3)), "a vote came in between");
+    let (status, v) = remove(0, 3, json!([1]));
+    let v = &v["poll"];
+    assert_eq!((status, &v["version"], &v["removed"], &v["votes"], &v["since"], v["ballots"].as_array().unwrap().len()), (200, &json!(4), &json!(4), &json!(1), &json!(0), 1));
+    let v = &ann.next().unwrap()["poll"];
+    assert_eq!((&v["removed"], &v["results"]), (&json!(4), &json!(false)));
+
+    // Ann votes again, although votes can't be changed. Her page didn't know about it.
+    let (status, v) = p.vote(&me, 'a', "0", 0);
+    assert_eq!((status, &v["poll"]["removed"], &v["poll"]["mine"]), (409, &json!(4), &Value::Null));
+    assert_eq!((p.vote(&me, 'a', "1", 4).0, p.vote(&me, 'b', "1", 4).0), (200, 403));
+
+    let many = json!((1000..11000).collect::<Vec<_>>());
+    assert_eq!([remove(0, 5, json!([])).0, remove(2, 5, many).0, remove(1, 6, json!([])).0], [404, 200, 400]);
 }
 
 #[test]

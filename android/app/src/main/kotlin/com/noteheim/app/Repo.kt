@@ -77,6 +77,9 @@ object Repo {
     val outbox = MutableStateFlow<List<Op>>(emptyList())
     val online = MutableStateFlow(false)
 
+    /** Goes up with every new one. What the server doesn't repeat has to be loaded again then. */
+    val connection = MutableStateFlow(0)
+
     /** All of the history is on this phone. */
     val complete = MutableStateFlow(false)
 
@@ -245,8 +248,11 @@ object Repo {
 
     /** Receives changes for as long as `more` wants them. */
     private suspend fun listen(more: (Batch) -> Boolean) {
+        var first = true
         /** Stored before it is shown, in one transaction with the cursor. */
         fun got(batch: Batch): Boolean {
+            val new = first
+            first = false
             val messages = open(batch.messages.orEmpty())
             if (!batch.reset && messages.isNotEmpty()) db.save(messages, "cursor" to batch.cursor)
             scope.launch {
@@ -255,6 +261,8 @@ object Repo {
                 receive(batch, messages)
                 Live.heard(batch)
                 Lists.check()
+                batch.polls?.let(Polls::heard)
+                if (new) connection.value++
             }
             return more(batch)
         }
@@ -301,7 +309,8 @@ object Repo {
                 } else if (m.lists != null) {
                     Lists.all = m.lists
                     Lists.check()
-                } else Live.heard(m)
+                } else if (m.polls != null) Polls.heard(m.polls)
+                else Live.heard(m)
                 if (m.more) ws.send("more")
                 m.limit?.let(::warn)
                 m.removed?.let(::markRemoved)
@@ -607,6 +616,7 @@ object Repo {
     private suspend fun forget() {
         Live.forget()
         Lists.forget()
+        Polls.forget()
         Speech.forget()
         hangUp()
         forgetShowing()

@@ -141,6 +141,8 @@ val NOBODY = Me(0, "")
     val live: Position? = null,
     /** All checklists with a public link, when something about them has changed. */
     val lists: List<Linked>? = null,
+    /** Polls that have changed, with the votes that are new. */
+    val polls: List<PollView>? = null,
 )
 
 @Serializable data class Watch(val id: String, val first: Boolean = false)
@@ -163,6 +165,8 @@ val NOBODY = Me(0, "")
     val locked: Boolean = false,
     /** Only after the check for robots, because there were too many wrong passwords. */
     val human: Boolean = false,
+    /** What it's like now, when somebody else was faster. */
+    val poll: PollView? = null,
 )
 
 /** Whether a browser of this account is woken up by the server, which needs the times of reminders for it. */

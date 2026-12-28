@@ -8,6 +8,8 @@ import com.noteheim.app.ui.tiles
 import com.noteheim.app.ui.trimLink
 import com.noteheim.app.ui.zoom
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonPrimitive
 import okio.Buffer
 import okio.buffer
 import org.junit.Assert.assertArrayEquals
@@ -476,5 +478,48 @@ class LogicTest {
         for ((before, now, after) in cases) assertEquals("$before > $now", rows(after), retick(rows(before), now.split(",")))
         val lines = pasted("- [x] milk\n* bread\n• eggs\n☑ tea\n[ ] 2 apples\n-5 °C\n")
         assertEquals(listOf("*milk", "bread", "eggs", "*tea", "2 apples", "-5 °C"), lines.map { (if (it.done == true) "*" else "") + it.text })
+    }
+
+    /** The same as VOTES in web/tests/polls.spec.ts. */
+    @Test
+    fun votesAreCounted() {
+        class Case(val what: String, val multiple: Boolean, val options: List<Int>, val ballots: String, val counts: List<Int>, val voters: Int)
+        for (c in listOf(
+            Case("one vote each", false, listOf(0, 1), "[[0], [1], [1]]", listOf(1, 2), 3),
+            Case("nobody", false, listOf(0, 1), "[]", listOf(0, 0), 0),
+            Case("only the first choice counts", false, listOf(0, 1), "[[1, 0]]", listOf(0, 1), 1),
+            Case("several choices", true, listOf(0, 1, 2), "[[0, 2], [2]]", listOf(1, 0, 2), 2),
+            Case("the same choice twice", true, listOf(0, 1), "[[1, 1, 1]]", listOf(0, 1), 1),
+            Case("deleted options", false, listOf(1, 2), "[[0], [0, 2], [1]]", listOf(1, 1), 2),
+            Case("nonsense", true, listOf(0, 1), """[null, "0", {"0": 1}, ["0"], [0.5], [-1], [7], [[0]]]""", listOf(0, 0), 0),
+        )) {
+            val t = tally(c.options, (json.parseToJsonElement(c.ballots) as JsonArray).map { Ballot(choices(it)) }, c.multiple)
+            assertEquals(c.what, c.counts to c.voters, c.options.map { t.by.getValue(it).size } to t.voters)
+        }
+        assertEquals(emptyList<Int>(), choices(null))
+    }
+
+    @Test
+    fun pollsAreNotes() {
+        val body = "Where to eat?\n○ Pizza\n○ Sushi\n#poll names=all revote"
+        val poll = NewPoll("Where to eat?", listOf("Pizza", "Sushi"), revote = true)
+        assertEquals(poll, parsePoll(body))
+        assertEquals(body, formatPoll(poll))
+        assertEquals("Where to eat?\n○ Pizza\n○ Sushi", readable(body))
+        val all = "a\n○ b\n#poll names=none multiple add revote shuffle right=0 until=1767117600000"
+        assertEquals(all, formatPoll(parsePoll(all)!!))
+        assertEquals(NewPoll("a b", listOf("c #poll", "d")), parsePoll(formatPoll(NewPoll(" a\nb ", listOf("c\n#poll", "d")))))
+        for (other in listOf("", "a", "a\n○ b", "a\n#poll names=all", "a\n○ b\n#poll names=some", "a\nb\n#poll names=all", "\n○ b\n#poll names=all", "a\n○ b\n#poll names=all right=1", "$body\n")) assertEquals(other, null, parsePoll(other))
+        assertEquals("😀😀", oneLine(" 😀😀😀", 2))
+    }
+
+    @Test
+    fun aVoteGoesToTheServerAsItExpects() {
+        assertEquals("""{"version":3,"ballots":[1,2],"names":"owner","until":null}""", "${obj("version" to 3L, "ballots" to listOf(1, 2), "names" to Names.owner, "until" to null)}")
+        val notes = Notes(newKey())
+        assertEquals("[0,2]", "${notes.openPart("vote", notes.sealPart("vote", JsonArray(listOf(0, 2).map(::JsonPrimitive))))}")
+        assertEquals(null, notes.openPart("name", notes.sealPart("vote", JsonPrimitive("Ann"))))
+        val view = """{"poll":{"data":"q","names":"all","adding":false,"revote":true,"until":null,"over":false,"version":3,"removed":2,"votes":1,"options":[{"id":0,"data":"o"}],"results":true,"answer":null,"since":0,"ballots":[{"id":4,"data":"v","name":"n"}],"mine":null,"read":null,"write":"token"}}"""
+        assertEquals(3L to "token", refusal(409, view, false).extra.poll!!.run { version to write })
     }
 }

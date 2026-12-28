@@ -1,4 +1,5 @@
 import { merge, parseList, plain } from "./list";
+import { parsePoll } from "./poll";
 import type { Op } from "./types";
 
 /**
@@ -31,10 +32,11 @@ export const coordinates = (p: Place) => `${p.lat.toFixed(5)}, ${p.lon.toFixed(5
 /** Opens the maps app on phones, and works for people without one. */
 export const mapsLink = (p: Place) => `https://www.google.com/maps/search/?api=1&query=${p.lat.toFixed(5)},${p.lon.toFixed(5)}`;
 
-/** What a note says where there is no map and no checkbox: in the search, in reminders and when several are copied. */
+/** What a note says where there is no map, no checkbox and no poll: in the search, in reminders and when several are copied. */
 export const readable = (body: string) => {
   const p = parsePlace(body);
   if (p) return `${p.live ? "Live location" : "Location"} ${coordinates(p)}`;
+  if (parsePoll(body)) return body.slice(0, body.lastIndexOf("\n"));
   const list = parseList(body);
   return list ? plain(list) : body;
 };

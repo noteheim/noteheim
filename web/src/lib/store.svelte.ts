@@ -13,6 +13,8 @@ class Store {
   /** Fraction uploaded, by file id. */
   progress = $state<Record<string, number>>({});
   online = $state(false);
+  /** Goes up with every new one. What the server doesn't repeat has to be loaded again then. */
+  connection = $state(0);
   /** Files the cloud has deleted to make space. Their notes are still here. */
   removed = $state.raw<ReadonlySet<string>>(new Set());
   /** Checklists with a public link, and which version of the note its copy says. 0 after somebody has changed the copy. */

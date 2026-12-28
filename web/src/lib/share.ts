@@ -4,6 +4,7 @@ import { Notes, shareKey } from "./crypto";
 import { parsePlace, type Place } from "./geo";
 import { Guest, type Shared } from "./guest.svelte";
 import type { Kind } from "./linked";
+import { VisitedPoll, type View } from "./polls.svelte";
 import type { FileInfo, Message } from "./types";
 
 /**
@@ -12,12 +13,14 @@ import type { FileInfo, Message } from "./types";
  */
 export interface Share {
   token: string;
-  /** Empty when the link leads to a note, which is a location or a checklist. */
+  /** Empty when the link leads to a note, which is a location, a checklist or a poll. */
   file_id: string;
   message_id: string;
   created_at: number;
   /** Only for a checklist. */
   list?: Kind | null;
+  /** Only for a poll. */
+  poll?: Kind | null;
 }
 
 export const listShares = () => api<Share[]>("GET", "/api/shares");
@@ -45,9 +48,11 @@ export async function createShare(x: Shareable) {
 }
 
 /** For whoever got the link. Throws something else than ApiError and TypeError when the key is wrong. */
-export async function openShare(token: string, key: string): Promise<{ file?: FileInfo; guest?: Guest; body: string; data: string; report?: string }> {
+export async function openShare(token: string, key: string): Promise<{ file?: FileInfo; guest?: Guest; poll?: VisitedPoll; body: string; data: string; report?: string }> {
   // The cloud also says where to write about illegal files.
-  const shared = await api<{ data: string; report?: string } | (Shared & { report?: string })>("GET", `/api/shares/${token}`);
+  const poll = new VisitedPoll(token, key); // it knows whether this browser has voted
+  const shared = await api<{ report?: string } & ({ data: string } | Shared | { poll: View })>("GET", `/api/shares/${token}?voter=${poll.voter}`);
+  if ("poll" in shared) return { poll: poll.first(shared.poll), body: "", data: shared.poll.data, report: shared.report };
   const { data, report } = shared;
   if ("version" in shared) return { guest: new Guest(token, key, shared), body: "", data, report };
   const { body, files } = new Notes(key).open("share", data);
@@ -65,15 +70,15 @@ export function openPosition(notes: Notes, data: string, before?: Place | null):
 }
 
 /** What changes behind a link, for as long as the page is open. A device only sends its positions while it is. */
-export function followShare(token: string, got: (m: { live?: string; list?: Shared }) => void, over: () => void) {
+export function followShare(token: string, got: (m: { live?: string; list?: Shared; poll?: View }) => void, over: () => void, voter = "") {
   let connection: WebSocket | EventSource;
   let [timer, again, closed] = [0, 0, false];
   let still = "watch";
   const heard = ({ data }: MessageEvent) => {
     if (data === "pong") return;
     const m = JSON.parse(data);
-    if (m.list) still = "ping"; // nobody has to send anything for a checklist
-    if (m.live || m.list) got(m);
+    if (m.list || m.poll) still = "ping"; // nobody has to send anything for them
+    if (m.live || m.list || m.poll) got(m);
     if (m.over) (stop(), over());
   };
   const lost = () => {
@@ -81,11 +86,11 @@ export function followShare(token: string, got: (m: { live?: string; list?: Shar
     clearInterval(timer);
     if (closed) return;
     // The connection doesn't say why it ended, but any other request does.
-    again = window.setTimeout(() => api("GET", `/api/shares/${token}`).then(connect, (e) => (e instanceof ApiError && e.status === 404 ? (stop(), over()) : lost())), 5000);
+    again = window.setTimeout(() => api("GET", `/api/shares/${token}?voter=${voter}`).then(connect, (e) => (e instanceof ApiError && e.status === 404 ? (stop(), over()) : lost())), 5000);
   };
   function connect() {
     if (closed) return;
-    const path = `/api/shares/${token}/live`;
+    const path = `/api/shares/${token}/live${voter && `?voter=${voter}`}`;
     if (location.origin === CLOUD) {
       const ws = (connection = new WebSocket(location.origin.replace(/^http/, "ws") + path));
       timer = window.setInterval(() => ws.readyState === ws.OPEN && ws.send(still), 30_000);

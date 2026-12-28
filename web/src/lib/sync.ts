@@ -6,6 +6,7 @@ import { warn } from "./limits";
 import { fetchPreview } from "./platform";
 import * as reminders from "./reminders";
 import { parsePlace, written } from "./geo";
+import type { View } from "./polls.svelte";
 import { store } from "./store.svelte";
 import { onlyLink } from "./text";
 import type { FileInfo, Me, Message, Op, WireMessage } from "./types";
@@ -67,6 +68,10 @@ export async function start(me: Me) {
 let listed = async (_own?: string) => {};
 export const setListHandler = (f: typeof listed) => (listed = f);
 
+/** Polls that have changed, with the votes that are new. Whoever shows one loads the rest itself. */
+let polled = (_: (View & { id: string })[]) => {};
+export const setPollHandler = (f: typeof polled) => (polled = f);
+
 interface Batch extends Signals {
   messages: WireMessage[];
   cursor: number;
@@ -75,6 +80,7 @@ interface Batch extends Signals {
   more?: boolean;
   /** All checklists with a public link, when something about them has changed. */
   lists?: typeof store.lists;
+  polls?: (View & { id: string })[];
 }
 
 /** About a live location, passed on by the server from other devices and from visitors of a public link. It keeps nothing of it. */
@@ -100,12 +106,16 @@ async function follow() {
       void backfill().then(() => (addOldPreviews(), reminders.renew()));
       stream = new AbortController();
       lastByte = Date.now();
+      let first = true;
       await (server.cloud ? overSocket : overStream)(stream.signal, (batch) => {
         // A new connection doesn't say that there are none.
         if (batch.lists || !store.online) store.lists = batch.lists ?? [];
         receive(batch);
         heard(batch);
         void listed();
+        if (batch.polls) polled(batch.polls);
+        if (first) store.connection++;
+        first = false;
         attempt = 0;
         if (!store.online) {
           store.online = true;
@@ -164,6 +174,7 @@ async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
           const m = JSON.parse(data);
           if (m.messages) got(m);
           else if (m.lists) (store.lists = m.lists, void listed());
+          else if (m.polls) polled(m.polls);
           if (m.watch || m.live) heard(m);
           if (m.more) ws.send("more");
           if (m.limit) warn(m.limit.kind, m.limit.left, m.limit.until);
