@@ -5,7 +5,7 @@
   "identifier": "com.noteheim.desktop",
   "build": {
     "frontendDist": "../web/dist",
-    "beforeBuildCommand": "npm --prefix ../web run build"
+    "beforeBuildCommand": "npm --prefix ../web run build -- --mode desktop"
   },
   "app": {
     "withGlobalTauri": true,

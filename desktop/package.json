@@ -5,7 +5,7 @@
   "scripts": {
     "dev": "tauri dev",
     "build": "tauri build",
-    "icons": "tauri icon ../assets/icon.svg && rm -r icons/android icons/ios",
+    "icons": "tauri icon ../assets/icon.svg && rm -r icons/android icons/ios icons/*Logo.png icons/64x64.png icons/icon.png",
     "icons:mac": "mkdir -p target/icon && actool \"$(realpath ../assets/Icon.icon)\" --compile \"$PWD/target/icon\" --app-icon Icon --include-all-app-icons --platform macosx --target-device mac --minimum-deployment-target 26.0 --output-partial-info-plist \"$PWD/target/icon/info.plist\" && cp target/icon/Assets.car icons/"
   },
   "devDependencies": {
