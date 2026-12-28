@@ -76,6 +76,8 @@ dependencies {
     implementation("org.commonmark:commonmark-ext-gfm-strikethrough:0.33.0")
     implementation("org.commonmark:commonmark-ext-gfm-tables:0.33.0")
     implementation("org.commonmark:commonmark-ext-task-list-items:0.33.0")
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
     testImplementation("junit:junit:4.13.2")
     baselineProfile(project(":baselineprofile"))
 }

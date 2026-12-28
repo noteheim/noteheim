@@ -4,6 +4,7 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.net.ConnectivityManager
 import android.net.Network
+import android.os.PowerManager
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.work.Constraints
@@ -45,6 +46,7 @@ import okhttp3.WebSocketListener
 import okio.BufferedSink
 import okio.buffer
 import okio.source
+import org.unifiedpush.android.connector.data.PushEndpoint
 import java.io.File
 import java.io.IOException
 import java.util.UUID
@@ -61,6 +63,9 @@ private const val MIN_CHUNK = 256L * 1024
 
 /** After this long, a page that can't be reached is left as a plain link. */
 private const val GIVE_UP = 7 * 24 * 3600_000L
+
+/** Whoever had a reminder in this time uses them. */
+private const val MONTH = 30 * 24 * 3600_000L
 
 /** Local data, the connection and the outbox. The same rules as web/src/lib/sync.ts. State changes on the main thread only. */
 @SuppressLint("StaticFieldLeak") // the application context lives as long as the process
@@ -183,6 +188,7 @@ object Repo {
         wake.tryEmit(Unit)
         ring()
         Live.resume(context)
+        scope.launch { askForPushes() }
     }
 
     private fun hangUp() {
@@ -204,7 +210,64 @@ object Repo {
         if (front.value || following == null) return
         hangUp()
         if (outbox.value.any { it.error == null }) SendWorker.schedule(context)
-        SyncWorker.schedule(context)
+        scope.launch { scheduleSync() }
+    }
+
+    /**
+     * Changed reminders come with a push, and one look a day is for those that got lost. Without pushes the phone has to
+     * ask. In the cloud every question counts, so there only whoever uses reminders asks as often as Android allows.
+     */
+    private suspend fun scheduleSync() {
+        val often = !api.session.cloud || withContext(disk) { db.reminders(System.currentTimeMillis() - MONTH).isNotEmpty() }
+        if (signedIn) SyncWorker.schedule(context, if (api.session.push > 0) 24 * 60 else if (often) 15 else 240)
+    }
+
+    private var asked = false
+
+    /** After signing in, and then once a week, in case one side has lost the address. */
+    private suspend fun askForPushes() {
+        if (asked || System.currentTimeMillis() - api.session.push < WEEK || !Push.available(context)) return
+        asked = true
+        try {
+            val status = api.call<PushStatus>("GET", "/api/push")
+            if (status.apps) Push.register(context, status.key)
+        } catch (_: IOException) {
+            asked = false
+        } catch (_: ApiException) { // an older server
+        }
+    }
+
+    /** Also when Google has changed the address by itself. Then the app may be closed. */
+    fun subscribe(to: PushEndpoint) = scope.launch {
+        ready()
+        val keys = to.pubKeySet ?: return@launch
+        if (!signedIn) return@launch
+        try {
+            api.call<Unit>("PUT", "/api/push", obj("endpoint" to to.url, "p256dh" to keys.pubKey, "auth" to keys.auth, "reminders" to emptyList<String>(), "app" to true))
+            api.session = api.session.copy(push = System.currentTimeMillis())
+        } catch (_: IOException) {
+            asked = false
+        } catch (_: ApiException) {
+        }
+        scheduleSync()
+    }
+
+    /** A note whose reminder has changed on another device. Only its id if it was too long for a push. */
+    fun pushed(text: String) = scope.launch {
+        // Otherwise the phone may fall asleep again before the alarm is set.
+        val awake = context.getSystemService(PowerManager::class.java).newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "noteheim:push")
+        awake.acquire(20_000)
+        try {
+            ready()
+            if (!signedIn || cursor == 0L) return@launch
+            val message = runCatching { json.decodeFromString<WireMessage>(text) }.getOrNull()?.open(api.session.notes) ?: return@launch catchUp()
+            if (message.body == UNREADABLE) return@launch // from another account
+            withContext(disk) { db.save(listOf(message)) }
+            show(listOf(message))
+            ring().join()
+        } finally {
+            if (awake.isHeld) awake.release()
+        }
     }
 
     /** Rings for due reminders and sets the next alarm. Called whenever a reminder may have changed. */
@@ -284,7 +347,8 @@ object Repo {
         val texts = Channel<String>(Channel.UNLIMITED)
         val opened = AtomicBoolean()
         val ws = api.sockets.newWebSocket(
-            Request.Builder().url(api.url("/api/events?since=$cursor")).build(),
+            // It says if the plan is a different one by now.
+            Request.Builder().url(api.url("/api/events?since=$cursor&plan=${me.value?.plan}")).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) = opened.set(true)
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -378,6 +442,7 @@ object Repo {
         }
         if (following == null) online.value = false
         ring().join()
+        scheduleSync() // there may be the first reminder now
     }
 
     private fun open(messages: List<WireMessage>) = api.session.notes.let { notes -> messages.map { it.open(notes) } }
@@ -635,6 +700,8 @@ object Repo {
         atStart = false
         checkedOld = false
         SyncWorker.cancel(context)
+        Push.unregister(context)
+        asked = false
         ring()
         withContext(disk) {
             db.clear(outboxToo = true)
@@ -835,7 +902,8 @@ object Repo {
         if (local) return settle(op)
         val path = "/api/messages/${op.id}"
         if (op.kind == Kind.Delete) {
-            api.call<Unit>("DELETE", path)
+            val m = messages.value.find { it.id == op.id } ?: withContext(disk) { db.get(op.id) }
+            api.call<Unit>("DELETE", if (future(m?.remind_at) != null) "$path?wake=1" else path)
             // The tombstone arrives through the stream. Hide the message now, so it can't flash up in between.
             messages.update { all -> all.filter { it.id != op.id } }
             return
@@ -937,7 +1005,9 @@ object Repo {
             val data = notes.seal(op.id, content)
             // A new reminder is sent even if it's due already, because this phone may have been offline until now.
             val pushAt = pushAt(if (edited) future(m.remind_at) else op.remind_at)
-            val fields = arrayOf("data" to data, "seq" to m.seq, "edited" to (edited && !op.quiet), "push_at" to pushAt)
+            // Phones that are closed set their own alarm, so they have to know about the change now.
+            val wake = !edited || future(m.remind_at) != null
+            val fields = arrayOf("data" to data, "seq" to m.seq, "edited" to (edited && !op.quiet), "push_at" to pushAt, "wake" to wake)
             val copy = Lists.copy(m, content.body)
             val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", if (copy == null) obj(*fields) else obj(*fields, "copy" to copy))
             now.linked?.let(Lists::changed)

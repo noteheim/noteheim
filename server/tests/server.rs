@@ -627,10 +627,10 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     assert_eq!(me.call("GET", "/api/shares", Value::Null).1, json!([]));
     assert_eq!(me.list("")[0]["id"], json!(other));
 
-    // The database of version 0.2.0 gets the new table.
+    // The database of version 0.2.0 gets the new tables and column.
     server.child.kill().unwrap();
     server.child.wait().unwrap();
-    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch("DROP TABLE note_copy; DROP TABLE ballot; DROP TABLE poll_option; DROP TABLE poll; PRAGMA user_version = 6").unwrap();
+    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch("DROP TABLE note_copy; DROP TABLE ballot; DROP TABLE poll_option; DROP TABLE poll; ALTER TABLE session DROP COLUMN push_app; PRAGMA user_version = 6").unwrap();
     server.child = Server::spawn(&server.dir, server.port, &server.env);
     let kept = text(&me.call("PUT", &format!("/api/messages/{other}/list/read"), json!({ "data": "x", "seq": 2 })).1["read"]);
 
@@ -638,7 +638,7 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     server.child.kill().unwrap();
     server.child.wait().unwrap();
     let v7 = include_str!("../src/v7.sql");
-    let back = "INSERT INTO list_share SELECT message_n, data, version, seq, read_token, read_at, write_token, write_at FROM note_copy; DROP TABLE note_copy; PRAGMA user_version = 8";
+    let back = "INSERT INTO list_share SELECT message_n, data, version, seq, read_token, read_at, write_token, write_at FROM note_copy; DROP TABLE note_copy; ALTER TABLE session DROP COLUMN push_app; PRAGMA user_version = 8";
     rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch(&format!("{v7}{back}")).unwrap();
     server.child = Server::spawn(&server.dir, server.port, &server.env);
     assert_eq!(guest("GET", &kept, Value::Null).1, json!({ "data": "x", "version": 1, "write": false }));
@@ -1218,4 +1218,41 @@ fn asks_nobody_when_updates_are_off() {
         assert!(releases.asked.lock().unwrap().is_empty());
         assert!(!server.dir.join("update").exists());
     }
+}
+
+/// Our app rings by itself, so it gets a changed reminder right away and the server never needs the time.
+#[test]
+fn closed_apps_get_changed_reminders_right_away() {
+    use base64ct::{Base64UrlUnpadded as Base64Url, Encoding};
+    use ring::{agreement, rand::SystemRandom};
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let phone = server.client("/api/login", "me");
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let origin = format!("http://127.0.0.1:{}", listener.local_addr().unwrap().port());
+    let key = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &SystemRandom::new()).unwrap();
+    let public = Base64Url::encode_string(key.compute_public_key().unwrap().as_ref());
+    for (c, name) in [(&me, "mine"), (&phone, "phone")] {
+        assert_eq!(c.call("GET", "/api/push", Value::Null).1["apps"], true);
+        let s = json!({ "endpoint": format!("{origin}/{name}"), "p256dh": public, "auth": Base64Url::encode_string(&[7; 16]), "reminders": [], "app": true });
+        assert_eq!(c.call("PUT", "/api/push", s).0, 204);
+    }
+    assert_eq!(me.call("GET", "/api/push", Value::Null).1["on"], false);
+
+    let path = format!("/api/messages/{}", me.send("milk"));
+    let seq = me.list("")[0]["seq"].clone();
+    let m = me.call("PATCH", &path, json!({ "data": "no reminder", "seq": seq })).1;
+    // Only the other device gets it, and only when the reminder has changed.
+    for (method, path, body) in [
+        ("PATCH", path.clone(), json!({ "data": "milk at 5", "seq": m["seq"], "wake": true })),
+        ("DELETE", format!("{path}?wake=1"), Value::Null),
+    ] {
+        assert!(me.call(method, &path, body).0 < 300);
+        let (head, body) = push_service(&listener, "201 Created");
+        assert!(head.starts_with("post /phone ") && head.contains("ttl: 2419200"), "{head}");
+        assert_eq!(body.len(), 86 + 2821 + 16);
+    }
+    listener.set_nonblocking(true).unwrap();
+    sleep(Duration::from_millis(200));
+    assert!(listener.accept().is_err());
 }

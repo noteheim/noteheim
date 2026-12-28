@@ -174,8 +174,8 @@ val NOBODY = Me(0, "")
     val poll: PollView? = null,
 )
 
-/** Whether a browser of this account is woken up by the server, which needs the times of reminders for it. */
-@Serializable data class PushStatus(val on: Boolean = false)
+/** `on`: a browser of this account is woken up by the server, which needs the times of reminders for it. */
+@Serializable data class PushStatus(val on: Boolean = false, val key: String = "", /** It can send them to [Push] too. */ val apps: Boolean = false)
 
 @Serializable data class Received(val received: Long)
 

@@ -1,6 +1,6 @@
 <script lang="ts">
   import { key as current, setKey, type SignedIn } from "../lib/account";
-  import { api, isDesktop } from "../lib/api";
+  import { api, isDesktop, server } from "../lib/api";
   import { checkForUpdate } from "../lib/platform";
   import "../lib/linked";
   import { resumeLive } from "../lib/live.svelte";
@@ -25,8 +25,11 @@
     void resumeLive();
     void transcribeAll();
     if (store.local) return;
-    // Renews the cookie and picks up a changed name. Not needed to show anything.
-    void api<Me>("GET", "/api/me").then((me) => (store.me = me), () => {});
+    // Renews the cookie and picks up a changed name. Not needed to show anything. In the cloud every request counts, so
+    // there it's once a day. A name can't change there, and the plan comes with the live changes.
+    const today = `${store.me.id} ${new Date().toDateString()}`;
+    if (server.cloud && localStorage.getItem("renewed") === today) return;
+    void api<Me>("GET", "/api/me").then((me) => ((store.me = me), localStorage.setItem("renewed", today)), () => {});
   }
   void boot();
   if (isDesktop) {

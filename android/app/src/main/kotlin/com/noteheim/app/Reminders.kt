@@ -23,7 +23,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 const val REMINDER = "com.noteheim.app.REMINDER"
-private const val WEEK = 7 * 24 * 3600_000L
+const val WEEK = 7 * 24 * 3600_000L
 
 /** The notes to ring for now, and the time of the next one. `rung` gives the time a note has rung for already. */
 fun due(notes: List<Message>, now: Long, since: Long, rung: (String) -> Long?): Pair<List<Message>, Long?> {
@@ -72,10 +72,12 @@ private fun show(context: Context, manager: NotificationManager, m: Message) {
     // The same rule as in web/src/lib/reminders.ts.
     val text = m.preview?.title?.ifEmpty { null } ?: readable(m.body).ifEmpty { m.files.joinToString { it.name } }
     val notification = NotificationCompat.Builder(context, "reminders")
-        .setSmallIcon(R.drawable.bell)
-        .setContentTitle("Reminder")
+        .setSmallIcon(R.drawable.mark)
+        .setColor(context.getColor(R.color.marigold))
+        // Android adds the name of the app by itself when the notification is expanded, and before 12 always.
+        .setContentTitle(if (Build.VERSION.SDK_INT < 31) "Reminder" else "Reminder • Noteheim")
         .setContentText(text.take(300))
-        .setStyle(NotificationCompat.BigTextStyle().bigText(text.take(300)))
+        .setStyle(NotificationCompat.BigTextStyle().setBigContentTitle("Reminder").bigText(text.take(300)))
         .setCategory(NotificationCompat.CATEGORY_REMINDER)
         .setPriority(NotificationCompat.PRIORITY_HIGH)
         .setAutoCancel(true)
@@ -99,7 +101,7 @@ class ReminderReceiver : BroadcastReceiver() {
     }
 }
 
-/** Finds out about reminders that were set on other devices while the app is closed. */
+/** Finds out about reminders that were set on other devices while the app is closed, if [Push] didn't bring them. */
 class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result = withContext(Dispatchers.Main) {
         Repo.catchUp()
@@ -107,11 +109,11 @@ class SyncWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
     }
 
     companion object {
-        /** As often as Android allows. */
-        fun schedule(context: Context) {
+        fun schedule(context: Context, minutes: Long) {
             val connected = Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
-            val work = PeriodicWorkRequestBuilder<SyncWorker>(15, TimeUnit.MINUTES).setConstraints(connected).build()
-            WorkManager.getInstance(context).enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.KEEP, work)
+            val work = PeriodicWorkRequestBuilder<SyncWorker>(minutes, TimeUnit.MINUTES).setConstraints(connected).build()
+            // UPDATE keeps the time of the last run, KEEP would keep the old interval too.
+            WorkManager.getInstance(context).enqueueUniquePeriodicWork("sync", ExistingPeriodicWorkPolicy.UPDATE, work)
         }
 
         fun cancel(context: Context) = WorkManager.getInstance(context).cancelUniqueWork("sync")

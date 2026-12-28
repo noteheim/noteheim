@@ -1,5 +1,5 @@
 import { rgbaToThumbHash, thumbHashToDataURL } from "thumbhash";
-import { ApiError, fileUrl, headers, thumbUrl, toError, uuid } from "./api";
+import { ApiError, fileUrl, thumbUrl, toError, uuid } from "./api";
 import { newKey, openFile, openThumb } from "./crypto";
 import { getUpload } from "./db";
 import { store } from "./store.svelte";
@@ -103,7 +103,7 @@ async function draw(source: CanvasImageSource, w: number, h: number, info: FileI
 }
 
 async function download(url: string) {
-  const res = await fetch(url, { headers: headers() });
+  const res = await fetch(url);
   if (!res.ok) throw await toError(res);
   return res;
 }

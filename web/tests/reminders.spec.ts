@@ -24,6 +24,32 @@ async function remind(p: Page, at: number, item = "Remind me") {
   await p.getByRole("dialog").getByRole("button", { name: "Save" }).click();
 }
 
+test("the server hears when a reminder changes, to tell closed phones", async ({ server, browser }) => {
+  const page = await server.device(browser);
+  const wakes: unknown[] = [];
+  page.on("request", (r) => {
+    if (r.method() === "PATCH") wakes.push(r.postDataJSON().wake);
+    if (r.method() === "DELETE") wakes.push(new URL(r.url()).search);
+  });
+  const edit = async (text: string) => {
+    await menu(page, "Edit");
+    await page.getByLabel("Note", { exact: true }).fill(text);
+    await page.keyboard.press("Enter");
+  };
+  await write(page, "milk");
+  await edit("oat milk");
+  await expect.poll(() => wakes).toEqual([false]);
+  await remind(page, Date.now() + HOUR);
+  await expect.poll(() => wakes).toEqual([false, true]);
+  await expect(bell(page)).toHaveCount(1);
+  await edit("oat milk, eggs"); // a closed phone should say this
+  await expect.poll(() => wakes).toEqual([false, true, true]);
+  await expect(saved(page)).toHaveCount(1);
+  await menu(page, "Delete");
+  await page.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect.poll(() => wakes).toEqual([false, true, true, "?wake=1"]);
+});
+
 test("a reminder set on one device rings on the other one", async ({ server, browser }) => {
   const [pc, phone] = [await server.device(browser), await (await browser.newContext()).newPage()];
   await phone.clock.install();
