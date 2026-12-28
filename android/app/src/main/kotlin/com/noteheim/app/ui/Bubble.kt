@@ -143,7 +143,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                 visuals.size > 1 -> Modifier.width(minOf(limit, 400.dp))
                 place -> Modifier.width(minOf(limit, 320.dp))
                 visuals.size == 1 -> Modifier.width(pictureWidth(visuals[0], limit))
-                else -> Modifier.widthIn(if (list == null) 0.dp else minOf(limit, 260.dp), limit)
+                else -> Modifier.widthIn(max = limit)
             }
             Box(
                 Modifier.then(width).clip(noteShape)
@@ -155,7 +155,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                     if (place) PlaceCard(m, selecting, actions.tap) { actions.press(null) }
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
-                        Column((if (visuals.isEmpty() && !place) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
+                        Column((if (visuals.isEmpty() && !place) Modifier.widthIn(min = if (list == null) 0.dp else minOf(limit, 260.dp)).width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
                             val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
                             val working = Speech.working[m.id]
                             // A sound with nothing under it has the time of the note on its own last line.
