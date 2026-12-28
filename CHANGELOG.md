@@ -13,6 +13,7 @@
 - a player for all audio files, with a waveform you can seek in and a speed of 1.5× or 2×. Files from older versions get their waveform when you play them for the first time
 - transcripts of memos, made on your device. Turn them on in Settings and choose languages, about 40 MB is downloaded for the first one. "Transcribe" in the menu does it with any audio file
 - locations - send where you are, or share it live for 15 minutes, 1 hour or 8 hours (up to 1 hour in the free plan of Noteheim Cloud). A live location is encrypted, and leaves your device only while somebody looks at it
+- the pin can be put anywhere before you send it: drag the map, tap it or use the arrow keys, and zoom in or out. A live location always shares where you really are
 - public links to locations, also live ones. Your own server has to be updated first
 - maps come from OpenFreeMap and have the colors of Noteheim, also dark ones. To load them only after a tap, turn off "Show maps right away" in Settings
 

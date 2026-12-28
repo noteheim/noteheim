@@ -1,7 +1,7 @@
 import { expect, type Browser, type Page } from "@playwright/test";
 import { shareKey } from "../src/lib/crypto";
 import { distance, formatPlace, mapsLink, moved, parsePlace, readable, written } from "../src/lib/geo";
-import { read } from "../src/lib/map";
+import { read, shift } from "../src/lib/map";
 import type { Op } from "../src/lib/types";
 import { CLOUD, type Server, test } from "./server";
 
@@ -52,6 +52,20 @@ test("a tile of the map is read, and a broken one can't hang it", ({ browserName
       } catch {}
     }
   expect(() => read(new Uint8Array([0xff]))).toThrow();
+});
+
+/** The same cases are in the Android tests. */
+test("the pin is moved by pixels", ({ browserName }) => {
+  test.skip(browserName !== "chromium", "runs without a browser, once is enough");
+  const at = { lat: 48.14861, lon: 17.1077 };
+  const near = shift(at, 100, 50, 13);
+  expect(near.lon).toBeCloseTo(17.11199, 5);
+  expect(near.lat).toBeCloseTo(48.14718, 5);
+  const back = shift(near, -100, -50, 13);
+  expect(back.lat).toBeCloseTo(at.lat, 9);
+  expect(back.lon).toBeCloseTo(at.lon, 9);
+  expect(shift({ lat: 0, lon: 179.9 }, 1024, 0, 2).lon).toBeCloseTo(-90.1, 9); // over the date line
+  expect(shift(at, 0, -99_999, 0).lat).toBe(85);
 });
 
 /** Every device is at the same place, and there is no real map. */
@@ -110,6 +124,55 @@ test("a location is sent, shown on other devices and never readable on the serve
   await expect(b.locator(".results li")).toHaveCount(1);
   const seen = (CLOUD ? "" : server.disk().toString("latin1")) + requests.join("\n");
   for (const s of ["48.148", "17.107", "geo:"]) expect(seen).not.toContain(s);
+});
+
+test("the pin can be put somewhere else", async ({ server, browser }) => {
+  const a = await device(server, browser);
+  const map = a.getByRole("application");
+  const place = async () => {
+    const href = await bubbles(a).last().getByRole("link", { name: "Open in maps" }).last().getAttribute("href");
+    const [, lat, lon] = /(-?\d+\.\d+),(-?\d+\.\d+)/.exec(decodeURIComponent(href!))!;
+    return { lat: +lat, lon: +lon };
+  };
+  const open = async () => {
+    await a.getByRole("button", { name: "Add", exact: true }).click();
+    await a.getByRole("menuitem", { name: "Location" }).click();
+    await expect(a.getByText("Accurate to about 8 m")).toBeVisible();
+  };
+  await open();
+  const box = (await map.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  await a.mouse.move(x, y);
+  await a.mouse.down();
+  await a.mouse.move(x - 60, y - 30);
+  await a.mouse.move(x - 100, y - 50);
+  await a.mouse.up();
+  await expect(a.getByText("You moved the pin")).toBeVisible();
+  // The device moves too, and the pin stays.
+  await a.context().setGeolocation({ latitude: 50, longitude: 20, accuracy: 8 });
+  await a.getByRole("button", { name: "Send this location" }).click();
+  await expect(saved(a)).toHaveCount(1);
+  expect((await place()).lon).toBeCloseTo(17.11199, 4);
+  expect((await place()).lat).toBeCloseTo(48.14718, 4);
+  await expect(bubbles(a)).not.toContainText("Accurate");
+
+  // Far away, with the wheel, a click and the keyboard. Then back, and the live location was never the pin.
+  await open();
+  await a.mouse.move(x, y);
+  for (let i = 0; i < 10; i++) await a.mouse.wheel(0, 200);
+  await a.mouse.click(x + 100, y);
+  await map.press("ArrowLeft");
+  await a.getByRole("button", { name: "Send this location" }).click();
+  await expect(bubbles(a)).toHaveCount(2);
+  expect((await place()).lon).toBeGreaterThan(20.5);
+  await open();
+  await map.press("ArrowUp");
+  await a.getByRole("button", { name: "Put it back" }).click();
+  await expect(a.getByText("Accurate to about 8 m")).toBeVisible();
+  await map.press("ArrowUp");
+  await a.getByRole("button", { name: "15 min" }).click();
+  await expect(bubbles(a)).toHaveCount(3);
+  expect(await place()).toEqual({ lat: 50, lon: 20 });
 });
 
 test("a live location leaves the device only while somebody looks", async ({ server, browser }) => {

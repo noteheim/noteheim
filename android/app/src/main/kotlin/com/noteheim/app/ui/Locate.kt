@@ -16,6 +16,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -61,6 +62,9 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
     val c = LocalPalette.current
     val context = LocalContext.current
     var place by remember { mutableStateOf<Place?>(null) }
+    /** Where the pin was put instead. */
+    var chosen by remember { mutableStateOf<Place?>(null) }
+    var zoom by remember { mutableStateOf<Int?>(null) }
     var may by remember { mutableStateOf(allowed(context)) }
     var on by remember { mutableStateOf(true) }
     var answered by rememberSaveable { mutableStateOf(false) }
@@ -91,6 +95,13 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
         sent()
         close()
     }
+    fun move(right: Float, down: Float, closer: Int) {
+        val from = chosen ?: place ?: return
+        val z = zoom ?: zoom(from)
+        // Only a look from closer or further is not a move.
+        if (right != 0f || down != 0f) chosen = shift(from, right, down, z)
+        zoom = (z + closer).coerceIn(0, CLOSEST)
+    }
     // Without the permission it still works, only the notification with the button to stop it is missing.
     val notify = rememberLauncherForActivityResult(RequestPermission()) { begin() }
     fun live(m: Int) {
@@ -112,12 +123,23 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
                     late -> "Your location can't be found. It works better near a window or outside."
                     else -> null
                 }
-                if (p != null) PlaceMap(p, Modifier)
-                else Box(Modifier.fillMaxWidth().height(180.dp).background(c.field).padding(horizontal = 20.dp), Alignment.Center) {
+                if (p != null) (chosen ?: p).let { pin ->
+                    PlaceMap(pin, Modifier, zoom ?: zoom(pin), ::move)
+                }
+                else Box(Modifier.fillMaxWidth().height(240.dp).background(c.field).padding(horizontal = 20.dp), Alignment.Center) {
                     if (problem == null) Late(300) { Quiet("Finding your location…") }
                     else Text(problem, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, c.quiet, fontSize = 15.sp, textAlign = TextAlign.Center)
                 }
-                if (p?.acc != null) Box(inside) { Quiet("Accurate to about ${metres(p.acc)}") }
+                // Always as high, otherwise the map would move away from the finger.
+                if (p != null) Row(inside.fillMaxWidth().heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                    if (chosen != null) {
+                        Quiet("You moved the pin")
+                        TextButton({ chosen = null; zoom = null }) { Text("Put it back", color = c.link, fontSize = 15.sp) }
+                    } else {
+                        if (p.acc != null) Quiet("Accurate to about ${metres(p.acc)}")
+                        Quiet("Drag to adjust")
+                    }
+                }
                 Column(inside, Arrangement.spacedBy(12.dp)) {
                     Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) {
                         if (!may && answered && p == null) Primary("Open settings") {
@@ -125,7 +147,7 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
                         } else if (!on && p == null) Primary("Turn on location") {
                             runCatching { context.startActivity(Intent(Settings.ACTION_LOCATION_SOURCE_SETTINGS)) }
                         } else Primary("Send this location", p == null) {
-                            Repo.send(formatPlace(p!!))
+                            Repo.send(formatPlace(chosen ?: p!!))
                             sent()
                             close()
                         }
@@ -135,7 +157,7 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
                         for ((m, label) in listOf(15 to "15 min", 60 to "1 hour", 480 to "8 hours")) Box(Modifier.weight(1f)) { Secondary(label, p == null, Modifier.fillMaxWidth()) { live(m) } }
                     }
                     Text(
-                        (if (Repo.local) "It is updated as you move" else "Your other devices see where you are, and so does anyone you give a public link to") + ". It goes on with the screen off.",
+                        (if (Repo.local) "It is updated as you move" else "Your other devices see where you are, and so does anyone you give a public link to") + ". It goes on with the screen off. It shares where you really are, not the pin.",
                         color = c.quiet, fontSize = 13.sp, lineHeight = 18.sp,
                     )
                 }

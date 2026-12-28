@@ -12,6 +12,11 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.calculateCentroidSize
+import androidx.compose.foundation.gestures.calculatePan
+import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -19,10 +24,12 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -33,8 +40,10 @@ import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clipToBounds
@@ -47,14 +56,21 @@ import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.luminance
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.graphics.vector.PathParser
+import androidx.compose.ui.input.pointer.PointerInputScope
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -85,10 +101,13 @@ import java.util.Date
 import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.asinh
+import kotlin.math.atan
 import kotlin.math.cos
 import kotlin.math.floor
 import kotlin.math.log2
 import kotlin.math.pow
+import kotlin.math.sign
+import kotlin.math.sinh
 import kotlin.math.tan
 
 /** Whether maps are loaded without a tap on this phone. */
@@ -116,12 +135,22 @@ data class Tile(val z: Int, val x: Int, val y: Int, val left: Float, val top: Fl
 /** Close enough to see the streets, and far enough to see all of where it can be. */
 fun zoom(p: Place) = floor(log2(GROUND * cos(p.lat * PI / 180) * 70 / maxOf(1.0, p.acc ?: 0.0))).toInt().coerceIn(0, 13)
 
-fun tiles(p: Place, width: Float, height: Float): List<Tile> {
-    val z = zoom(p)
+/** The closest there are tiles for. */
+const val CLOSEST = 14
+
+/** Where a place is on the map of the whole world (Web Mercator), from 0 to 1. It ends at 85 degrees. */
+private fun project(p: Place) = (p.lon + 180) / 360 to (1 - asinh(tan(p.lat.coerceIn(-85.0, 85.0) * PI / 180)) / PI) / 2
+
+/** The place that many dp to the right and down. */
+fun shift(p: Place, right: Float, down: Float, z: Int): Place {
+    val (x, y) = project(p)
+    val size = Tiles.SIZE.toDouble() * (1 shl z)
+    return Place((atan(sinh(PI * (1 - 2 * (y + down / size)))) * 180 / PI).coerceIn(-85.0, 85.0), (x + right / size).mod(1.0) * 360 - 180)
+}
+
+fun tiles(p: Place, width: Float, height: Float, z: Int = zoom(p)): List<Tile> {
     val n = 1 shl z
-    // Web Mercator ends at 85 degrees.
-    val y = (1 - asinh(tan(p.lat.coerceIn(-85.0, 85.0) * PI / 180)) / PI) / 2 * n
-    val x = (p.lon + 180) / 360 * n
+    val (x, y) = project(p).let { (x, y) -> x * n to y * n }
     val (w, h) = width / 2.0 / Tiles.SIZE to height / 2.0 / Tiles.SIZE
     return (floor(x - w).toInt()..floor(x + w).toInt()).flatMap { i ->
         (maxOf(0, floor(y - h).toInt())..minOf(n - 1, floor(y + h).toInt())).map { j -> Tile(z, i.mod(n), j, ((i - x) * Tiles.SIZE).toFloat(), ((j - y) * Tiles.SIZE).toFloat()) }
@@ -152,15 +181,48 @@ private fun town(context: Context, p: Place, width: Int, height: Int) = context.
     all.decodeRegion(Rect(x, y, x + width, y + height), null).asImageBitmap().also { all.recycle() }
 }
 
-/** A map of what is around a place. [press] is what a touch does, once the map is there. */
+private class Picture(val image: ImageBitmap, val of: Place, val zoom: Int)
+
+/** [move] by dp to the right and down, and closer by whole levels. A tap puts what is there in the middle. */
+private suspend fun PointerInputScope.moves(move: (Float, Float, Int) -> Unit) = awaitEachGesture {
+    val start = awaitFirstDown().position
+    var dragged = false
+    var far = Offset.Zero
+    /** How much closer the fingers want it than the zoom is, in levels. */
+    var rest = 0f
+    while (true) {
+        val e = awaitPointerEvent()
+        if (e.changes.any { it.isConsumed }) return@awaitEachGesture
+        if (e.changes.none { it.pressed }) break
+        val by = e.calculatePan()
+        far += by
+        if (!dragged && e.changes.size < 2 && far.getDistance() < viewConfiguration.touchSlop) continue
+        // What it took to notice the drag is not lost.
+        val all = if (dragged) by else far
+        dragged = true
+        if (e.calculateCentroidSize(false) > 0) rest += log2(e.calculateZoom())
+        // A bit more than a half, so that it doesn't jump there and back.
+        val closer = if (abs(rest) >= .6f) sign(rest) else 0f
+        rest -= closer
+        move(-all.x / density, -all.y / density, closer.toInt())
+        e.changes.forEach { if (it.positionChanged()) it.consume() }
+    }
+    if (!dragged) move((start.x - size.width / 2) / density, (start.y - size.height / 2) / density, 0)
+}
+
+/**
+ * A map of what is around a place. [press] is what a touch does, once the map is there.
+ * With [move] the pin can be put elsewhere: it stays in the middle, and the map moves under it. It gets how many dp to the right
+ * and down, and how many levels closer. It has to read its own state, because it can be called more than once in a frame.
+ */
 @Composable
-fun PlaceMap(p: Place, press: Modifier) {
+fun PlaceMap(p: Place, press: Modifier, zoom: Int = zoom(p), move: ((Float, Float, Int) -> Unit)? = null) {
     val c = LocalPalette.current
     val context = LocalContext.current
     val uri = LocalUriHandler.current
     val dark = c.bar.luminance() < .5f
     var wanted by rememberSaveable { mutableStateOf(false) }
-    BoxWithConstraints(Modifier.fillMaxWidth().height(180.dp).clipToBounds().background(if (dark) Color(0xFF23292C) else Color(0xFFEFEBE2))) {
+    BoxWithConstraints(Modifier.fillMaxWidth().height(if (move == null) 180.dp else 240.dp).clipToBounds().background(if (dark) Color(0xFF23292C) else Color(0xFFEFEBE2))) {
         if (!Maps.always && !wanted) {
             // Two of its pixels for every dp. It stays the same while a live location moves.
             val (width, height) = (maxWidth.value * 2).toInt() to (maxHeight.value * 2).toInt()
@@ -175,24 +237,52 @@ fun PlaceMap(p: Place, press: Modifier) {
             return@BoxWithConstraints
         }
         val (width, height) = maxWidth to maxHeight
-        Box(Modifier.fillMaxSize().then(press).semantics { contentDescription = "Map" }) {
+        val at by rememberUpdatedState(p to zoom)
+        val touch = if (move == null) press else Modifier.pointerInput(Unit) { moves(move) }
+        Box(
+            Modifier.fillMaxSize().then(touch).semantics {
+                contentDescription = "Map"
+                if (move != null) customActions = listOf("up" to (0f to -20f), "down" to (0f to 20f), "left" to (-20f to 0f), "right" to (20f to 0f)).map { (name, by) ->
+                    CustomAccessibilityAction("Move the pin $name") { move(by.first, by.second, 0); true }
+                }
+            },
+        ) {
             val loaded = remember { mutableMapOf<Triple<Int, Int, Int>, Map<String, List<Tiles.Shape>>>() }
             val density = LocalDensity.current.density
-            // While a live location moves, the last picture stays until there is a new one.
-            val picture by produceState<ImageBitmap?>(null, p, width, dark) {
-                value = withContext(Dispatchers.IO) {
-                    val found = tiles(p, width.value, height.value).mapNotNull { t ->
-                        val key = Triple(t.z, t.x, t.y)
-                        val layers = loaded[key] ?: Tiles.load(context, t.z, t.x, t.y)?.also { loaded[key] = it }
-                        layers?.let { Tiles.Placed(it, t.left + width.value / 2, t.top + height.value / 2) }
-                    }
-                    if (found.isEmpty()) null else Tiles.draw(found, width.value, height.value, density, 2f.pow((zoom(p) - 13) * .6f), dark).asImageBitmap()
-                } ?: value
+            // The last picture is moved and scaled to its place until there is a new one.
+            var picture by remember { mutableStateOf<Picture?>(null) }
+            // Larger than what is seen, so that there is something at the edges while a finger moves it.
+            val (wide, high) = if (move == null) width to height else width * 1.5f to height * 1.5f
+            LaunchedEffect(wide, dark) {
+                // Not started again for every move, otherwise there would be no picture until the finger stops.
+                snapshotFlow { at }.collect { (p, zoom) ->
+                    withContext(Dispatchers.IO) {
+                        val found = tiles(p, wide.value, high.value, zoom).mapNotNull { t ->
+                            val key = Triple(t.z, t.x, t.y)
+                            val layers = loaded[key] ?: Tiles.load(context, t.z, t.x, t.y)?.also { loaded[key] = it }
+                            layers?.let { Tiles.Placed(it, t.left + wide.value / 2, t.top + high.value / 2) }
+                        }
+                        if (found.isEmpty()) null else Picture(Tiles.draw(found, wide.value, high.value, density, 2f.pow((zoom - 13) * .6f), dark).asImageBitmap(), p, zoom)
+                    }?.let { picture = it }
+                }
             }
-            picture?.let { Image(it, null, Modifier.fillMaxSize()) }
+            picture?.let {
+                val (x, y) = project(p)
+                val (left, top) = project(it.of)
+                val size = Tiles.SIZE.toDouble() * (1 shl zoom)
+                Image(
+                    it.image, null,
+                    Modifier.align(Alignment.Center).requiredSize(wide, high).graphicsLayer {
+                        translationX = ((left - x) * size).toFloat() * density
+                        translationY = ((top - y) * size).toFloat() * density
+                        scaleX = 2f.pow(zoom - it.zoom)
+                        scaleY = scaleX
+                    },
+                )
+            }
             Canvas(Modifier.fillMaxSize()) {
                 val dp = 1.dp.toPx()
-                val radius = ((p.acc ?: 0.0) * (1 shl zoom(p)) / (GROUND * cos(p.lat * PI / 180))).toFloat().dp.toPx()
+                val radius = ((p.acc ?: 0.0) * (1 shl zoom) / (GROUND * cos(p.lat * PI / 180))).toFloat().dp.toPx()
                 if (radius > 12.dp.toPx()) {
                     drawCircle(Marigold.copy(alpha = .2f), radius)
                     drawCircle(Color(0x8C7D5000), radius, style = Stroke(1.5.dp.toPx()))
@@ -207,6 +297,14 @@ fun PlaceMap(p: Place, press: Modifier) {
                     drawCircle(OnMarigold, 5.5f, Offset(17f, 16f))
                 }
             }
+        }
+        if (move != null) Column(Modifier.align(Alignment.TopEnd).padding(8.dp).shadow(2.dp, RoundedCornerShape(10.dp)).background(c.bar, RoundedCornerShape(10.dp))) {
+            @Composable
+            fun Step(name: String, icon: ImageVector, by: Int) = IconButton({ move(0f, 0f, by) }, Modifier.size(44.dp), zoom + by in 0..CLOSEST) {
+                Icon(icon, name, Modifier.size(20.dp), c.ink.copy(alpha = if (zoom + by in 0..CLOSEST) 1f else .4f))
+            }
+            Step("Zoom in", Icons.plus.value, 1)
+            Step("Zoom out", Icons.minus.value, -1)
         }
         Text(
             buildAnnotatedString {

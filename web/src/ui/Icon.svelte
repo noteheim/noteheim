@@ -3,6 +3,7 @@
     // Centered by its weight and not by its edges: the wing on the right makes it look off in a circle.
     send: "M2.5 13 18.500 5l-5 16-3.500-6.500zM10 14.500 18.500 5",
     plus: "M12 5v14M5 12h14",
+    minus: "M5 12h14",
     pin: "M12 21c-4-4.500-6.500-7.500-6.500-11a6.500 6.500 0 0 1 13 0c0 3.500-2.500 6.500-6.500 11M12 12.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5",
     stop: "M7 7h10v10H7z",
     emoji: "M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M8.500 14.500a4.500 4.500 0 0 0 7 0M9 9.500v.01M15 9.500v.01",

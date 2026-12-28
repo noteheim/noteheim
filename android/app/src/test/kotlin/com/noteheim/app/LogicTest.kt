@@ -4,6 +4,7 @@ import com.noteheim.app.ui.isBigEmoji
 import com.noteheim.app.ui.matches
 import com.noteheim.app.ui.onlyLink
 import com.noteheim.app.ui.line
+import com.noteheim.app.ui.shift
 import com.noteheim.app.ui.tiles
 import com.noteheim.app.ui.trimLink
 import com.noteheim.app.ui.zoom
@@ -316,6 +317,17 @@ class LogicTest {
         assertTrue(tiles(Place(0.0, 180.0), 320f, 180f).map { it.x }.containsAll(listOf(0, 8191)))
         assertTrue(tiles(Place(90.0, 0.0), 320f, 180f).all { it.y >= 0 })
         assertEquals(0, zoom(Place(0.0, 0.0, 9_000_000.0)))
+    }
+
+    /** The same cases are in the web tests. */
+    @Test
+    fun thePinIsMovedByPixels() {
+        val at = Place(48.14861, 17.1077, 12.0)
+        val near = shift(at, 100f, 50f, 13)
+        assertEquals("geo:48.14718,17.11199", formatPlace(near))
+        assertEquals("geo:48.14861,17.10770", formatPlace(shift(near, -100f, -50f, 13)))
+        assertEquals(-90.1, shift(Place(0.0, 179.9), 1024f, 0f, 2).lon, 1e-9) // over the date line
+        assertEquals(85.0, shift(at, 0f, -99_999f, 0).lat, 0.0)
     }
 
     /** The same tile is in the web tests. */
