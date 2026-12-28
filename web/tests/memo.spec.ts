@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { gunzipSync } from "node:zlib";
 import { expect, type Browser, type Locator, type Page } from "@playwright/test";
 import { type Server, test } from "./server";
+import { Level } from "../src/lib/level";
 import { vary } from "../src/lib/wave";
 
 const bubbles = (p: Page) => p.locator("article");
@@ -191,6 +192,23 @@ test("a long sound has a waveform in every format", async ({ server, browser }) 
     const bars = await heights(bubbles(page).nth(i));
     for (const loud of [24, 25]) expect(bars[loud], name).toBeGreaterThan(11);
     for (const quiet of [2, 12, 22, 27, 38, 45]) expect(bars[quiet], name).toBeLessThan(2);
+  }
+});
+
+/** The same numbers as in LogicTest.kt. Half a second of noise, then syllables, in decibels. */
+test("speech is as loud from every microphone, and a knock or a fan changes nothing", () => {
+  const amplified = (speech: number, noise: number, knock = 0) => {
+    const level = new Level();
+    let gain = 0;
+    for (let i = 0; i < 200; i++) {
+      const db = i === 4 || i === 5 ? knock || noise : i < 10 || i % 10 > 6 ? noise : speech - (i % 3) * 3;
+      gain = 20 * Math.log10(level.next(10 ** (db / 10)));
+    }
+    return gain;
+  };
+  for (const [speech, noise, wanted] of [[-20, -60, 10], [-40, -65, 30], [-55, -80, 36], [-5, -50, -5], [-50, -50, 0]]) {
+    expect(amplified(speech, noise)).toBeCloseTo(wanted, 0);
+    expect(amplified(speech, noise, -3)).toBeCloseTo(amplified(speech, noise), 5);
   }
 });
 

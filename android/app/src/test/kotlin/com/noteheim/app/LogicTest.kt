@@ -23,6 +23,11 @@ import java.io.IOException
 import java.net.InetAddress
 import java.security.MessageDigest
 import java.util.Base64
+import kotlin.math.PI
+import kotlin.math.abs
+import kotlin.math.log10
+import kotlin.math.pow
+import kotlin.math.sin
 
 class LogicTest {
     private fun message(id: String, seq: Long, body: String = id, deleted: Boolean = false, at: Long = seq) =
@@ -841,5 +846,41 @@ class LogicTest {
         assertEquals("a.jpg", renamed("a", "image/jpeg"))
         assertTrue(transparent(Base64.getEncoder().encodeToString(byteArrayOf(0, 0, -128))))
         for (hash in listOf(null, "", "?", Base64.getEncoder().encodeToString(byteArrayOf(0, 0, 127)))) assertFalse(transparent(hash))
+    }
+
+    /** The same numbers as in memo.spec.ts of the web app. Half a second of noise, then syllables, in decibels. */
+    @Test
+    fun speechIsAsLoudFromEveryMicrophone() {
+        fun amplified(speech: Double, noise: Double, knock: Double = noise): Double {
+            val level = Level()
+            var gain = 0.0
+            for (i in 0 until 200) {
+                val db = if (i == 4 || i == 5) knock else if (i < 10 || i % 10 > 6) noise else speech - i % 3 * 3
+                gain = 20 * log10(level.next(10.0.pow(db / 10)))
+            }
+            return gain
+        }
+        for ((speech, noise, wanted) in listOf(Triple(-20.0, -60.0, 10.0), Triple(-40.0, -65.0, 30.0), Triple(-55.0, -80.0, 36.0), Triple(-5.0, -50.0, -5.0), Triple(-50.0, -50.0, 0.0))) {
+            assertEquals(wanted, amplified(speech, noise), .5)
+            assertEquals("a knock changes nothing", amplified(speech, noise), amplified(speech, noise, -3.0), 1e-5)
+        }
+    }
+
+    @Test
+    fun aRecordingIsLoudAndNeverDistorted() {
+        for (rate in listOf(48_000, 44_100)) for (volume in listOf(.006, .03, .9)) {
+            val louder = Louder(rate)
+            // Four syllables a second, with a knock before them.
+            val sound = ShortArray(louder.block * 100) {
+                val t = it.toDouble() / rate
+                val loud = if (t < .5) .0001 else volume * abs(sin(PI * 4 * t))
+                ((sin(2 * PI * 200 * t) * loud + if (t in .3.. .32) .9 * sin(2 * PI * 300 * t) else .0) * 32767).toInt().coerceIn(-32767, 32767).toShort()
+            }
+            val out = ((0 until 100).mapNotNull { louder.next(sound.copyOfRange(it * louder.block, (it + 1) * louder.block)) } + louder.end()).flatMap { it.asList() }
+            assertEquals(sound.size, out.size)
+            assertTrue(out.maxOf { abs(it.toInt()) } <= .851 * 32767)
+            val second = out.subList(rate, 2 * rate).sumOf { (it / 32768.0).pow(2) } / rate
+            assertEquals("$volume at $rate", -14.5, 10 * log10(second), 1.5)
+        }
     }
 }

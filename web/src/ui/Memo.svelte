@@ -92,7 +92,7 @@
   function onpointerdown(e: PointerEvent) {
     pressed = !mode && e.button === 0;
     if (!pressed) return;
-    from = { x: e.clientX, y: e.clientY, at: performance.now() };
+    from = { x: e.clientX, y: e.clientY, at: e.timeStamp };
     (e.currentTarget as Element).setPointerCapture(e.pointerId);
     void start("hold");
   }
@@ -113,9 +113,10 @@
     mode = "free";
     x = y = 0;
   }
-  function onpointerup() {
+  function onpointerup(e: PointerEvent) {
     if (mode !== "hold") return;
-    if (performance.now() - from.at < TAP) mode = "free";
+    // When it happened, not when a slow phone got to it.
+    if (e.timeStamp - from.at < TAP) mode = "free";
     else if (r) void finish();
     else late = true;
   }
