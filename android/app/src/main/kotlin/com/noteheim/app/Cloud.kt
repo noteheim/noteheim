@@ -41,7 +41,8 @@ data class Plans(val plans: List<Plan>, val rows: List<Row>, val notes: List<Not
     @Serializable data class Note(val title: String, val text: String)
 
     fun find(plan: String?) = plans.find { it.id == plan }
-    fun after(plan: String?) = plans.getOrNull(plans.indexOfFirst { it.id == plan } + 1)
+    /** None after the biggest one, or after one that isn't in the list. */
+    fun after(plan: String?) = plans.zipWithNext().find { it.first.id == plan }?.second
 }
 
 private var plans: Plans? = null
