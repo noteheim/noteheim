@@ -474,6 +474,7 @@ test("text and files from the share menu land in the composer", async ({ server,
   const page = await server.device(browser);
   await page.evaluate(() => navigator.serviceWorker.ready);
   await page.reload();
+  await expect(note(page)).toBeFocused(); // while it starts, it would take what is shared below
   await page.evaluate(async () => {
     const form = new FormData();
     form.set("text", "shared text");
