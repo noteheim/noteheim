@@ -1,4 +1,3 @@
-import { newKey } from "./crypto";
 import * as db from "./db";
 import { written } from "./geo";
 import type { Me, Message, Op } from "./types";
@@ -31,7 +30,15 @@ class Store {
     return this.me?.id === 0;
   }
 
-  private ops = $derived(Map.groupBy ? Map.groupBy(this.outbox, (o) => o.id) : groupBy(this.outbox));
+  private ops = $derived.by(() => {
+    const map = new Map<string, Op[]>();
+    for (const o of this.outbox) {
+      const ops = map.get(o.id);
+      if (ops) ops.push(o);
+      else map.set(o.id, [o]);
+    }
+    return map;
+  });
 
   /** Server state with this device's unsent changes on top, so the UI never waits for the network. */
   visible = $derived(this.overlay(this.messages));
@@ -55,7 +62,7 @@ class Store {
       const ops = this.ops.get(o.id)!;
       const body = ops.reduce(written, o.body);
       const remind_at = ops.findLast((x) => x.kind === "remind")?.remind_at;
-      list.push({ id: o.id, body, created_at: o.created_at, edited_at: null, deleted: false, files: o.files, remind_at });
+      list.push({ id: o.id, body, created_at: o.created_at, files: o.files, remind_at });
     }
     // Everything else in the outbox is newer than what the server has.
     return this.outbox.some((o) => o.moved) ? list.sort((a, b) => a.created_at - b.created_at) : list;
@@ -78,6 +85,10 @@ class Store {
 
   pending(id: string): Op | undefined {
     return this.ops.get(id)?.[0];
+  }
+  /** It's still in the outbox. */
+  waits(op: Op) {
+    return !!this.ops.get(op.id)?.includes(op);
   }
   /** The server has refused it, so what comes after it has to wait. */
   stuck(id: string) {
@@ -102,12 +113,6 @@ class Store {
       db.getMeta<string[]>("removed"),
     ]);
     this.removed = new Set([...(removed ?? []), ...this.removed]);
-    // Files waiting since version 0.1 have no key yet. It has to stay the same for an upload to continue.
-    for (const o of ops) {
-      if (o.files.every((f) => f.key)) continue;
-      for (const f of o.files) f.key ||= newKey();
-      void db.putOp(o);
-    }
     // Anything typed while the database was opening is already in memory. Keep it.
     const stored = new Set(ops.map((o) => o.n));
     this.outbox = [...ops, ...this.outbox.filter((o) => !stored.has(o.n) && o.n > (ops.at(-1)?.n ?? 0) && this.fresh.has(o.n))];
@@ -127,9 +132,11 @@ class Store {
     if (older.length < PAGE) this.atStart = true;
   }
 
+  /** The browser refuses storage, so this is the only place where the notes are. */
+  volatile = false;
   /** Back to the latest messages, after somebody has looked at very old ones. */
   forgetOlder() {
-    if (this.messages.length <= 10 * PAGE) return;
+    if (this.messages.length <= 10 * PAGE || this.volatile) return;
     this.messages = this.messages.slice(-PAGE);
     this.atStart = false;
   }
@@ -192,12 +199,6 @@ class Store {
     this.lists = [];
     localStorage.removeItem("snapshot");
   }
-}
-
-function groupBy(ops: Op[]) {
-  const map = new Map<string, Op[]>();
-  for (const o of ops) map.set(o.id, [...(map.get(o.id) ?? []), o]);
-  return map;
 }
 
 export const store = new Store();

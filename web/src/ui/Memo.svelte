@@ -4,7 +4,7 @@
   import { explain, Recording } from "../lib/record.svelte";
   import { bars, heights } from "../lib/wave";
   import { wrote } from "../lib/speech.svelte";
-  import { send } from "../lib/sync";
+  import { send } from "../lib/outbox";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 

@@ -1,6 +1,6 @@
 <script lang="ts">
-  import { blur, isVideo, loadFile, loadThumb, transparent } from "../lib/media";
-  import { play, save } from "../lib/platform";
+  import { loadFile, loadThumb, play, save } from "../lib/files";
+  import { blur, isVideo, transparent } from "../lib/media";
   import { store } from "../lib/store.svelte";
   import type { FileInfo } from "../lib/types";
   import { slide, ui } from "../lib/ui.svelte";

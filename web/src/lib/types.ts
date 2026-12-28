@@ -24,11 +24,11 @@ export interface Preview {
 /** A message as the server has it. */
 export interface WireMessage {
   id: string;
-  /** The encrypted `body`, `files`, `preview` and `remind_at`. Null when deleted. */
-  data: string | null;
+  /** The encrypted `body`, `files`, `preview` and `remind_at`. Missing when deleted, and in answers to whoever has just sent it. */
+  data?: string;
   created_at: number;
-  edited_at: number | null;
-  deleted: boolean;
+  edited_at?: number;
+  deleted?: true;
   seq: number;
 }
 
@@ -36,8 +36,8 @@ export interface Message {
   id: string;
   body: string;
   created_at: number;
-  edited_at: number | null;
-  deleted: boolean;
+  edited_at?: number | null;
+  deleted?: boolean;
   /** The account's change number. Absent while the message only exists on this device. */
   seq?: number;
   files: FileInfo[];
@@ -77,12 +77,12 @@ export interface Me {
   /** 0 without a server. */
   id: number;
   name: string;
-  is_admin: boolean;
-  thread_id: number;
+  /** Only on a server of your own. */
+  is_admin?: boolean;
   /** Only in the cloud. */
   plan?: PlanName;
 }
 export type PlanName = "free" | "plus" | "power";
 
 /** Whoever uses the desktop app without a server. This device has the only copy of the notes. */
-export const NOBODY: Me = { id: 0, name: "", is_admin: false, thread_id: 0 };
+export const NOBODY: Me = { id: 0, name: "" };

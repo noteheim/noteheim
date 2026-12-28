@@ -4,9 +4,10 @@
   import { isDesktop, uuid } from "../lib/api";
   import { getMessage } from "../lib/db";
   import { copy, openLink, saveText } from "../lib/platform";
-  import { addTable, fileName, formatSnippet, link, mark, mergeText, parseSnippet, prefix, toggle, type Change, type Snippet } from "../lib/snippet";
+  import { fileName, formatSnippet, mergeText, parseSnippet, toggle, type Snippet } from "../lib/snippet";
+  import { addTable, link, mark, prefix, type Change } from "../lib/typing";
   import { store } from "../lib/store.svelte";
-  import { dropDraft, editList, keepDraft, remove, send } from "../lib/sync";
+  import { dropDraft, editList, keepDraft, remove, send } from "../lib/outbox";
   import { ui } from "../lib/ui.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 

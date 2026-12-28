@@ -1,11 +1,11 @@
 import { key } from "./account";
 import { Notes, shareKey } from "./crypto";
 import * as db from "./db";
-import { formatPlace, moved, parsePlace, type Place } from "./geo";
+import { formatPlace, moved, openPosition, parsePlace, type Place } from "./geo";
 import { alone, locate } from "./platform";
-import { openPosition } from "./share";
 import { store } from "./store.svelte";
-import { amend, send, setSignalHandler, signal } from "./sync";
+import { amend, send } from "./outbox";
+import { setSignalHandler, signal } from "./sync";
 import type { Message } from "./types";
 import { ui } from "./ui.svelte";
 

@@ -8,13 +8,12 @@
   import { formatSize, formatSpace } from "../lib/media";
   import { isTouch, setUpdates, updates } from "../lib/platform";
   import { canPush, setPush } from "../lib/reminders";
-  import { revokeLink } from "../lib/linked";
+  import { listLinks, revokeLink, type Link } from "../lib/linked";
   import { parseList } from "../lib/list";
-  import { unlinkPoll } from "../lib/ownpoll";
   import { parsePoll } from "../lib/poll";
   import { parseSnippet } from "../lib/snippet";
-  import { listShares, revokeShare, type Share } from "../lib/share";
-  import { addLanguage, languages, removeLanguage, sizeOf, speech } from "../lib/speech.svelte";
+  import { speech } from "../lib/speech.svelte";
+  import { addLanguage, languages, removeLanguage, sizeOf } from "../lib/transcribe";
   import { store } from "../lib/store.svelte";
   import { stop } from "../lib/sync";
   import { ago } from "../lib/text";
@@ -33,7 +32,7 @@
   let page = $state<Page>(ui.settings === "speech" ? "speech" : "");
   let sessions = $state.raw<Session[] | null>(null);
   let users = $state.raw<User[] | null>(null);
-  let links = $state.raw<(Share & { name: string })[] | null>(null);
+  let links = $state.raw<(Link & { name: string })[] | null>(null);
   let account = $state.raw<Account | null>(null);
   let plans = $state.raw<Plans | null>(null);
   const plan = $derived(plans?.plans.find((p) => p.id === account?.plan));
@@ -77,19 +76,21 @@
       account = await getAccount();
     }
     if (page === "links") {
-      const [shares, notes] = await Promise.all([listShares(), store.all()]);
+      const [all, notes] = await Promise.all([listLinks(), store.all()]);
       const names = new Map(notes.flatMap((m) => m.files.map((f) => [f.id, f.name])));
       const bodies = new Map(notes.map((m) => [m.id, m.body]));
-      const named = (s: Share) => {
+      const named = (s: Link) => {
         const body = bodies.get(s.message_id);
-        if (s.file_id || body === undefined) return names.get(s.file_id);
+        if (s.file_id) return names.get(s.file_id);
+        if (body === undefined) return undefined;
+        if (s.kind === "place") return parsePlace(body)?.live ? "a live location" : "a location";
+        if (s.kind === "poll") return parsePoll(body)?.question ?? "a poll";
         const snippet = parseSnippet(body);
-        if (s.list && snippet) return snippet.title || "a snippet";
+        if (snippet) return snippet.title || "a snippet";
         const list = parseList(body);
-        if (s.poll) return parsePoll(body)?.question ?? "a poll";
-        return s.list ? list?.title || list?.rows[0]?.text || "a checklist" : parsePlace(body)?.live ? "a live location" : "a location";
+        return list?.title || list?.rows[0]?.text || "a checklist";
       };
-      links = shares.map((s) => ({ ...s, name: named(s) ?? "something that isn't on this device yet" }));
+      links = all.map((s) => ({ ...s, name: named(s) ?? "something that isn't on this device yet" }));
     }
   }
   const parent = (p: Page): Page => (p === "person" ? "people" : p === "leave" ? "plan" : "");
@@ -140,9 +141,9 @@
     if (!(await ui.ask(`Sign out ${s.device || "this unknown device"}?`, "Sign out"))) return;
     await run(async () => (await api("DELETE", `/api/sessions/${s.id}`), await load()));
   }
-  async function revoke(s: Share & { name: string }) {
+  async function revoke(s: Link & { name: string }) {
     if (!(await ui.ask(`Revoke the link to ${s.name.replace(/\?$/, "")}? It stops working for everyone who has it.`, "Revoke"))) return;
-    await run(async () => (await (s.poll ? unlinkPoll(s.message_id, s.poll) : s.list ? revokeLink(s.message_id, s.list) : revokeShare(s)), await load()));
+    await run(async () => (await revokeLink(s.file_id ?? s.message_id, s.write ? "write" : "read"), await load()));
   }
   async function removeUser(u: User) {
     if (!(await ui.ask(`Remove ${u.name} and delete all their notes and files?`, "Remove"))) return;
@@ -294,7 +295,7 @@
         {#if links}
           <ul>
             {#each links as s (s.token)}
-              <li><span class="shared">{s.name}<small>{s.list === "write" ? "Can change it. " : s.poll === "write" ? "Can vote. " : s.list || s.poll ? "Read-only. " : ""}Created {ago(s.created_at)}</small></span>
+              <li><span class="shared">{s.name}<small>{s.write ? (s.kind === "poll" ? "Can vote. " : "Can change it. ") : s.kind === "poll" || s.kind === "note" ? "Read-only. " : ""}Created {ago(s.created_at)}</small></span>
                 <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
             {:else}
               <li>There are no public links.</li>

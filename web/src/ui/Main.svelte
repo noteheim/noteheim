@@ -6,20 +6,24 @@
   import { copy, installUpdate, isTouch, onReminder } from "../lib/platform";
   import { parsePlace, readable } from "../lib/geo";
   import { store } from "../lib/store.svelte";
-  import { remove } from "../lib/sync";
-  import { fold, matcher, matches } from "../lib/text";
+  import { remove } from "../lib/outbox";
+  import { clock, fold, matcher, matches } from "../lib/text";
   import type { Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import Bubble from "./Bubble.svelte";
   import Composer from "./Composer.svelte";
   import Icon from "./Icon.svelte";
-  import List from "./List.svelte";
-  import NewPoll from "./NewPoll.svelte";
   import Menu from "./Menu.svelte";
   import WindowControls from "./WindowControls.svelte";
-  import Remind from "./Remind.svelte";
 
   let { signedOut }: { signedOut: () => void } = $props();
+
+  /** Loaded right after the first drawing, and again by the next tap when that failed. */
+  let dialogs = $state.raw<typeof import("./dialogs")>();
+  $effect(() => {
+    void [ui.reminding, ui.poll, ui.list];
+    if (!dialogs) void import("./dialogs").then((m) => (dialogs = m), () => {});
+  });
 
   let scroller: HTMLElement;
   let top: HTMLElement;
@@ -79,16 +83,24 @@
   async function toBottom(smooth = false) {
     jumps++;
     const far = to !== Infinity;
-    if (far) {
-      store.forgetOlder();
-      from = store.visible.at(-PART)?.created_at ?? -Infinity;
-      to = Infinity;
-      await tick();
-      look();
-    }
+    if (far) await forgetOlder();
     scroller.scrollTo({ top: 0, behavior: smooth && !far ? "smooth" : "instant" });
   }
-  const onscroll = () => (away = scroller.scrollTop < -300);
+  /** Draws only the newest ones again. */
+  async function forgetOlder() {
+    store.forgetOlder();
+    from = store.visible.at(-PART)?.created_at ?? -Infinity;
+    to = Infinity;
+    await tick();
+    look();
+  }
+  let resting = 0;
+  function onscroll() {
+    away = scroller.scrollTop < -300;
+    clearTimeout(resting);
+    // What somebody has scrolled past stays in the memory only until they are back for a moment.
+    if (!away && to === Infinity && drawn.length > 3 * PART) resting = window.setTimeout(() => !searching && scroller && to === Infinity && void forgetOlder(), 1000);
+  }
 
   /** Changes what is below without moving what somebody is reading. */
   async function hold(change = () => {}) {
@@ -205,7 +217,7 @@
   function shortDate(at: number) {
     const d = new Date(at);
     return d.toDateString() === new Date().toDateString()
-      ? d.toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })
+      ? clock.format(at)
       : d.toLocaleDateString([], { dateStyle: "short" });
   }
   /** One line that starts shortly before the match. */
@@ -428,12 +440,12 @@
 
 <Composer />
 {#if ui.menu}<Menu {...ui.menu} />{/if}
-{#if ui.reminding}<Remind message={ui.reminding} />{/if}
+{#if dialogs && ui.reminding}<dialogs.Remind message={ui.reminding} />{/if}
 {#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}
 {#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share of={ui.sharing} />{/await}{/if}
 {#if ui.locating}{#await import("./Locate.svelte") then { default: Locate }}<Locate />{/await}{/if}
-{#if ui.poll}<NewPoll />{/if}
-{#key ui.list}{#if ui.list}<List {...ui.list} />{/if}{/key}
+{#if dialogs && ui.poll}<dialogs.NewPoll />{/if}
+{#key ui.list}{#if dialogs && ui.list}<dialogs.List {...ui.list} />{/if}{/key}
 {#key ui.snippet}{#if ui.snippet}{#await import("./Snippet.svelte") then { default: Snippet }}<Snippet {...ui.snippet} />{/await}{/if}{/key}
 {#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}
 {#if ui.full}{#await import("./Full.svelte") then { default: Full }}<Full />{/await}{/if}

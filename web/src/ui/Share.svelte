@@ -2,12 +2,11 @@
   import { ApiError, server } from "../lib/api";
   import { parsePlace } from "../lib/geo";
   import { copy } from "../lib/platform";
-  import { createLink, getLinks, revokeLink, type Kind, type Links } from "../lib/linked";
+  import { createLink, getLinks, revokeLink, shareLink, type Kind, type Links, type Shareable } from "../lib/linked";
   import { parseList } from "../lib/list";
   import { ownPoll } from "../lib/ownpoll";
   import { parsePoll } from "../lib/poll";
   import { fitsLink, parseSnippet } from "../lib/snippet";
-  import { createShare, idsOf, listShares, revokeShare, shareLink, type Shareable } from "../lib/share";
   import { store } from "../lib/store.svelte";
   import type { Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
@@ -15,7 +14,7 @@
   let { of: f }: { of: Shareable } = $props();
   const place = $derived("body" in f ? parsePlace(f.body) : null);
   // svelte-ignore state_referenced_locally
-  const ids = idsOf(f);
+  const { id } = f;
 
   /** A checklist has a link to look at it and another one to change it. */
   // svelte-ignore state_referenced_locally
@@ -23,14 +22,16 @@
   /** And a poll one to vote and another one with the results. Both are free, because whoever votes gets to know Noteheim. */
   // svelte-ignore state_referenced_locally
   const asked = "body" in f && !f.files.length ? parsePoll(f.body) : null;
-  const poll = asked && ownPoll(ids.message_id, asked);
+  const poll = asked && ownPoll(id, asked);
   /** A snippet has only the first one. */
   // svelte-ignore state_referenced_locally
   const snippet = "body" in f && !f.files.length ? parseSnippet(f.body) : null;
   // svelte-ignore state_referenced_locally
   const long = !!snippet && !fitsLink((f as Message).body);
-  let copied = $state.raw<Links>();
-  const links = $derived<Pick<Links, Kind> | undefined>(poll ? (poll.known ? { read: poll.state.read!, write: poll.state.write as string | null } : undefined) : copied);
+  /** Undefined until the server says. */
+  let links = $state.raw<Links>();
+  /** Of a file or a location, null when there is none. */
+  const token = $derived(links?.read);
   const kinds: [Kind, string, string][] = poll ? [
     ["write", "Link to vote", "Anyone with it can vote, without an account."],
     ["read", "Read-only link", "Anyone with it sees the results, and every vote right away."],
@@ -39,8 +40,8 @@
     ["write", "Link that can change it", "Anyone with it can also tick, add, edit and delete items. The rest of your notes stays out of reach."],
   ];
 
-  /** Null when there is no link, undefined until the server says. */
-  let token = $state<string | null>();
+  /** A file or a location. */
+  const single = !list && !snippet && !poll;
   let busy = $state(false);
   let failed = $state("");
   const host = new URL(server.url || location.origin).host;
@@ -57,30 +58,22 @@
     busy = false;
   }
   const load = () => run(async () => {
-    if (poll) {
-      // It may have been made a moment ago.
-      for (let i = 0; i < 100 && store.pending(ids.message_id); i++) await new Promise((r) => setTimeout(r, 100));
-      if (store.pending(ids.message_id)) throw new TypeError("not sent yet");
-      await poll.load();
-    } else if (list || snippet) copied = await getLinks(ids.message_id);
-    else token = (await listShares()).find((s) => (ids.file_id ? s.file_id === ids.file_id : !s.file_id && s.message_id === ids.message_id))?.token ?? null;
+    // It may have been made a moment ago.
+    for (let i = 0; i < 100 && store.pending(id); i++) await new Promise((r) => setTimeout(r, 100));
+    if (store.pending(id)) throw new TypeError("not sent yet");
+    links = await getLinks(id);
   });
   void load();
 
   const copyLink = async (t: string) => (await copy(shareLink(f, t)), ui.say("Copied"));
   const create = (kind: Kind) => {
-    if (poll) return run(() => poll.link(kind));
-    if (kind === "write" && store.me?.plan === "free") return (dialog.close(), (ui.plans = "lists"));
+    if (kind === "write" && !poll && store.me?.plan === "free") return (dialog.close(), (ui.plans = "lists"));
     // As the server has it, because that is what the version belongs to.
-    return run(async () => (copied = await createLink(store.messages.find((m) => m.id === ids.message_id) ?? (f as Message), kind)));
+    return run(async () => (await poll?.start(), (links = await createLink(store.messages.find((m) => m.id === id) ?? f, kind))));
   };
-  async function revokeKind(kind: Kind) {
+  async function revoke(kind: Kind) {
     if (!(await ui.ask(`Revoke this link? It stops working for everyone who has it.${kind === "read" ? "" : poll ? " All votes stay." : " What they have changed stays."}`, "Revoke"))) return;
-    await run(async () => (poll ? await poll.unlink(kind) : (copied = await revokeLink(ids.message_id, kind)), ui.say("The link was revoked")));
-  }
-  async function revoke() {
-    if (!(await ui.ask("Revoke this link? It stops working for everyone who has it.", "Revoke"))) return;
-    await run(async () => (await revokeShare(ids), (token = null), ui.say("The link was revoked")));
+    await run(async () => ((links = await revokeLink(id, kind)), ui.say("The link was revoked")));
   }
 
   let dialog: HTMLDialogElement;
@@ -90,7 +83,7 @@
 <dialog aria-labelledby="share-title" {@attach show} onclose={() => (ui.sharing = null)} onpointerdown={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
   <form method="dialog">
     <h1 id="share-title">Public link{list || poll ? "s" : ""}</h1>
-    {#if list || snippet || poll}
+    {#if !single}
       <p class="name">{poll ? poll.state.question : list ? list.title || "Checklist" : snippet!.title || "Snippet"}</p>
       {#each links ? kinds : [] as [kind, title, text] (kind)}
         {const link = $derived(links![kind])}
@@ -100,7 +93,7 @@
           {#if link}
             <input class="field" readonly aria-label={title} value={shareLink(f, link)} onfocus={(e) => e.currentTarget.select()} />
             <div class="buttons">
-              <button class="secondary danger" type="button" onclick={() => revokeKind(kind)} disabled={busy}>Revoke</button>
+              <button class="secondary danger" type="button" onclick={() => revoke(kind)} disabled={busy}>Revoke</button>
               <span></span>
               <button class="primary" type="button" onclick={() => copyLink(link)}>Copy link</button>
             </div>
@@ -117,7 +110,7 @@
     {#if token}
       <input class="field" readonly aria-label="Public link" value={shareLink(f, token)} onfocus={(e) => e.currentTarget.select()} />
       <p>Anyone with this link can {place?.live ? "follow this location without signing in, until it ends or you revoke it" : `open the ${place ? "location" : "file"} without signing in, until you revoke it`}.</p>
-    {:else if token === null}
+    {:else if links}
       <p>Anyone with the link will be able to {place?.live ? "follow this location until it ends," : `open this ${place ? "location" : "file"}`} without signing in. You can revoke it at any time.</p>
       {#if !server.cloud}<p>It will lead to <span class="host">{host}</span>, so they have to be able to reach that address.</p>{/if}
     {:else if !failed}
@@ -126,13 +119,13 @@
     {/if}
     {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
     <div class="buttons">
-      {#if token}<button class="secondary danger" type="button" onclick={revoke} disabled={busy}>Revoke</button>{/if}
+      {#if single && token}<button class="secondary danger" type="button" onclick={() => revoke("read")} disabled={busy}>Revoke</button>{/if}
       <span></span>
       <button class="secondary">Close</button>
-      {#if token}
-        <button class="primary" type="button" onclick={() => copyLink(token!)}>Copy link</button>
-      {:else if token === null}
-        <button class="primary" type="button" onclick={() => run(async () => (token = await createShare(f)))} disabled={busy}>Create link</button>
+      {#if single && token}
+        <button class="primary" type="button" onclick={() => copyLink(token)}>Copy link</button>
+      {:else if single && links}
+        <button class="primary" type="button" onclick={() => create("read")} disabled={busy}>Create link</button>
       {:else if failed && !links}
         <button class="primary" type="button" onclick={load}>Try again</button>
       {/if}

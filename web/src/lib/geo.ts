@@ -1,7 +1,8 @@
 import { merge, parseList, plain } from "./list";
 import { parsePoll } from "./poll";
 import { parseSnippet, unmarked } from "./snippet";
-import type { Op } from "./types";
+import type { Notes } from "./crypto";
+import type { Message, Op } from "./types";
 
 /**
  * A location is a note that says nothing but a geo: address (RFC 5870), so that apps from before still show and keep it.
@@ -25,6 +26,16 @@ export function parsePlace(body: string): Place | null {
   return { lat: +lat, lon: +lon, acc: acc ? +acc : null, ...(live && { live: +live, at: +at }) };
 }
 
+/** Null for anything that isn't newer, so a server can't show an old place again. */
+export function openPosition(notes: Notes, data: string, before?: Place | null): Place | null {
+  try {
+    const p = parsePlace(notes.open("live", data).trim());
+    return p?.live && p.at! > (before?.at ?? 0) ? p : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Five digits are about a metre. */
 export const formatPlace = ({ lat, lon, acc, live, at }: Place) =>
   `geo:${lat.toFixed(5)},${lon.toFixed(5)}${acc === null ? "" : `;u=${Math.min(Math.ceil(acc), 99_999_999)}`}${live ? `;live=${live};at=${at}` : ""}`;
@@ -43,6 +54,9 @@ export const readable = (body: string) => {
   const list = parseList(body);
   return list ? plain(list) : body;
 };
+
+/** What a reminder says about a note. */
+export const summary = (m: Pick<Message, "body" | "files" | "preview">) => (m.preview?.title || readable(m.body) || m.files.map((f) => f.name).join(", ")).slice(0, 300);
 
 /** In metres. Good enough for the distances somebody moves in half a minute. */
 export function distance(a: Place, b: Place) {

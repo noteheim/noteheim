@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
   import type { Edits } from "../lib/edit";
-  import { blur, formatDuration, formatSize, isVideo, plain, prepare, transparent, type Prepared } from "../lib/media";
+  import { blur, formatDuration, formatSize, isVideo, transparent, type Prepared } from "../lib/media";
   import { isTouch, nativeClipboardImage, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
   import { parsePlace } from "../lib/geo";
   import { parseList } from "../lib/list";
@@ -9,7 +9,7 @@
   import { formatSnippet, isLong, isSnippet, toSnippet } from "../lib/snippet";
   import { store } from "../lib/store.svelte";
   import { wrote } from "../lib/speech.svelte";
-  import { edit, send } from "../lib/sync";
+  import { edit, send } from "../lib/outbox";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
   import Memo from "./Memo.svelte";
@@ -31,6 +31,8 @@
   /** Where the menu of the plus is open. */
   let adding = $state.raw<{ x: number; y: number } | null>(null);
   let input: HTMLTextAreaElement;
+  /** Is there when something is staged. */
+  let tools: typeof import("../lib/prepare");
   let chooser: HTMLInputElement;
   let draft = "";
 
@@ -85,7 +87,8 @@
   }
 
   async function stage(original: File, source: File, edits?: Edits, clear?: boolean): Promise<Staged> {
-    const p = await prepare(source);
+    tools = await import("../lib/prepare");
+    const p = await tools.prepare(source);
     return { p, url: p.info.width && !(isVideo(p.info) && !p.thumb) ? URL.createObjectURL(p.thumb ?? p.file) : "", original, source, edits, clear: clear ?? transparent(p.info.thumbhash) };
   }
 
@@ -122,7 +125,7 @@
     if (!ready) return;
     // Ten to an album, like a contact sheet. The text belongs to the first.
     const groups = [];
-    for (let i = 0; i < staged.length; i += 10) groups.push(staged.slice(i, i + 10).map((s) => (compress || !s.p.kind ? s.p : plain(s.source))));
+    for (let i = 0; i < staged.length; i += 10) groups.push(staged.slice(i, i + 10).map((s) => (compress || !s.p.kind ? s.p : tools.plain(s.source))));
     if (groups.length) groups.forEach((g, i) => wrote(send(i ? "" : body, g), g));
     else send(body);
     staged.forEach((s) => URL.revokeObjectURL(s.url));

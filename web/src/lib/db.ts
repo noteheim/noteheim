@@ -1,4 +1,5 @@
 import type { Message, Op } from "./types";
+import { ui } from "./ui.svelte";
 
 /**
  * This device's copy of everything, in IndexedDB. If the browser refuses storage (some private modes),
@@ -6,16 +7,28 @@ import type { Message, Op } from "./types";
  */
 const opened: Promise<IDBDatabase | null> = new Promise((resolve) => {
   try {
-    const req = indexedDB.open("noteheim", 1);
-    req.onupgradeneeded = () => {
+    const req = indexedDB.open("noteheim", 2);
+    req.onupgradeneeded = ({ oldVersion }) => {
       const db = req.result;
-      db.createObjectStore("messages", { keyPath: "id" }).createIndex("created_at", "created_at");
-      db.createObjectStore("outbox", { keyPath: "n" });
-      db.createObjectStore("uploads"); // file id -> { file, thumb }
-      db.createObjectStore("meta");
+      if (!oldVersion) {
+        db.createObjectStore("messages", { keyPath: "id" }).createIndex("created_at", "created_at");
+        db.createObjectStore("outbox", { keyPath: "n" });
+        db.createObjectStore("uploads"); // file id -> { file, thumb }
+        db.createObjectStore("meta");
+      }
+      // Since 0.3. Only the few notes that have such a value are in these.
+      const messages = req.transaction!.objectStore("messages");
+      messages.createIndex("remind_at", "remind_at");
+      messages.createIndex("title", "preview.title");
     };
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = req.onblocked = () => resolve(null);
+    req.onsuccess = () => {
+      // Another tab has a newer version of the app and waits for this one.
+      req.result.onversionchange = () => (req.result.close(), location.reload());
+      resolve(req.result);
+    };
+    req.onerror = () => resolve(null);
+    // Tabs with version 0.2 don't close it by themselves. Nothing is lost meanwhile, it only isn't sent yet.
+    req.onblocked = () => ui.say("Close the other tabs of Noteheim to finish the update", 60_000);
   } catch {
     resolve(null);
   }
@@ -70,6 +83,10 @@ export async function messagesBefore(before: number, limit: number, until = befo
 }
 
 export const getMessage = (id: string) => tx<Message>(["messages"], "readonly", (t) => t.objectStore("messages").get(id));
+/** Those that have a reminder, also an old one. */
+export const withReminder = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("remind_at").getAll())) ?? [];
+/** Single links whose page nobody could open yet. */
+export const withoutTitle = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("title").getAll(""))) ?? [];
 /** Oldest first, or undefined when the browser refuses storage. */
 export const allMessages = async () =>
   // Sorted here, because reading 100,000 notes through the index takes several times longer.

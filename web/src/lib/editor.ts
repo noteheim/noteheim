@@ -4,7 +4,8 @@ import { Annotation, EditorState, StateEffect, StateField, Transaction, type Ext
 import { Decoration, EditorView, keymap, placeholder, ViewPlugin, WidgetType, type DecorationSet, type ViewUpdate } from "@codemirror/view";
 import { GFM, parser } from "@lezer/markdown";
 import { safeLink } from "./markdown";
-import { cells, changes, eraseCell, indent, inText, isRule, link, mark, newline, tableAt, toggle, unmarked, type Change } from "./snippet";
+import { toggle, unmarked } from "./snippet";
+import { cells, changes, eraseCell, indent, inText, isRule, link, mark, newline, tableAt, type Change } from "./typing";
 
 /**
  * The field of a snippet. The text is drawn while somebody writes it, and its marks are only shown where the cursor is.

@@ -7,13 +7,12 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { formatDuration } from "../lib/media";
-  import { play } from "../lib/platform";
   import { bars, unpack } from "../lib/wave";
   import type { FileInfo } from "../lib/types";
   import Icon from "./Icon.svelte";
 
-  /** `here`: the file is only on this device yet. `src`: it's already open, on the page of a public link. `children` are above the wave, `end` is at the end of the line under it. */
-  let { file: f, here = false, src = "", note = "", onfirst, children, end }: { file: FileInfo; here?: boolean; src?: string; note?: string; onfirst?: () => void; children?: Snippet; end?: Snippet } = $props();
+  /** `load` gives the player its sound and returns how to take it away. `children` are above the wave, `end` is at the end of the line under it. */
+  let { file: f, load, note = "", children, end }: { file: FileInfo; load: (el: HTMLAudioElement) => () => void; note?: string; children?: Snippet; end?: Snippet } = $props();
 
   let el: HTMLAudioElement;
   /** Nothing is downloaded before somebody wants to hear it. */
@@ -35,9 +34,7 @@
     if (!release || failed) {
       failed = false;
       release?.();
-      if (src) (el.src = src), (release = () => el.removeAttribute("src"));
-      else release = play(f, here)(el);
-      onfirst?.();
+      release = load(el);
     }
     // Safari only allows it during the press, also when the sound isn't here yet.
     el.playbackRate = rate;

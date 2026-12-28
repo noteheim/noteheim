@@ -1,6 +1,5 @@
 import { isDesktop } from "./api";
 import { Level, LOUD } from "./level";
-import { prepare } from "./media";
 import { pack } from "./wave";
 
 /** Opus needs half the size of AAC for the same speech. Chromium and Safari only write it into WebM. AAC is for Safari before 18.4. */
@@ -55,6 +54,8 @@ export class Recording {
   static async start(interrupted: () => void) {
     for (const el of document.querySelectorAll<HTMLMediaElement>("audio, video")) el.pause();
     if (typeof MediaRecorder === "undefined") throw new Error();
+    // Now, so that nothing can be missing when the memo is finished.
+    await import("./prepare");
     const stream = await navigator.mediaDevices.getUserMedia({ audio: {
       // Without echo cancellation, Chromium also leaves out the others that aren't asked for. Its gain control would change the microphone for other apps too.
       channelCount: 1, echoCancellation: false, noiseSuppression: true, autoGainControl: false,
@@ -171,6 +172,7 @@ export class Recording {
     const type = (this.chunks[0]?.type || this.recorder.mimeType || "audio/mp4").split(";")[0].replace("video/", "audio/");
     // A browser that doesn't let us listen while it records says that all of it was silent. Then the file is measured.
     const waveform = this.levels.some((l) => l) ? pack(this.levels) : undefined;
+    const { prepare } = await import("./prepare");
     const p = await prepare(new File(this.chunks, name(type), { type }), waveform);
     p.info.duration = this.seconds; // some browsers write a wrong one into the file
     return p;

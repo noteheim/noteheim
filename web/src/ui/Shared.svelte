@@ -1,17 +1,16 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
-  import { api, ApiError, CLOUD, SITE } from "../lib/api";
-  import { blur, forSaving, formatSize, loadFile, movesAlone } from "../lib/media";
-  import { isLive, parsePlace, type Place as At } from "../lib/geo";
-  import { Notes } from "../lib/crypto";
+  import { api, ApiError, CLOUD, SITE, toError } from "../lib/api";
+  import { blur, forSaving, formatSize, movesAlone } from "../lib/media";
+  import { isLive, openPosition, parsePlace, type Place as At } from "../lib/geo";
+  import { Notes, openFile } from "../lib/crypto";
   import type { Guest, Shared } from "../lib/guest.svelte";
   import { lines, parseList } from "../lib/list";
   import type { VisitedPoll } from "../lib/polls.svelte";
   import { fileName, parseSnippet } from "../lib/snippet";
-  import { copy, saveText } from "../lib/platform";
-  import { followShare, openPosition, openShare } from "../lib/share";
+  import { copy, download, saveText } from "../lib/platform";
+  import { followShare, openShare } from "../lib/share";
   import type { FileInfo } from "../lib/types";
-  import { measure } from "../lib/wave";
   import Audio from "./Audio.svelte";
   import Checks from "./Checks.svelte";
   import Icon from "./Icon.svelte";
@@ -88,18 +87,18 @@
       document.addEventListener("visibilitychange", () => {
         if (document.hidden || Date.now() - last < 30_000) return;
         last = Date.now();
-        void api<Shared>("GET", `/api/shares/${token}`).then((s) => guest!.got(s), (e) => (guest!.over ||= e instanceof ApiError && e.status === 404));
+        void api<Shared>("GET", `/api/shared/${token}`).then((s) => guest!.got(s), (e) => (guest!.over ||= e instanceof ApiError && e.status === 404));
       });
       return;
     }
     if (guest) {
       document.title = parseList(guest.body)?.title || "Checklist";
-      return visible(() => followShare(token, ({ list }) => list && guest!.got(list), () => (guest!.over = true)));
+      return visible(() => followShare(token, "ping", ({ list }) => list && guest!.got(list), () => (guest!.over = true)));
     }
     if (poll) {
       const p = poll;
       document.title = p.state.question;
-      return visible(() => followShare(token, ({ poll }) => poll && p.got(poll), () => (p.gone = true), p.voter));
+      return visible(() => followShare(token, "ping", ({ poll }) => poll && p.got(poll), () => (p.gone = true), p.voter));
     }
     document.title = f?.name ?? (place!.live ? "Live location" : "Location");
     if (place?.live) follow(new Notes(key));
@@ -119,7 +118,7 @@
     let stop: (() => void) | undefined;
     visible(() => {
       if (!place) return;
-      return (stop = followShare(token, ({ live }) => {
+      return (stop = followShare(token, "watch", ({ live }) => {
         place = openPosition(notes, live!, place) ?? place;
         if (place && !isLive(place)) (stop?.(), over());
       }, over));
@@ -134,8 +133,10 @@
       failed = "";
       part = 0;
       try {
-        const file = await loadFile(f!, (p) => (part = p), `/api/shares/${token}/file`);
-        if (kind === "audio" && !f!.waveform && file.size <= PREVIEW_LIMIT) void measure(file).then((found) => (f = { ...f!, ...found }));
+        const res = await fetch(`/api/shared/${token}/file`);
+        if (!res.ok) throw await toError(res);
+        const file = await openFile(f!.key, f!.size, f!.mime, res.body!, (p) => (part = p));
+        if (kind === "audio" && !f!.waveform && file.size <= PREVIEW_LIMIT) void import("../lib/measure").then(({ measure }) => measure(file)).then((found) => (f = { ...f!, ...found }));
         url = URL.createObjectURL(file);
         return file;
       } catch (e) {
@@ -157,16 +158,11 @@
   }
 
   async function save() {
-    const a = document.createElement("a");
-    try {
-      const { name, file } = await forSaving(f!, await load());
-      a.href = URL.createObjectURL(file);
-      a.download = name;
-    } catch {
-      return; // the page says so
-    }
-    a.click();
-    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
+    // If it can't be downloaded, the page says so.
+    await load().then(async (whole) => {
+      const { name, file } = await forSaving(f!, whole);
+      download(name, file);
+    }, () => {});
   }
 </script>
 
@@ -193,7 +189,7 @@
         {/if}
         <div class="file">
           {#if preview && kind === "audio" && url}
-            <div class="sound"><Audio file={f} src={url} note={formatSize(f.size)}><h1>{f.name}</h1></Audio></div>
+            <div class="sound"><Audio file={f} load={(el) => ((el.src = url), () => el.removeAttribute("src"))} note={formatSize(f.size)}><h1>{f.name}</h1></Audio></div>
           {:else}
           {#if !preview || kind === "audio"}<span class="badge" aria-hidden="true">{f.name.split(".").at(-1)!.slice(0, 4).toLowerCase()}</span>{/if}
           <div class="meta"><h1>{f.name}</h1><p>{formatSize(f.size)}</p></div>

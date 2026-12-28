@@ -40,6 +40,8 @@ export function onlyLink(body: string) {
   return url.startsWith("www.") ? `https://${url}` : url;
 }
 
+/** "14:05". One for all the notes, because making it takes longer than using it. */
+export const clock = new Intl.DateTimeFormat([], { hour: "numeric", minute: "2-digit" });
 const relative = new Intl.RelativeTimeFormat("en", { numeric: "auto" });
 /** "3 hours ago" */
 export function ago(t: number) {

@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { parseList } from "../lib/list";
   import { store } from "../lib/store.svelte";
-  import { editList, remove, send } from "../lib/sync";
+  import { editList, remove, send } from "../lib/outbox";
   import { ui } from "../lib/ui.svelte";
   import Items from "./Items.svelte";
 

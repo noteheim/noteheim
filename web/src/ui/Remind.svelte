@@ -2,7 +2,7 @@
   import { askToNotify } from "../lib/platform";
   import { canPush } from "../lib/reminders";
   import { store } from "../lib/store.svelte";
-  import { remind } from "../lib/sync";
+  import { remind } from "../lib/outbox";
   import type { Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
 

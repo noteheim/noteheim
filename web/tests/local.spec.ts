@@ -154,8 +154,8 @@ test("notes survive when the app is closed in the middle of the sign-in", async 
   await expect.poll(() => app.evaluate(() => JSON.parse(localStorage.getItem("snapshot")!)?.messages.length)).toBe(3);
   const before = await app.evaluate(() => localStorage.getItem("snapshot")!);
   // In the cloud the desktop app sends them through /api/plain.
-  const sending = /\/api\/(messages\/|plain$)/;
-  await app.context().route(sending, (r) => (r.request().url() + r.request().postData()).includes("/api/messages/") ? r.abort() : r.continue());
+  const sending = /\/api\/(messages|plain)$/;
+  await app.context().route(sending, (r) => /PUT.*\/api\/messages/.test(r.request().method() + r.request().url() + r.request().postData()) ? r.abort() : r.continue());
   await setUpSync(app, server);
   await expect(app.getByTitle("Waiting to be saved")).toHaveCount(3);
   await app.close();
@@ -172,19 +172,19 @@ test("notes survive when the app is closed in the middle of the sign-in", async 
   expect(await bodies(other)).toEqual(["one", "two", "three"]);
 });
 
-test("a server that can't keep the dates doesn't get the notes", async ({ server, browser }) => {
+test("a server with another version doesn't get the notes", async ({ server, browser }) => {
   const app = await start(browser, server);
   await write(app, "mine");
   await expect(saved(app)).toHaveCount(1);
   await app.route("**/api/status", async (r) => {
     const response = await r.fetch();
-    const { dates, ...old } = await response.json();
+    const { api, ...old } = await response.json();
     await r.fulfill({ response, json: old });
   });
   await app.getByRole("button", { name: "Settings" }).click();
   await app.getByRole("button", { name: "Set up sync" }).click();
   await server.connect(app);
-  await expect(app.getByRole("alert")).toContainText("Update the server first");
+  await expect(app.getByRole("alert")).toContainText("This app and the server have different versions. Update both.");
   await app.getByRole("button", { name: "Back", exact: true }).click();
   await app.getByRole("button", { name: "Back to my notes" }).click();
   await expect(saved(app)).toHaveCount(1);

@@ -1,15 +1,18 @@
 // Opens the app without the network, keeps recent pictures, and receives files from the system share menu.
-const SHELL = "shell-__VERSION__";
-const FILES = "__FILES__";
-const MEDIA = "media-2"; // encrypted, unlike media-1
+// It's built by itself into /sw.js, see vite.config.ts, which also says the version and the files of the app.
+import { FRAME, Notes, openFrames, SEALED_FRAME } from "./lib/crypto";
+import { summary } from "./lib/geo";
+
+const SHELL = `shell-${__VERSION__}`;
+const MEDIA = "media-2";
 const MEDIA_LIMIT = 600;
 
-addEventListener("install", (e) => e.waitUntil(caches.open(SHELL).then((c) => c.addAll(FILES))));
+addEventListener("install", (e) => e.waitUntil(caches.open(SHELL).then((c) => c.addAll(__FILES__))));
 addEventListener("activate", (e) =>
   e.waitUntil(
     caches
       .keys()
-      .then((keys) => Promise.all(keys.filter((k) => (k.startsWith("shell-") && k !== SHELL) || k === "media-1").map((k) => caches.delete(k))))
+      .then((keys) => Promise.all(keys.filter((k) => k.startsWith("shell-") && k !== SHELL).map((k) => caches.delete(k))))
       .then(() => clients.claim()),
   ),
 );
@@ -60,22 +63,15 @@ addEventListener("notificationclick", (e) => {
 
 /** The push has the encrypted note in it, unless it's too long. The app stores the key while this is turned on. */
 async function remind({ id, data }) {
-  const note = (await unseal(id, data).catch(() => null)) ?? (await stored("messages", id));
-  // The same rule is in src/lib/reminders.ts.
-  const text = note && (note.preview?.title || (/^geo:/.test(note.body) ? "Location" : note.body.replace(/^(- \[[ x]\]|#+) /gm, "").replace(/\n#poll names=.*$/, "")) || note.files.map((f) => f.name).join(", ")).slice(0, 300);
+  const key = await stored("meta", "key");
+  let note;
+  try {
+    note = new Notes(key).open(id, data);
+  } catch {
+    note = await stored("messages", id);
+  }
   // Browsers take the permission away when a push shows nothing.
-  await registration.showNotification("Reminder", { body: text || "Open Noteheim to see the note", tag: id, icon: "/icon-192.png" });
-}
-
-/** See `Notes` in src/lib/crypto.ts. */
-async function unseal(id, data) {
-  const raw = Uint8Array.from((await stored("meta", "key")).match(/../g), (h) => parseInt(h, 16));
-  const sealed = Uint8Array.from(atob(data), (c) => c.charCodeAt(0));
-  const utf8 = (s) => new TextEncoder().encode(s);
-  const root = await crypto.subtle.importKey("raw", raw, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
-  const key = await crypto.subtle.importKey("raw", await crypto.subtle.sign("HMAC", root, utf8("notes")), "AES-GCM", false, ["decrypt"]);
-  const text = await crypto.subtle.decrypt({ name: "AES-GCM", iv: sealed.subarray(0, 12), additionalData: utf8(id) }, key, sealed.subarray(12));
-  return JSON.parse(new TextDecoder().decode(text));
+  await registration.showNotification("Reminder", { body: (note && summary(note)) || "Open Noteheim to see the note", tag: id, icon: "/icon-192.png" });
 }
 
 async function openNote(id) {
@@ -100,9 +96,6 @@ function stored(store, key) {
   });
 }
 
-const FRAME = 64 * 1024; // the format is described in src/lib/crypto.ts
-const SEALED = FRAME + 16;
-
 /** Downloads from the frame where the wanted part starts, and decrypts one frame after another. */
 async function decrypted(request, id) {
   // The key, size, type and name, stored right before the app uses the address.
@@ -115,41 +108,21 @@ async function decrypted(request, id) {
   else if (wanted?.[2]) from = Math.max(0, f.size - Number(wanted[2]));
   if (wanted && from > to) return new Response(null, { status: 416, headers: { "Content-Range": `bytes */${f.size}` } });
 
-  const raw = Uint8Array.from(f.key.match(/../g), (h) => parseInt(h, 16));
-  const key = await crypto.subtle.importKey("raw", raw, "AES-GCM", false, ["decrypt"]);
   let frame = Math.floor(from / FRAME);
   const last = Math.floor(Math.max(0, to) / FRAME);
   const abort = new AbortController();
   const res = await fetch(`/files/${id}`, {
-    headers: wanted ? { Range: `bytes=${frame * SEALED}-${(last + 1) * SEALED - 1}` } : {},
+    headers: wanted ? { Range: `bytes=${frame * SEALED_FRAME}-${(last + 1) * SEALED_FRAME - 1}` } : {},
     signal: abort.signal,
   });
   if (res.status !== (wanted ? 206 : 200)) return res.ok ? Response.error() : res;
-  const reader = res.body.getReader();
-  const buffer = new Uint8Array(SEALED);
-  let filled = 0;
-  let rest = new Uint8Array(0);
+  const frames = openFrames(f.key, res.body, frame);
   const body = new ReadableStream({
     async pull(controller) {
-      let ended = false;
-      while (filled < SEALED && !ended) {
-        if (!rest.length) {
-          const { value, done } = await reader.read();
-          if (done) ended = true;
-          else rest = value;
-        }
-        const piece = rest.subarray(0, SEALED - filled);
-        buffer.set(piece, filled);
-        filled += piece.length;
-        rest = rest.subarray(piece.length);
-      }
-      if (!filled) return frame > last || !f.size ? controller.close() : controller.error(new Error("The file is not complete"));
-      const iv = new Uint8Array(12);
-      new DataView(iv.buffer).setUint32(8, frame);
-      const plain = new Uint8Array(await crypto.subtle.decrypt({ name: "AES-GCM", iv }, key, buffer.slice(0, filled)));
+      const { value: plain, done } = await frames.next();
+      if (done) return frame > last || !f.size ? controller.close() : controller.error(new Error("The file is not complete"));
       const start = frame * FRAME;
       controller.enqueue(plain.subarray(Math.max(0, from - start), Math.min(plain.length, to + 1 - start)));
-      filled = 0;
       if (++frame > last) controller.close();
     },
     cancel: () => abort.abort(),

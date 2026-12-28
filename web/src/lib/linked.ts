@@ -1,50 +1,76 @@
 import { key } from "./account";
-import { api, ApiError } from "./api";
-import { shareKey } from "./crypto";
+import { api, ApiError, server } from "./api";
+import { Notes, shareKey } from "./crypto";
 import * as db from "./db";
+import { parsePlace } from "./geo";
 import { lock, type Content } from "./guest.svelte";
 import { formatList, lines, tidy } from "./list";
+import { change } from "./outbox";
+import { parsePoll } from "./poll";
 import { fitsLink, isSnippet } from "./snippet";
 import { store } from "./store.svelte";
-import { change, setListHandler } from "./sync";
-import type { Message } from "./types";
+import { setListHandler } from "./sync";
+import type { FileInfo, Message } from "./types";
 
 /**
- * Public links to checklists, one to look and one to change, and to snippets, only to look. Whoever has a link can't read the note, only a copy of it
- * that is encrypted with the key in the link. The devices of the account keep both the same: what somebody has changed
- * in the copy goes into the note, and what the note says goes into the copy.
+ * Public links. The address is /s/<token>#<key>. Browsers never send what is after the #, so the server finds what the
+ * link leads to and can't read it. Revoking makes it forget the token.
+ * A checklist and a poll have one link to look and one to change it or to vote, everything else only the first one.
  */
 export type Kind = "read" | "write";
 export interface Links {
-  /** The copy, null without a link. */
+  read: string | null;
+  write: string | null;
+  /** The copy of a checklist or a snippet, null without a link. */
   data: string | null;
   version: number | null;
   /** Of the note that says the same, 0 after somebody with the link has changed the copy. */
   seq: number | null;
-  read: string | null;
-  write: string | null;
 }
-const path = (id: string) => `/api/messages/${id}/list`;
+/** One of all the links. */
+export interface Link {
+  token: string;
+  kind: "file" | "place" | "note" | "poll";
+  message_id: string;
+  /** Null when the link leads to a note. */
+  file_id: string | null;
+  write: boolean;
+  created_at: number;
+}
+export type Shareable = FileInfo | Message;
+const isFile = (x: Shareable): x is FileInfo => "key" in x;
+const path = (id: string) => `/api/links/${id}`;
 const mine = (id: string) => lock(shareKey(key, id));
+const keyFor = (x: Shareable) => (isFile(x) ? x.key : shareKey(key, x.id));
 
-async function call(method: string, path: string, body?: object) {
-  try {
-    return await api<Links>(method, path, body);
-  } catch (e) {
-    if (e instanceof ApiError && [404, 405].includes(e.status)) throw new ApiError(e.status, "Your server is too old for links to checklists and snippets. Update it first.");
-    throw e;
-  }
+export const shareLink = (x: Shareable, token: string) => `${server.url || location.origin}/s/${token}#${keyFor(x)}`;
+export const listLinks = () => api<Link[]>("GET", "/api/links");
+export const getLinks = (id: string) => api<Links>("GET", path(id));
+
+/** What it leads to is encrypted like a note, only with the key in the link. Only a poll isn't a copy. */
+function content(x: Shareable) {
+  if (isFile(x)) return { kind: "file", data: new Notes(x.key).seal("share", { body: "", files: [x] }) };
+  const { id, body, seq } = x;
+  const place = parsePlace(body);
+  if (place) return { kind: "place", data: new Notes(keyFor(x)).seal("share", { body, files: [] }), until: place.live };
+  return parsePoll(body) ? { kind: "poll" } : { kind: "note", data: mine(id).seal({ body, note: body }), seq };
 }
-export const getLinks = (id: string) => call("GET", path(id));
-export const createLink = ({ id, body, seq }: Message, kind: Kind) => call("PUT", `${path(id)}/${kind}`, { data: mine(id).seal({ body, note: body }), seq });
+export const createLink = (x: Shareable, kind: Kind) => api<Links>("PUT", `${path(x.id)}/${kind}`, content(x));
 
-/** Without losing what was changed with it. */
+/** Without losing what was changed with it. The votes of a poll stay. */
 export async function revokeLink(id: string, kind: Kind) {
-  if (kind === "write") await bring(id);
-  const last = await call("DELETE", `${path(id)}/${kind}`);
+  if (kind === "write" && store.lists.some((l) => l.id === id)) await bring(id);
+  const last = await api<Links>("DELETE", `${path(id)}/${kind}`);
   if (last.seq === 0) await take(id, last.data!); // while it was being revoked
-  return { ...last, [kind]: null };
+  return last;
 }
+
+/* ---------- Checklists and snippets ---------- */
+
+/*
+ * Whoever has a link can't read the note, only a copy of it that is encrypted with the key in the link. The devices of
+ * the account keep both the same: what somebody has changed in the copy goes into the note, and what the note says goes into the copy.
+ */
 
 /** The note after the changes in a copy. Strangers have written it, so nothing but a checklist or a snippet gets out of it, whichever the note is. */
 async function take(id: string, data: string) {
@@ -67,7 +93,7 @@ const saved = async (id: string) => store.messages.find((m) => m.id === id) ?? (
 
 /** Makes the note and its copy the same. Several devices can do it at once, only the first one changes something. */
 async function bring(id: string) {
-  let copy = await api<Links>("GET", path(id));
+  let copy = await getLinks(id);
   while (copy.data) {
     const note = copy.seq ? await saved(id) : await take(id, copy.data);
     if (!note || note.deleted || copy.seq! >= note.seq! || !fitsLink(note.body)) break;
@@ -78,7 +104,7 @@ async function bring(id: string) {
       copy = e.extra as Links; // somebody was faster
     }
   }
-  store.lists = store.lists.flatMap((l) => (l.id !== id ? [l] : copy.data ? [{ id, version: copy.version!, seq: copy.seq! }] : []));
+  store.lists = store.lists.flatMap((l) => (l.id !== id || (copy.data && l.version > copy.version!) ? [l] : copy.data ? [{ id, version: copy.version!, seq: copy.seq! }] : []));
 }
 
 /** When it happens, 0 while it does. */

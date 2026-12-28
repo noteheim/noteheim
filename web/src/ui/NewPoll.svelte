@@ -2,7 +2,7 @@
   import { tick } from "svelte";
   import { formatPoll, NEW_OPTIONS, OPTION, QUESTION, type NewPoll } from "../lib/poll";
   import { store } from "../lib/store.svelte";
-  import { send } from "../lib/sync";
+  import { send } from "../lib/outbox";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 

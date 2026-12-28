@@ -27,10 +27,9 @@ export interface View {
   /** `ballots` are those that have changed after this version. */
   since: number;
   ballots: { id: number; data: string; name?: string | null }[];
-  /** Not in live updates, and neither are the links. */
+  /** Not in live updates. */
   mine?: { data: string; name: string | null } | null;
-  read?: string | null;
-  /** The link, or for a visitor whether theirs is for voting. */
+  /** For a visitor: whether their link is for voting. The account gets its links here, but asks for them in linked.ts. */
   write?: string | boolean | null;
 }
 
@@ -173,7 +172,7 @@ export class VisitedPoll extends Poll {
   protected async call(what: "load" | "vote" | "add", body?: object) {
     try {
       const method = { load: "GET", vote: "PUT", add: "POST" }[what];
-      return await api(method, `/api/shares/${this.token}?voter=${this.voter}&since=${this.since}`, body);
+      return await api(method, `/api/shared/${this.token}?voter=${this.voter}&since=${this.since}`, body);
     } catch (e) {
       if (e instanceof ApiError && e.status === 404) this.gone = true;
       throw e;

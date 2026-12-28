@@ -5,23 +5,22 @@
  *                                    \--> wrap: encrypts the account's key, which the server keeps for new devices
  *   account's key --HMAC--> key for notes. A note holds the keys of its files.
  *
+ * What is made of the password is in password.ts, which only somebody who signs in needs.
  * All of it is symmetric with 256-bit keys. There is no key exchange or signature, the parts a quantum computer breaks.
  * Not Web Crypto alone, because it doesn't exist on plain http:// addresses and can't do Argon2.
  */
 import { gcm } from "@noble/ciphers/aes.js";
-import { argon2idAsync } from "@noble/hashes/argon2.js";
 import { hmac } from "@noble/hashes/hmac.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 import { bytesToHex, hexToBytes } from "@noble/hashes/utils.js";
-import { argon2id } from "hash-wasm";
 
 /** Files are encrypted in pieces, so that a video can start playing from the middle. */
 export const FRAME = 64 * 1024;
 export const SEALED_FRAME = FRAME + 16;
 
-const utf8 = (s: string) => new TextEncoder().encode(s);
+export const utf8 = (s: string) => new TextEncoder().encode(s);
 const random = (n: number) => crypto.getRandomValues(new Uint8Array(n));
-const sub = (key: Uint8Array, use: string) => hmac(sha256, key, utf8(use));
+export const sub = (key: Uint8Array, use: string) => hmac(sha256, key, utf8(use));
 
 export const newKey = () => bytesToHex(random(32));
 
@@ -30,7 +29,13 @@ function toBase64(b: Uint8Array) {
   for (let i = 0; i < b.length; i += 0x8000) s += String.fromCharCode(...b.subarray(i, i + 0x8000));
   return btoa(s);
 }
-const fromBase64 = (s: string) => Uint8Array.from(atob(s), (c) => c.charCodeAt(0));
+/** A loop, because Uint8Array.from() takes longer than decrypting. With 100,000 notes that's most of a second. */
+function fromBase64(s: string) {
+  const text = atob(s);
+  const b = new Uint8Array(text.length);
+  for (let i = 0; i < b.length; i++) b[i] = text.charCodeAt(i);
+  return b;
+}
 
 /** `about` is what the text belongs to. The server can't pass it off as something else. */
 function seal(key: Uint8Array, text: Uint8Array, about: string) {
@@ -47,45 +52,11 @@ function unseal(key: Uint8Array, sealed: string, about: string) {
   return gcm(key, b.subarray(0, 12), utf8(about)).decrypt(b.subarray(12));
 }
 
-/* ---------- Password ---------- */
-
-export interface PasswordKeys {
-  auth: string;
-  wrap: Uint8Array;
-}
-
-/**
- * In WebAssembly, because JavaScript took 12 seconds in WebKit on a plain http:// address (0.6 on localhost).
- * JavaScript is for browsers without WebAssembly, like Safari in Lockdown Mode.
- */
-async function stretch(password: string, salt: Uint8Array, m: number, t: number) {
-  const pass = utf8(password);
-  try {
-    return await argon2id({ password: pass, salt, memorySize: m, iterations: t, parallelism: 1, hashLength: 32, outputType: "binary" });
-  } catch {
-    return argon2idAsync(pass, salt, { m, t, p: 1, dkLen: 32 });
-  }
-}
-
-/** Slow on purpose. `server` is the id from /api/status. */
-export async function fromPassword(server: string, name: string, password: string): Promise<PasswordKeys> {
-  // Only A-Z, because that is how the server compares names.
-  const same = name.trim().replace(/[A-Z]/g, (c) => c.toLowerCase());
-  const salt = sha256(utf8(`noteheim\n${server}\n${same}`));
-  const root = await stretch(password.normalize("NFC"), salt, 65536, 3);
-  return { auth: bytesToHex(sub(root, "auth")), wrap: sub(root, "wrap") };
-}
-
-/** The hash that version 0.1 stored. The server compares it once, when the account is changed to the new kind. */
-export const legacyHash = async (password: string, salt: string) =>
-  bytesToHex(await stretch(password, hexToBytes(salt), 7168, 5));
+/* ---------- The account's key ---------- */
 
 export const wrapKey = (wrap: Uint8Array, key: string) => seal(wrap, hexToBytes(key), "key");
 /** Throws when it was encrypted with another password. */
 export const unwrapKey = (wrap: Uint8Array, wrapped: string) => bytesToHex(unseal(wrap, wrapped, "key"));
-
-/** For notes from version 0.1, which the server encrypts itself. It gets this key and never the account's. */
-export const oldNotesKey = (key: string) => bytesToHex(sub(hexToBytes(key), "old notes"));
 
 /**
  * What a public link to a note is encrypted with, and the positions of a live location. Every device of the account can
@@ -95,24 +66,17 @@ export const shareKey = (key: string, id: string) => bytesToHex(sub(hexToBytes(k
 
 /* ---------- Notes ---------- */
 
+const decoder = new TextDecoder();
 export class Notes {
   private key: Uint8Array;
-  private old: Uint8Array;
   constructor(key: string) {
     this.key = sub(hexToBytes(key), "notes");
-    this.old = sub(hexToBytes(key), "old notes");
   }
   seal(id: string, content: unknown) {
     return seal(this.key, utf8(JSON.stringify(content)), id);
   }
   open(id: string, data: string) {
-    let text;
-    try {
-      text = unseal(this.key, data, id);
-    } catch {
-      text = unseal(this.old, data, id);
-    }
-    return JSON.parse(new TextDecoder().decode(text));
+    return JSON.parse(decoder.decode(unseal(this.key, data, id)));
   }
 }
 
@@ -152,35 +116,39 @@ export async function sealPart(key: string, file: Blob, start: number, length: n
 export const sealThumb = async (key: string, thumb: Blob) => new Blob([await (await cipher(key, "encrypt", 1))(await bytes(thumb), 0)]);
 export const openThumb = async (key: string, sealed: Blob) => new Blob([await (await cipher(key, "decrypt", 1))(await bytes(sealed), 0)]);
 
-/** Decrypts a whole file while it is downloading. Throws if anything was changed or is missing. */
-export async function openFile(key: string, size: number, type: string, body: ReadableStream<Uint8Array>, progress = (_: number) => {}) {
+/** Decrypts the frames of a file while they are downloading, beginning with number `first`. */
+export async function* openFrames(key: string, body: ReadableStream<Uint8Array>, first = 0) {
   const decrypt = await cipher(key, "decrypt");
   const reader = body.getReader();
-  let parts: BlobPart[] = [];
   const frame = new Uint8Array(SEALED_FRAME);
   let filled = 0;
-  let done = 0;
-  const flush = async () => {
-    const plain = await decrypt(frame.slice(0, filled), Math.floor(done / FRAME));
-    done += plain.length;
-    filled = 0;
-    parts.push(plain);
-    // The browser can move blobs to the disk, so a large file doesn't have to fit in memory.
-    if (parts.length >= 256) parts = [new Blob(parts)];
-    progress(done / size);
-  };
   for (;;) {
-    const { value, done: end } = await reader.read();
-    if (end) break;
+    const { value, done } = await reader.read();
+    if (done) break;
     for (let at = 0; at < value.length; ) {
       const piece = value.subarray(at, at + SEALED_FRAME - filled);
       frame.set(piece, filled);
       filled += piece.length;
       at += piece.length;
-      if (filled === SEALED_FRAME) await flush();
+      if (filled < SEALED_FRAME) continue;
+      yield decrypt(frame.slice(), first++);
+      filled = 0;
     }
   }
-  if (filled) await flush();
+  if (filled) yield decrypt(frame.slice(0, filled), first);
+}
+
+/** The whole file. Throws if anything was changed or is missing. */
+export async function openFile(key: string, size: number, type: string, body: ReadableStream<Uint8Array>, progress = (_: number) => {}) {
+  let parts: BlobPart[] = [];
+  let done = 0;
+  for await (const plain of openFrames(key, body)) {
+    done += plain.length;
+    parts.push(plain);
+    // The browser can move blobs to the disk, so a large file doesn't have to fit in memory.
+    if (parts.length >= 256) parts = [new Blob(parts)];
+    progress(done / size);
+  }
   if (done !== size) throw new Error("The file is not complete");
   return new Blob(parts, { type });
 }

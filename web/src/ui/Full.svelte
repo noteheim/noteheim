@@ -4,7 +4,7 @@
   import { sealedSize } from "../lib/crypto";
   import { formatSize, formatSpace } from "../lib/media";
   import { store } from "../lib/store.svelte";
-  import { retryBig } from "../lib/sync";
+  import { retryBig } from "../lib/outbox";
   import { months } from "../lib/text";
   import { ui } from "../lib/ui.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
