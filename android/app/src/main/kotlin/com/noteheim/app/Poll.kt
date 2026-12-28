@@ -135,10 +135,8 @@ fun tally(options: List<Int>, ballots: Collection<Ballot>, multiple: Boolean): T
     /** [ballots] are those that have changed after this version. */
     val since: Long,
     val ballots: List<PollPart>,
-    /** Not in live updates, and neither are the links. */
+    /** Not in live updates. */
     val mine: PollMine? = null,
-    val read: String? = null,
-    val write: String? = null,
 )
 
 @Serializable data class PollAnswer(val poll: PollView? = null)
@@ -161,8 +159,6 @@ data class PollState(
     /** The vote of this account. */
     val mine: List<Int>? = null,
     val name: String = "",
-    val read: String? = null,
-    val write: String? = null,
 )
 
 /** On the main thread only, like [Repo]. The server gets the poll when it's needed there the first time. */
@@ -201,7 +197,7 @@ class Poll(private val id: String, private val note: NewPoll) {
         )
         state = if (live) next else next.copy(
             mine = v.mine?.let { valid(choices(notes.openPart("vote", it.data)), options.map(Option::id), multiple) },
-            name = text("name", v.mine?.name, NAME), read = v.read, write = v.write,
+            name = text("name", v.mine?.name, NAME),
         )
         ending?.cancel()
         // Not all at once, and again if the clock here is ahead.
@@ -218,14 +214,10 @@ class Poll(private val id: String, private val note: NewPoll) {
         if (v.removed != state.removed || v.since > state.version) reload() else take(v, live = true)
     }
 
-    private suspend fun request(method: String, path: String = "", vararg body: Pair<String, Any?>): PollView? = try {
+    private suspend fun request(method: String, path: String = "", vararg body: Pair<String, Any?>) =
         Repo.api.call<PollAnswer>(method, "/api/messages/$id/poll$path", if (body.isEmpty()) null else obj(*body)).poll
-    } catch (e: ApiException) {
-        if (e.status == 404 || e.status == 405) throw ApiException(e.status, "Your server is too old for polls. Update it first.")
-        throw e
-    }
 
-    suspend fun load() = take(request("GET", "?since=${state.version}"))
+    private suspend fun load() = take(request("GET", "?since=${state.version}"))
 
     private var loading: Job? = null
     private var again = false
@@ -270,7 +262,7 @@ class Poll(private val id: String, private val note: NewPoll) {
         ending?.cancel()
     }
 
-    private suspend fun start() {
+    suspend fun start() {
         if (state.version > 0) return
         val about = JsonObject(mapOf("question" to JsonPrimitive(note.question), "multiple" to JsonPrimitive(note.multiple), "shuffle" to JsonPrimitive(note.shuffle)))
         take(request(
@@ -317,14 +309,6 @@ class Poll(private val id: String, private val note: NewPoll) {
             }
         }
     }
-
-    suspend fun link(kind: LinkKind) {
-        start()
-        take(request("PUT", "/$kind"))
-    }
-
-    /** The votes stay. */
-    suspend fun unlink(kind: LinkKind) = take(request("DELETE", "/$kind"))
 }
 
 object Polls {

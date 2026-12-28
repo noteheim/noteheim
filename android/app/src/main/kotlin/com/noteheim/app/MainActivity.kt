@@ -25,7 +25,7 @@ class MainActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         Repo.ready()
-        // After an update from version 0.1, or when signing in was not finished. Unsent messages stay.
+        // When signing in was not finished. Unsent messages stay.
         if (Repo.me.value != null && !Repo.signedIn && !Repo.local) ui.expired = true
         ui.restore(getPreferences(MODE_PRIVATE))
         if (savedInstanceState == null) take(intent)

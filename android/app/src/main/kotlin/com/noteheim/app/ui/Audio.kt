@@ -24,14 +24,14 @@ import androidx.compose.material3.SliderState
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.SideEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableDoubleStateOf
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.withFrameMillis
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -60,6 +60,7 @@ import com.noteheim.app.Repo
 import com.noteheim.app.fileSource
 import com.noteheim.app.formatDuration
 import com.noteheim.app.unpack
+import kotlinx.coroutines.delay
 import kotlin.math.floor
 
 /** What is being listened to. One player for the whole app, so only one thing plays at a time. */
@@ -152,22 +153,26 @@ fun DrawScope.bars(levels: List<Float>, color: Color) {
 /** [title] is above the wave, and [end] is at the end of the line under it. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun Audio(f: FileInfo, enabled: Boolean, note: String = "", first: () -> Unit = {}, title: @Composable () -> Unit = {}, end: @Composable () -> Unit = {}) {
+fun Audio(f: FileInfo, enabled: Boolean, note: String = "", title: @Composable () -> Unit = {}, end: @Composable () -> Unit = {}) {
     val c = LocalPalette.current
     val context = LocalContext.current
     val mine = Sound.id == f.id
     val playing = mine && Sound.playing
-    val at = if (mine) Sound.at else 0.0
+    // Changes all the time, so only what has to be drawn again reads the exact position.
+    val at = { if (Sound.id == f.id) Sound.at else 0.0 }
+    val second by remember(f.id) { derivedStateOf { floor(at()) } }
     val total = f.duration ?: if (mine) Sound.length else 0.0
     val levels = remember(f.waveform) { unpack(f.waveform) }
     val slider = remember(total) { SliderState(0f, 0, 0f..maxOf(total.toFloat(), .1f)) }
-    SideEffect { slider.value = at.toFloat() }
-    if (playing) LaunchedEffect(f.id) { while (true) withFrameMillis { Sound.follow() } }
+    LaunchedEffect(slider) { snapshotFlow(at).collect { slider.value = it.toFloat() } }
+    if (playing) LaunchedEffect(f.id) {
+        while (true) {
+            Sound.follow()
+            delay(40)
+        }
+    }
     Row(Modifier.fillMaxWidth().widthIn(min = 300.dp).padding(vertical = 4.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
-        Box(Modifier.size(46.dp).clip(CircleShape).background(Marigold).clickable(enabled) {
-            if (!mine) first()
-            Sound.toggle(context, f)
-        }, Alignment.Center) {
+        Box(Modifier.size(46.dp).clip(CircleShape).background(Marigold).clickable(enabled) { Sound.toggle(context, f) }, Alignment.Center) {
             Icon((if (playing) Icons.pause else Icons.play).value, if (playing) "Pause" else "Play ${f.name}", tint = OnMarigold)
         }
         Column(Modifier.weight(1f)) {
@@ -176,13 +181,13 @@ fun Audio(f: FileInfo, enabled: Boolean, note: String = "", first: () -> Unit = 
                 slider, { Sound.seek(context, f, it.toDouble()) },
                 Modifier.fillMaxWidth().height(32.dp).semantics {
                     contentDescription = "Position"
-                    stateDescription = "${formatDuration(at)} of ${formatDuration(total)}"
+                    stateDescription = "${formatDuration(second)} of ${formatDuration(total)}"
                 },
                 enabled = enabled && total > 0,
                 thumb = { Box(Modifier.size(0.dp)) },
                 track = {
-                    val part = if (total > 0) (at / total).toFloat() else 0f
                     Canvas(Modifier.fillMaxWidth().height(28.dp)) {
+                        val part = if (total > 0) (at() / total).toFloat() else 0f
                         bars(levels, c.quietOnNote.copy(alpha = .45f))
                         drawContext.canvas.save()
                         drawContext.canvas.clipRect(0f, 0f, size.width * part, size.height)
@@ -194,7 +199,7 @@ fun Audio(f: FileInfo, enabled: Boolean, note: String = "", first: () -> Unit = 
             Row(Modifier.fillMaxWidth().heightIn(min = 20.dp), verticalAlignment = Alignment.CenterVertically) {
                 val time = when {
                     mine && Sound.failed -> "It can't be played here"
-                    playing || at > 0 -> "${formatDuration(floor(at))} / ${formatDuration(total)}"
+                    playing || second > 0 -> "${formatDuration(second)} / ${formatDuration(total)}"
                     else -> listOf(if (total > 0) formatDuration(total) else "", note).filter { it.isNotEmpty() }.joinToString(" · ")
                 }
                 Text(time, color = c.quietOnNote, fontSize = 13.sp, maxLines = 1)

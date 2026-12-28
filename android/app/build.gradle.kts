@@ -79,6 +79,7 @@ dependencies {
     implementation("org.unifiedpush.android:connector:3.3.6")
     implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
     testImplementation("junit:junit:4.13.2")
+    testImplementation("org.xerial:sqlite-jdbc:3.55.0.0") // for the upgrade of the database
     baselineProfile(project(":baselineprofile"))
 }
 

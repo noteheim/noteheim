@@ -65,37 +65,29 @@ private fun unseal(key: ByteArray, sealed: String, about: String): ByteArray? = 
 
 class PasswordKeys(val auth: String, val wrap: ByteArray)
 
-private suspend fun argon2(password: String, salt: ByteArray, memory: Int, passes: Int) = withContext(Dispatchers.Default) {
-    val settings = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withVersion(Argon2Parameters.ARGON2_VERSION_13)
-        .withSalt(salt).withMemoryAsKB(memory).withIterations(passes).withParallelism(1).build()
-    ByteArray(32).also { Argon2BytesGenerator().run { init(settings); generateBytes(password.toByteArray(), it) } }
-}
-
-suspend fun fromPassword(server: String, name: String, password: String): PasswordKeys {
+suspend fun fromPassword(server: String, name: String, password: String): PasswordKeys = withContext(Dispatchers.Default) {
     val same = name.trim().map { if (it in 'A'..'Z') it + 32 else it }.joinToString("")
     val salt = MessageDigest.getInstance("SHA-256").digest("noteheim\n$server\n$same".toByteArray())
-    val root = argon2(Normalizer.normalize(password, Normalizer.Form.NFC), salt, 65536, 3)
-    return PasswordKeys(sub(root, "auth").toHexString(), sub(root, "wrap"))
+    val settings = Argon2Parameters.Builder(Argon2Parameters.ARGON2_id).withVersion(Argon2Parameters.ARGON2_VERSION_13)
+        .withSalt(salt).withMemoryAsKB(65536).withIterations(3).withParallelism(1).build()
+    val root = ByteArray(32)
+    Argon2BytesGenerator().run { init(settings); generateBytes(Normalizer.normalize(password, Normalizer.Form.NFC).toByteArray(), root) }
+    PasswordKeys(sub(root, "auth").toHexString(), sub(root, "wrap"))
 }
-
-/** The hash that version 0.1 stored. */
-suspend fun legacyHash(password: String, salt: String) = argon2(password, salt.hexToByteArray(), 7168, 5).toHexString()
 
 fun wrapKey(wrap: ByteArray, key: String) = seal(wrap, key.hexToByteArray(), "key")
 fun unwrapKey(wrap: ByteArray, wrapped: String) = unseal(wrap, wrapped, "key")?.toHexString()
 /** For a public link to a note, and for the positions of a live location. It opens nothing else. */
 fun shareKey(key: String, id: String) = sub(key.hexToByteArray(), "share\n$id").toHexString()
-fun oldNotesKey(key: String) = sub(key.hexToByteArray(), "old notes").toHexString()
 
 /* ---------- Notes ---------- */
 
 class Notes(key: String) {
     private val key = sub(key.hexToByteArray(), "notes")
-    private val old = sub(key.hexToByteArray(), "old notes")
 
     fun seal(id: String, content: Content) = seal(key, json.encodeToString(content).toByteArray(), id)
     fun open(id: String, data: String): Content? =
-        (unseal(key, data, id) ?: unseal(old, data, id))?.let { runCatching { json.decodeFromString<Content>(it.decodeToString()) }.getOrNull() }
+        unseal(key, data, id)?.let { runCatching { json.decodeFromString<Content>(it.decodeToString()) }.getOrNull() }
 
     /** They all have the same length, otherwise it would tell something about the place. */
     fun sealPosition(p: Place) = seal(key, json.encodeToString(formatPlace(p).padEnd(120)).toByteArray(), "live")
@@ -164,7 +156,7 @@ val decrypt = Interceptor { chain ->
     val request = chain.request()
     val fragment = request.url.fragment ?: return@Interceptor chain.proceed(request)
     val key = fragment.substringBefore(',')
-    if (key.length != 64) throw IOException("This file has no key yet")
+    if (key.length != 64) throw IOException("This file has no key")
     val size = fragment.substringAfter(',', "").toLongOrNull()
     if (size == null) {
         val response = chain.proceed(request)

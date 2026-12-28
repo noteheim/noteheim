@@ -81,9 +81,9 @@ import com.noteheim.app.Device
 import com.noteheim.app.Me
 import com.noteheim.app.Plans
 import com.noteheim.app.LinkKind
-import com.noteheim.app.Lists
+import com.noteheim.app.Link
 import com.noteheim.app.Repo
-import com.noteheim.app.Share
+import com.noteheim.app.Target
 import com.noteheim.app.Speech
 import com.noteheim.app.Updates
 import com.noteheim.app.addPerson as add
@@ -94,13 +94,13 @@ import com.noteheim.app.formatSize
 import com.noteheim.app.formatSpace
 import com.noteheim.app.getAccount
 import com.noteheim.app.getPlans
-import com.noteheim.app.listShares
+import com.noteheim.app.allLinks
 import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
 import com.noteheim.app.parsePoll
 import com.noteheim.app.parseSnippet
 import com.noteheim.app.manage
-import com.noteheim.app.revokeShare
+import com.noteheim.app.revokeLink
 import com.noteheim.app.setFull
 import io.nayuki.qrcodegen.QrCode
 import kotlinx.coroutines.delay
@@ -124,7 +124,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     var side by remember { mutableIntStateOf(0) }
     var devices by remember { mutableStateOf<List<Device>?>(null) }
     var people by remember { mutableStateOf<List<Me>?>(null) }
-    var links by remember { mutableStateOf<List<Pair<Share, String>>?>(null) }
+    var links by remember { mutableStateOf<List<Pair<Link, String>>?>(null) }
     var qr by remember { mutableStateOf<QrCode?>(null) }
     var busy by remember { mutableStateOf(false) }
     var failed by remember { mutableStateOf("") }
@@ -159,11 +159,15 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     }
     suspend fun load() {
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
-        if (page == Page.Links) links = listShares().map { s ->
-            val name = if (s.file_id.isNotEmpty()) Repo.file(s.message_id, s.file_id)?.name else Repo.find(s.message_id)?.let {
-                if (s.poll != null) parsePoll(it)?.question ?: "a poll" else if (s.list != null) parseSnippet(it)?.run { title.ifEmpty { "a snippet" } } ?: parseList(it)?.run { title.ifEmpty { rows.first().text } } ?: "a checklist" else if (parsePlace(it.body)?.live != null) "a live location" else "a location"
+        if (page == Page.Links) links = allLinks().map { l ->
+            val note = Repo.find(l.message_id)
+            val name = when (l.kind) {
+                Target.file -> note?.files?.find { it.id == l.file_id }?.name
+                Target.place -> note?.let { if (parsePlace(it.body)?.live != null) "a live location" else "a location" }
+                Target.poll -> note?.let { parsePoll(it)?.question ?: "a poll" }
+                Target.note -> note?.let { parseSnippet(it)?.run { title.ifEmpty { "a snippet" } } ?: parseList(it)?.run { title.ifEmpty { rows.first().text } } ?: "a checklist" }
             }
-            s to (name ?: "something that isn't on this phone yet")
+            l to (name ?: "something that isn't on this phone yet")
         }
         if (page == Page.Plan) {
             account = getAccount()
@@ -347,11 +351,12 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Problem()
                         val all = links
                         if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)
-                        for ((share, name) in all.orEmpty()) {
-                            Entry(if (share.file_id.isEmpty()) name.replaceFirstChar(Char::uppercase) else name, "${if (share.list == LinkKind.write) "Can change it. " else if (share.poll == LinkKind.write) "Can vote. " else if (share.list != null || share.poll != null) "Read-only. " else ""}Created ${seen(share.created_at)}", "Revoke", busy) {
+                        for ((link, name) in all.orEmpty()) {
+                            val what = if (link.write) if (link.kind == Target.poll) "Can vote. " else "Can change it. " else if (link.kind == Target.poll || link.kind == Target.note) "Read-only. " else ""
+                            Entry(if (link.kind == Target.file) name else name.replaceFirstChar(Char::uppercase), "${what}Created ${seen(link.created_at)}", "Revoke", busy) {
                                 ask = Question("Revoke the link to ${name.removeSuffix("?")}? It stops working for everyone who has it.", "Revoke") {
                                     run {
-                                        if (share.list != null) Lists.revoke(share.message_id, share.list) else revokeShare(share)
+                                        revokeLink(link.file_id ?: link.message_id, link.kind, if (link.write) LinkKind.write else LinkKind.read)
                                         load()
                                     }
                                 }

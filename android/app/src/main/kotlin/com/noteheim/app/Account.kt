@@ -11,9 +11,8 @@ private val device = "${Build.MANUFACTURER.replaceFirstChar(Char::uppercase)} ${
 suspend fun status(): Status {
     val s = Repo.api.call<Status>("GET", "/api/status")
     if (s.app != "noteheim") throw ApiException(0, "There is no Noteheim server at this address.")
-    if (s.id == null) throw ApiException(0, "This server is too old for this app. Update the server first.")
+    if (s.api != 1 || s.id == null) throw ApiException(0, "This app and the server have different versions. Update both.")
     if (s.cloud != Repo.api.session.cloud) Repo.api.session = Repo.api.session.copy(cloud = s.cloud)
-    if (Repo.local && !s.dates) throw ApiException(0, "This server is too old to keep the dates of your notes. Update the server first.")
     return s
 }
 
@@ -22,11 +21,10 @@ private suspend fun passwordKeys(name: String, password: String) = fromPassword(
 /** [code] is from the e-mail, [replace] is a device to sign out because there are too many, [empty] erases notes that no device can read anymore, [human] is from the check for robots. */
 suspend fun signIn(name: String, password: String, setup: Boolean, code: String? = null, replace: Long? = null, empty: Boolean = false, human: String? = null) {
     val keys = passwordKeys(name, password)
-    val path = if (setup) "/api/setup" else "/api/login"
-    suspend fun login(legacy: String?) =
-        Repo.api.call<Login>("POST", path, obj("name" to name.trim(), "auth" to keys.auth, "legacy" to legacy, "device" to device, "native" to true, "code" to code, "replace" to replace, "human" to human))
-    var login = login(null)
-    if (login.legacy != null) login = login(legacyHash(password, login.legacy))
+    val login = Repo.api.call<Login>(
+        "POST", if (setup) "/api/setup" else "/api/login",
+        obj("name" to name.trim(), "auth" to keys.auth, "device" to device, "native" to true, "code" to code, "replace" to replace, "human" to human),
+    )
     accept(login) { mine ->
         if (empty) Repo.api.call<Unit>("POST", "/api/empty", obj("auth" to keys.auth))
         accountKey(if (empty) login.copy(key = null) else login, keys.wrap, mine)
@@ -65,10 +63,7 @@ private suspend fun accountKey(login: Login, wrap: ByteArray, mine: String): Str
         throw ApiException(0, "The password was reset on the server, but your notes are still locked with the old one. Sign in first on a device where you used Noteheim before, then here.", Refusal(locked = true))
     }
     val key = if (login.key != null) mine else newKey() // never one from an account on another server
-    Repo.api.call<Unit>(
-        "PUT", "/api/key",
-        obj("key" to wrapKey(wrap, key), "replaces" to login.key, "old_notes_key" to if (login.key == null) oldNotesKey(key) else null),
-    )
+    Repo.api.call<Unit>("PUT", "/api/key", obj("key" to wrapKey(wrap, key), "replaces" to login.key))
     return key
 }
 

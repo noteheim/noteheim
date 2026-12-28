@@ -2,12 +2,20 @@ package com.noteheim.app
 
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
 import java.text.Normalizer
+
+/** What can have a public link. */
+sealed interface Shareable {
+    val id: String
+}
+
+private val memo = Regex("""Voice memo \d{4}-.*""")
 
 /** The same shapes as web/src/lib/types.ts. */
 @Serializable
 data class FileInfo(
-    val id: String,
+    override val id: String,
     val name: String,
     val mime: String,
     val size: Long,
@@ -20,22 +28,20 @@ data class FileInfo(
     val waveform: String? = null,
     /** A video without a sound track. Null when it isn't known. */
     val silent: Boolean? = null,
-    /** Decrypts the file and its thumbnail. Empty for files that were added in version 0.1. */
+    /** Decrypts the file and its thumbnail. */
     val key: String = "",
 ) : Shareable {
-    fun withKey() = if (key.isEmpty()) copy(key = newKey()) else this
-
     val isVideo get() = mime.startsWith("video/")
     val isAudio get() = mime.startsWith("audio/")
 
     /** Recorded here, and shown without the name and size of a file. */
-    val isMemo get() = isAudio && Regex("""Voice memo \d{4}-.*""").matches(name)
+    val isMemo get() = isAudio && memo.matches(name)
     val isVisual get() = (width ?: 0) > 0 && (height ?: 0) > 0 && (isVideo || mime.startsWith("image/"))
 }
 
 @Serializable
 data class Message(
-    val id: String,
+    override val id: String,
     val body: String,
     val created_at: Long,
     val edited_at: Long? = null,
@@ -69,8 +75,12 @@ data class WireMessage(
     /** The copy behind its public link, when it was changed together with the note. */
     val linked: Linked? = null,
 ) {
-    fun open(notes: Notes): Message {
-        val content = if (data == null) Content() else notes.open(id, data) ?: Content(UNREADABLE)
+    /** The answer to a change: the server has stored it. Otherwise this is what it has instead. */
+    val stored get() = data == null && !deleted
+
+    /** With [mine] when that is what was [stored], because the server doesn't send it back. */
+    fun open(notes: Notes, mine: Content = Content()): Message {
+        val content = if (deleted) Content() else if (data == null) mine else notes.open(id, data) ?: Content(UNREADABLE)
         return Message(id, content.body, created_at, edited_at, deleted, seq, content.files, content.preview, content.remind_at)
     }
 }
@@ -124,25 +134,31 @@ val NOBODY = Me(0, "")
     /** Encrypted. Null until the first device creates it. */
     val key: String? = null,
     val token: String = "",
-    /** The account still has its password from version 0.1. This is the salt. */
-    val legacy: String? = null,
 )
 
 @Serializable data class PairCode(val code: String)
 
 @Serializable data class Page(val messages: List<WireMessage>, val cursor: Long = 0, val more: Boolean = false)
 
+/** What was made of each note in a request, see [Repo]. */
+@Serializable data class Answers(val messages: List<JsonObject>)
+
+/** Everything that the server says over the socket. */
 @Serializable data class Batch(
-    /** Null when it's about something else. The rest below comes only from the cloud. */
+    /** Null when it's about something else. */
     val messages: List<WireMessage>? = null,
     val cursor: Long = 0,
     val reset: Boolean = false,
     /** It waits until it's asked for the rest. */
     val more: Boolean = false,
+    /** At first, and when the plan has changed. */
+    val me: Me? = null,
+    /** Some browser of this account is woken up by the server, which needs the times of reminders for it. */
+    val push: Boolean? = null,
+    /** Only in the cloud. */
     val limit: Limit? = null,
-    /** Files that were deleted to make space. */
+    /** Files that were deleted to make space, only in the cloud. */
     val removed: List<String>? = null,
-    val plan: String? = null,
     /** About a live location, passed on from other devices and from visitors of a public link. The server keeps nothing of it. */
     val watch: Watch? = null,
     val live: Position? = null,
@@ -176,12 +192,12 @@ val NOBODY = Me(0, "")
     val poll: PollView? = null,
 )
 
-/** `on`: a browser of this account is woken up by the server, which needs the times of reminders for it. */
-@Serializable data class PushStatus(val on: Boolean = false, val key: String = "", /** It can send them to [Push] too. */ val apps: Boolean = false)
+/** The server's own key, for [Push.register]. */
+@Serializable data class PushKey(val key: String)
 
 @Serializable data class Received(val received: Long)
 
-@Serializable data class Status(val app: String = "", val id: String? = null, val needs_setup: Boolean = false, val dates: Boolean = false, val cloud: Boolean = false)
+@Serializable data class Status(val app: String = "", val id: String? = null, val needs_setup: Boolean = false, val api: Int = 0, val cloud: Boolean = false)
 
 @Serializable data class Device(val id: Long, val device: String, val last_seen: Long, val current: Boolean = false)
 
@@ -223,6 +239,19 @@ fun movedOps(messages: List<Message>, now: Long, n: Long): List<Op> {
     }
 }
 
+/**
+ * What goes out next in a lane, and more than one only if all of them create a note, up to [most]. What is written while
+ * the notes of a phone move to an account goes before them, because they can take weeks in the cloud.
+ */
+fun next(outbox: List<Op>, lane: Lane, most: Int): List<Op> {
+    val stuck = outbox.filter { it.error != null }.mapTo(HashSet()) { it.id }
+    val ready = outbox.filter { it.lane == lane && it.id !in stuck }
+    val old = ready.take(ready.indexOfLast { it.moved } + 1)
+    val written = if (old.isEmpty()) emptyList() else ready.drop(old.size).filter { it.kind == Kind.Create }
+    val first = written.firstOrNull() ?: ready.firstOrNull() ?: return emptyList()
+    return if (first.kind != Kind.Create) listOf(first) else (written + old.ifEmpty { ready }.filter { it.kind == Kind.Create }).take(most)
+}
+
 private val marks = Regex("\\p{M}+")
 val word = Regex("[\\p{L}\\p{N}\\p{M}]+")
 fun fold(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(marks, "").lowercase()
@@ -244,16 +273,16 @@ fun matcher(query: String): (String) -> Boolean {
     return { text -> wanted.isNotEmpty() && wanted.all { " $it" in text } }
 }
 
-/** Applies changes from the server to the window of messages in memory, which starts at `oldest`. */
-fun merge(have: List<Message>, incoming: List<Message>, oldest: Long): List<Message> {
+/** Applies changes from the server to the window of messages in memory, which goes from [oldest] to [newest]. */
+fun merge(have: List<Message>, incoming: List<Message>, oldest: Long, newest: Long = Long.MAX_VALUE): List<Message> {
     val byId = have.associateByTo(LinkedHashMap()) { it.id }
     for (m in incoming) {
         val old = byId[m.id]
         when {
             old != null && old.seq >= m.seq -> {}
             m.deleted -> byId.remove(m.id)
-            old != null || m.created_at > oldest -> byId[m.id] = m
-            // Older than the window: it is in the database and shows up when scrolled to.
+            old != null || m.created_at > oldest && m.created_at < newest -> byId[m.id] = m
+            // Outside of the window: it is in the database and shows up when scrolled to.
         }
     }
     return byId.values.sortedBy { it.created_at }

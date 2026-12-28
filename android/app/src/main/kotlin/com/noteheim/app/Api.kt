@@ -6,9 +6,15 @@ import kotlinx.coroutines.awaitCancellation
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.KSerializer
 import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import kotlinx.serialization.builtins.serializer
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.serializer
 import okhttp3.Call
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.OkHttpClient
@@ -16,6 +22,7 @@ import okhttp3.Request
 import okhttp3.RequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import java.io.IOException
 import java.util.concurrent.TimeUnit
 
 /** The server refused. Anything else that goes wrong (IOException) means it couldn't be reached. */
@@ -40,10 +47,12 @@ data class Session(
     val token: String = "",
     val key: String = "",
     val me: Me? = null,
-    /** It is the hosted service, which sends live changes over a WebSocket and has plans. */
+    /** It is the hosted service, which has plans. */
     val cloud: Boolean = false,
     /** When the server last got the address for pushes, see [Push]. 0 if it can't send any. */
     val push: Long = 0,
+    /** What the server last said in [Batch.push]. */
+    val browsers: Boolean = false,
 ) {
     val notes by lazy { Notes(key) }
 }
@@ -79,19 +88,24 @@ class Api(private val prefs: SharedPreferences) {
         .addInterceptor(decrypt)
         .build()
 
-    /** The server sends a heartbeat every 15 s. Longer silence means the connection is dead. */
-    val streaming: OkHttpClient = http.newBuilder().readTimeout(25, TimeUnit.SECONDS).build()
-
-    /** In the cloud the phone asks. These pings are answered without waking anything up, and don't count. */
+    /** The phone asks whether the connection is still alive. In the cloud these pings don't wake anything up, and don't count. */
     val sockets: OkHttpClient = http.newBuilder().readTimeout(0, TimeUnit.SECONDS).pingInterval(30, TimeUnit.SECONDS).build()
 
     fun url(path: String) = session.url + path
     fun thumb(f: FileInfo) = url("/thumbs/${f.id}#${f.key}")
     fun file(f: FileInfo) = url("/files/${f.id}#${f.key},${f.size}")
 
-    suspend inline fun <reified T> call(method: String, path: String, body: JsonObject? = null): T {
-        val text = send(method, path, body?.let { json.encodeToString(it).toRequestBody(JSON) })
-        return if (T::class == Unit::class) Unit as T else json.decodeFromString(text)
+    suspend inline fun <reified T> call(method: String, path: String, body: JsonObject? = null): T = call(method, path, body, serializer<T>())
+
+    /** Off the main thread, because a page of notes is long. */
+    @Suppress("UNCHECKED_CAST")
+    suspend fun <T> call(method: String, path: String, body: JsonObject?, type: KSerializer<T>): T = withContext(Dispatchers.Default) {
+        val text = send(method, path, body?.run { "$this".toRequestBody(JSON) })
+        try {
+            if (type == Unit.serializer()) Unit as T else json.decodeFromString(type, text)
+        } catch (e: SerializationException) { // the sign-in page of some Wi-Fi
+            throw IOException(e)
+        }
     }
 
     suspend fun send(method: String, path: String, body: RequestBody?): String {
@@ -102,17 +116,16 @@ class Api(private val prefs: SharedPreferences) {
 
 val JSON = "application/json".toMediaType()
 
-fun obj(vararg fields: Pair<String, Any?>) = JsonObject(
-    fields.associate { (k, v) ->
-        k to when (v) {
-            is Boolean -> JsonPrimitive(v)
-            is Number -> JsonPrimitive(v)
-            is JsonObject -> v
-            is List<*> -> kotlinx.serialization.json.JsonArray(v.map { if (it is Number) JsonPrimitive(it) else JsonPrimitive("$it") })
-            else -> JsonPrimitive(v?.toString())
-        }
-    },
-)
+/** Without what is null. */
+fun obj(vararg fields: Pair<String, Any?>) = JsonObject(buildMap { for ((k, v) in fields) if (v != null) put(k, element(v)) })
+
+private fun element(v: Any?): JsonElement = when (v) {
+    is JsonElement -> v
+    is Boolean -> JsonPrimitive(v)
+    is Number -> JsonPrimitive(v)
+    is List<*> -> JsonArray(v.map(::element))
+    else -> JsonPrimitive("$v")
+}
 
 fun Response.checked(): Response {
     if (isSuccessful) return this
