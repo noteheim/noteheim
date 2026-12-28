@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Noteheim
+Comment=A chat with yourself, on every device
+Exec=noteheim
+Icon=com.noteheim.desktop
+Terminal=false
+Categories=Office;
+Keywords=notes;chat;files;reminders;
+StartupNotify=true

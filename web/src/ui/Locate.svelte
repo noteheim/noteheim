@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { formatPlace, metres, type Place } from "../lib/geo";
+  import { formatPlace, metres, parsePlace, type Place } from "../lib/geo";
   import { startLive } from "../lib/live.svelte";
   import { isDesktop } from "../lib/api";
   import { locate } from "../lib/platform";
@@ -28,6 +28,13 @@
     send(formatPlace(chosen ?? place!));
     dialog.close();
   }
+  /** For when the device doesn't know where it is. */
+  function choose() {
+    const last = store.visible.map((m) => parsePlace(m.body)).findLast((p) => p);
+    zoom = last ? 13 : 1;
+    // Nobody is asked where this is, but the clock says which part of the world it could be.
+    chosen = last ? { lat: last.lat, lon: last.lon, acc: null } : { lat: 30, lon: -new Date().getTimezoneOffset() / 4, acc: null };
+  }
   function live(minutes: number) {
     if (minutes > 60 && store.me?.plan === "free") return void (ui.plans = "live");
     startLive(place!, minutes * 60_000);
@@ -40,14 +47,16 @@
 <dialog aria-labelledby="locate-title" {@attach open} onclose={() => (ui.locating = false)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
   <form method="dialog">
     <h1 id="locate-title">Location</h1>
-    <div class="map">{#if place}<Map place={chosen ?? place} move={(p) => (chosen = p)} bind:picked={zoom} />{:else if !failed}<p class="late" role="status">Finding your location…</p>{/if}
-      {#if failed}<p role="alert">{failed}</p>{/if}</div>
-    {#if chosen}<p class="pin">You moved the pin <button type="button" onclick={() => ((chosen = null), (zoom = undefined))}>Put it back</button></p>
+    <div class="map">{#if chosen ?? place}<Map place={(chosen ?? place)!} move={(p) => (chosen = p)} bind:picked={zoom} />{:else if !failed}<p class="late" role="status">Finding your location…</p>{/if}
+      {#if failed && !chosen}<p role="alert">{failed}</p>{/if}</div>
+    {#if chosen && !place}<p>Move the map until the pin is on the right place</p>
+    {:else if chosen}<p class="pin">You moved the pin <button type="button" onclick={() => ((chosen = null), (zoom = undefined))}>Put it back</button></p>
     {:else if place}<p class="pin">{#if place.acc}<span>Accurate to about {metres(place.acc)}</span>{/if}<span>Drag to adjust</span></p>{/if}
-    {#if failed}<button class="primary" type="button" onclick={() => again++}>Try again</button>
-    {:else}<button class="primary" type="button" onclick={pin} disabled={!place}>Send this location</button>{/if}
-    <fieldset disabled={!place}>
-      <legend>Share live location for</legend>
+    {#if failed && !chosen}<button class="primary" type="button" onclick={() => again++}>Try again</button>
+    {:else}<button class="primary" type="button" onclick={pin} disabled={!chosen && !place}>Send this location</button>{/if}
+    {#if !chosen && !place}<button class="secondary" type="button" onclick={choose}>Choose on the map</button>{/if}
+    <fieldset disabled={!place} aria-labelledby="locate-live">
+      <h2 id="locate-live">Share live location for</h2>
       <button class="secondary" type="button" onclick={() => live(15)}>15 min</button>
       <button class="secondary" type="button" onclick={() => live(60)}>1 hour</button>
       <button class="secondary" type="button" onclick={() => live(480)}>8 hours</button>
@@ -68,7 +77,7 @@
   .pin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 24px; }
   .pin button { min-height: 24px; color: var(--link); font-weight: 550; }
   fieldset { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; min-width: 0; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
-  legend { float: left; grid-column: 1 / -1; padding: 0; font-weight: 600; }
+  h2 { grid-column: 1 / -1; margin: 0; font-size: inherit; font-weight: 600; }
   fieldset p { grid-column: 1 / -1; font-size: 13px; }
   .primary, .secondary { min-height: 44px; }
 </style>

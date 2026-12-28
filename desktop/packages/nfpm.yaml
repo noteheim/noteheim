@@ -1,0 +1,33 @@
+# The .deb and .rpm, CI makes them. Usage: VERSION=0.3.0 ARCH=amd64 nfpm package -f packages/nfpm.yaml -p deb
+name: noteheim
+arch: ${ARCH}
+version: ${VERSION}
+maintainer: PoppyCake s. r. o.
+description: A chat with yourself, on every device
+homepage: https://github.com/noteheim/noteheim
+license: GPL-3.0-only
+section: utils
+contents:
+  - { src: target/release/noteheim, dst: /usr/bin/noteheim }
+  - { src: packages/com.noteheim.desktop.desktop, dst: /usr/share/applications/com.noteheim.desktop.desktop }
+  - { src: ../assets/icon.svg, dst: /usr/share/icons/hicolor/scalable/apps/com.noteheim.desktop.svg }
+  - { src: icons/128x128.png, dst: /usr/share/icons/hicolor/128x128/apps/com.noteheim.desktop.png }
+  - { src: packages/noteheim.asc, dst: /usr/share/keyrings/noteheim.asc }
+  - { src: packages/noteheim.sources, dst: /usr/share/noteheim/noteheim.sources, packager: deb }
+  - { src: packages/apparmor, dst: /etc/apparmor.d/noteheim, type: config, packager: deb }
+  - { src: packages/noteheim.repo, dst: /usr/share/noteheim/noteheim.repo, packager: rpm }
+scripts:
+  postinstall: packages/add.sh
+  postremove: packages/remove.sh
+overrides:
+  deb:
+    recommends: [gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, geoclue-2.0]
+  rpm:
+    # By library, because Fedora and openSUSE have different names for the packages.
+    depends: ["libadwaita-1.so.0()(64bit)", "libwebkitgtk-6.0.so.4()(64bit)"]
+    recommends: [gstreamer1-plugins-good, gstreamer1-plugins-bad-free, gstreamer1-plugin-libav, geoclue2]
+deb:
+  # Checked before anything is replaced, so an update on an older system leaves the installed version working.
+  predepends: ["libadwaita-1-0 (>= 1.5)", libwebkitgtk-6.0-4]
+rpm:
+  signature: { key_file: "${KEY_FILE}" }

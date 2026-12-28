@@ -2,7 +2,7 @@
   import { onMount, tick } from "svelte";
   import type { Edits } from "../lib/edit";
   import { blur, formatDuration, formatSize, isVideo, transparent, type Prepared } from "../lib/media";
-  import { isTouch, nativeClipboardImage, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
+  import { isTouch, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
   import { parsePlace } from "../lib/geo";
   import { parseList } from "../lib/list";
   import { parsePoll } from "../lib/poll";
@@ -13,7 +13,9 @@
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
   import Memo from "./Memo.svelte";
-  import Popup, { type Item } from "./Popup.svelte";
+  import Popup from "./Popup.svelte";
+
+  let { signIn }: { signIn: () => void } = $props();
 
   let text = $state(localStorage.getItem("draft") ?? "");
   /** `original` is what was added, `clear` if it's transparent, and `source` is the same with the changes from the editor. */
@@ -40,6 +42,11 @@
   const total = (sizes: number[]) => formatSize(sizes.reduce((a, b) => a + b, 0));
   const before = $derived(total(photos.map((s) => s.source.size)));
   const after = $derived(total(photos.map((s) => s.p.file.size)));
+
+  async function poll() {
+    if (!store.local) return void (ui.poll = true);
+    if (await ui.ask("Polls need an account, so that other people can vote. Your notes will move to it.", "Set up sync", false)) signIn();
+  }
 
   const ready = $derived(!preparing && (!!text.trim() || staged.length > 0));
 
@@ -168,10 +175,12 @@
     if (files.length) {
       e.preventDefault();
       void add(files);
-    } else if (!e.clipboardData.types.length) void nativeClipboardImage().then((f) => f && add([f]));
-    else if (document.activeElement !== input) {
+    } else if (document.activeElement !== input) {
+      const written = e.clipboardData.getData("text/plain");
+      // WebKitGTK doesn't always show the text here, but it can paste it.
+      if (!written) return input.focus();
       e.preventDefault();
-      insert(e.clipboardData.getData("text/plain"));
+      insert(written);
     }
   }
 
@@ -210,7 +219,7 @@
 
   onMount(() => {
     if (!isTouch) input.focus();
-    void onNativeFiles(add, (over) => (dragging = over));
+    void onNativeFiles(add, (over) => (dragging = over), insert);
     void sharedContent().then((s) => {
       if (!s) return;
       if (s.text) text = text ? `${text}\n${s.text}` : s.text;
@@ -265,7 +274,7 @@
     {/if}
     <div class={["row", { recording }]}>
       <button class={["icon-button", "add", { adding }]} aria-label="Add" aria-haspopup="menu" aria-expanded={!!adding} onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); adding = { x: r.left, y: r.top - 6 }; }}><Icon name="plus" /></button>
-      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ["snippet", "Snippet", () => ui.openSnippet({})], ...(store.local ? [] : [["poll", "Poll", () => (ui.poll = true)] as Item]), ["pin", "Location", () => (ui.locating = true)]]} />{/if}
+      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ["snippet", "Snippet", () => ui.openSnippet({})], ["poll", "Poll", poll], ["pin", "Location", () => (ui.locating = true)]]} />{/if}
       <input bind:this={chooser} type="file" multiple hidden onchange={() => (add([...chooser.files!]), (chooser.value = ""))} />
       <textarea bind:this={input} bind:value={text} rows="1" placeholder={staged.length ? "Add a caption" : "Write a note"} aria-label="Note" enterkeyhint={isTouch ? "enter" : "send"} {onkeydown} onbeforeinput={(e) => recording && e.preventDefault()}></textarea>
       {#if isLong(text) && !ui.editing && !staged.length && !preparing}<button class="icon-button" aria-label="Open as a snippet" title="Open as a snippet, with more space and a title" onclick={expand}><Icon name="expand" size={20} /></button>{/if}

@@ -2,7 +2,7 @@ import { ApiError, fileUrl, isDesktop, thumbUrl, toError } from "./api";
 import { openFile, openThumb } from "./crypto";
 import { getUpload, setMeta } from "./db";
 import { forSaving } from "./media";
-import { download, invoke } from "./platform";
+import { download, gtk, invoke } from "./platform";
 import { store } from "./store.svelte";
 import type { FileInfo } from "./types";
 import { ui } from "./ui.svelte";
@@ -52,7 +52,7 @@ async function native(command: "save_file" | "open_file", f: FileInfo) {
  */
 function streamUrl(f: FileInfo): string | null {
   if (store.local) return null;
-  if (isDesktop) return /Linux/.test(navigator.userAgent) ? null : (window as any).__TAURI__.core.convertFileSrc(JSON.stringify(source(f)), "stream");
+  if (isDesktop) return gtk ? null : (window as any).__TAURI__.core.convertFileSrc(JSON.stringify(source(f)), "stream");
   if (!navigator.serviceWorker?.controller) return null;
   // The service worker finds the key here. In the address it would end up in the browser's history.
   void setMeta(`file:${f.id}`, { key: f.key, size: f.size, mime: f.mime, name: f.name });
@@ -130,6 +130,7 @@ export async function copyImage(f: FileInfo) {
     c.getContext("2d")!.drawImage(img, 0, 0);
     return new Promise<Blob>((r) => c.toBlob((b) => r(b!), "image/png"));
   };
+  if (gtk) return invoke("copy_image", await (await png()).arrayBuffer());
   // Safari only allows this when the promise is handed over during the click.
   await navigator.clipboard.write([new ClipboardItem({ "image/png": png() })]);
 }

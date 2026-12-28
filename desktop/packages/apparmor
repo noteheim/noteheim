@@ -1,0 +1,8 @@
+# The web view has its own sandbox, and Ubuntu 24.04 lets only listed programs make one.
+abi <abi/4.0>,
+include <tunables/global>
+
+profile noteheim /usr/bin/noteheim flags=(unconfined) {
+  userns,
+  include if exists <local/noteheim>
+}

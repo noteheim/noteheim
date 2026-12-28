@@ -41,5 +41,6 @@
   form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
   label { width: 100%; display: grid; gap: 8px; font-weight: 600; }
   p { width: 100%; margin: 0; font-size: 14px; color: var(--quiet); }
+  .field { display: grid; align-items: center; } /* WebKit puts the date at the top of a block */
   .danger { margin-right: auto; }
 </style>

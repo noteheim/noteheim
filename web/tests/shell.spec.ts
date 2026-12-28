@@ -8,13 +8,11 @@ async function desktop(server: Server, browser: Browser, ua: string, options = {
   const page = await (await browser.newContext({ ...options, userAgent: `Mozilla/5.0 (${ua}) AppleWebKit/605.1.15 (KHTML, like Gecko)` })).newPage();
   await page.addInitScript(() => {
     const w = window as any;
-    w.pressed = [];
-    w.__BUTTONS__ = "close,unknown:appmenu,minimize,maximize";
-    const button = (name: string) => async () => void w.pressed.push(name);
+    w.header = null;
+    w.listeners = {};
     w.__TAURI__ = {
-      core: { invoke: async () => null },
-      event: { listen: async () => () => {} },
-      window: { getCurrentWindow: () => ({ close: button("close"), minimize: button("minimize"), toggleMaximize: button("maximize") }) },
+      core: { invoke: async (command: string, args: object) => (command === "header" && (w.header = args), null) },
+      event: { listen: async (name: string, f: Function) => ((w.listeners[name] = f), () => {}) },
     };
   });
   await page.goto(server.url);
@@ -25,21 +23,20 @@ async function desktop(server: Server, browser: Browser, ua: string, options = {
 }
 
 for (const [system, ua] of Object.entries(systems))
-  test(`the desktop app on ${system} has the right window buttons`, async ({ server, browser }) => {
+  test(`the desktop app on ${system} has the right header bar`, async ({ server, browser }) => {
     const page = await desktop(server, browser, ua);
     await expect(page.locator("html")).toHaveClass({ linux: /\blinux\b/, macos: /\bmacos\b/, windows: /^(?!.*\b(linux|macos)\b)/ }[system]!);
     const logo = page.locator("header h1 img");
-    await expect(logo).toBeVisible();
-    const controls = page.locator(".window-controls button");
-    if (system !== "linux") return void (await expect(controls).toHaveCount(0));
-    await expect(controls).toHaveCount(3);
-    for (const b of await controls.all()) await b.click();
-    expect(await page.evaluate(() => (window as any).pressed)).toEqual(["close", "minimize", "maximize"]);
-    const x = async (name: string) => (await page.getByRole("button", { name, exact: true }).boundingBox())!.x;
-    expect(await x("Close window")).toBeLessThan(await x("Search"));
-    expect(await x("Search")).toBeLessThan(await x("Minimize"));
-    expect(await x("Close window")).toBeLessThan((await logo.boundingBox())!.x);
-    expect((await logo.boundingBox())!.x).toBeLessThan(60);
+    if (system !== "linux") return void (await expect(logo).toBeVisible());
+    // It's a part of the window there, which tells the page what was chosen in it.
+    await expect(page.locator("#app > header")).toHaveCount(0);
+    await expect.poll(() => page.evaluate(() => (window as any).header)).toMatchObject({ chat: true, status: "" });
+    const choose = (what: string) => page.evaluate((payload) => (window as any).listeners.header({ payload }), what);
+    await choose("search");
+    await expect(page.getByPlaceholder("Search messages and files")).toBeFocused();
+    await page.getByRole("button", { name: "Close search" }).click();
+    await choose("settings");
+    await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   });
 
 for (const system of ["linux", "macos"] as const)
@@ -61,8 +58,8 @@ for (const system of ["linux", "macos"] as const)
     await expect(page.getByRole("heading", { name: /^plus/ })).toBeVisible();
 
     const dialog = (await page.getByRole("dialog", { name: "Plans" }).boundingBox())!;
-    const header = (await page.locator("#app > header").boundingBox())!;
-    expect(dialog.y).toBeGreaterThanOrEqual(header.y + header.height);
+    const header = await page.locator("#app > header").boundingBox({ timeout: 1000 }).catch(() => null);
+    expect(dialog.y).toBeGreaterThanOrEqual(header ? header.y + header.height : 1);
     expect(dialog.y + dialog.height).toBeLessThan(400);
     expect(dialog.x).toBeGreaterThan(0);
   });

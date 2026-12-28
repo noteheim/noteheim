@@ -3,7 +3,7 @@
   import { isVisual } from "../lib/media";
   import { getMessage } from "../lib/db";
   import { isSnippet, parseSnippet, unmarked } from "../lib/snippet";
-  import { copy, installUpdate, isTouch, onReminder } from "../lib/platform";
+  import { copy, gtk, installUpdate, isTouch, onHeader, onReminder, setHeader } from "../lib/platform";
   import { parsePlace, readable } from "../lib/geo";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/outbox";
@@ -14,7 +14,6 @@
   import Composer from "./Composer.svelte";
   import Icon from "./Icon.svelte";
   import Menu from "./Menu.svelte";
-  import WindowControls from "./WindowControls.svelte";
 
   let { signedOut }: { signedOut: () => void } = $props();
 
@@ -317,6 +316,11 @@
     else void go(index + (e.shiftKey ? -1 : 1));
   }
 
+  function openSearch() {
+    searching = true;
+    input?.select();
+  }
+
   function closeSearch() {
     searching = false;
     query = "";
@@ -344,13 +348,17 @@
     if (document.querySelector("dialog[open]") || ui.menu) return;
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === "f") {
       e.preventDefault();
-      searching = true;
-      input?.select();
+      openSearch();
     } else if (e.key === "Escape") {
       if (ui.selected.size) ui.selected = new Set();
       else if (searching) closeSearch();
     }
   }
+
+  const status = $derived(store.online || store.local ? "" : navigator.onLine ? "Connecting…" : "Offline");
+  $effect(() => setHeader({ chat: true, status, update: ui.update, updating: ui.updating }));
+  $effect(() => () => setHeader({}));
+  onHeader((what) => (what === "search" ? openSearch() : what === "settings" ? (ui.settings = true) : installUpdate()));
 
   // Not when it comes back after a selection was cancelled.
   const focus = (el: HTMLInputElement) => void (query || el.focus());
@@ -359,9 +367,9 @@
 
 <svelte:window {onkeydown} />
 
+{#if !gtk || searching || ui.selected.size}
 <header data-tauri-drag-region="deep">
   <div class="column">
-    <WindowControls side="left" />
     {#if ui.selected.size}
       <button class="icon-button" aria-label="Cancel selection" onclick={() => (ui.selected = new Set())}><Icon name="close" /></button>
       <h1>{ui.selected.size} selected</h1>
@@ -387,14 +395,14 @@
         />
       </label>
     {:else}
-      <h1 class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Noteheim{#if !store.online && !store.local}<small role="status">{navigator.onLine ? "Connecting…" : "Offline"}</small>{/if}</h1>
+      <h1 class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Noteheim{#if status}<small role="status">{status}</small>{/if}</h1>
       {#if ui.update}<button class={["primary", "update", { busy: ui.updating }]} title="Noteheim {ui.update} is here" onclick={installUpdate} disabled={ui.updating}>{ui.updating ? "Updating…" : "Update"}</button>{/if}
-      <button class="icon-button" aria-label="Search" onclick={() => (searching = true)}><Icon name="search" /></button>
+      <button class="icon-button" aria-label="Search" onclick={openSearch}><Icon name="search" /></button>
       <button class="icon-button" aria-label="Settings" onclick={() => (ui.settings = true)}><Icon name="settings" /></button>
     {/if}
-    <WindowControls side="right" />
   </div>
 </header>
+{/if}
 
 <div class="stage">
   <div class="scroller" bind:this={scroller} {onscroll}>
@@ -438,7 +446,7 @@
   <button class={["icon-button", "jump", { away: away || to !== Infinity }]} aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
 </div>
 
-<Composer />
+<Composer signIn={signedOut} />
 {#if ui.menu}<Menu {...ui.menu} />{/if}
 {#if dialogs && ui.reminding}<dialogs.Remind message={ui.reminding} />{/if}
 {#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}

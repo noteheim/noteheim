@@ -14,7 +14,7 @@
 - a player for all audio files, with a waveform you can seek in and a speed of 1.5× or 2×. Files from older versions get their waveform when you play them for the first time
 - transcripts of memos, made on your device. Turn them on in Settings and choose languages, about 40 MB is downloaded for the first one. "Transcribe" in the menu does it with any audio file
 - locations - send where you are, or share it live for 15 minutes, 1 hour or 8 hours (up to 1 hour in the free plan of Noteheim Cloud). A live location is encrypted, and leaves your device only while somebody looks at it
-- the pin can be put anywhere before you send it: drag the map, tap it or use the arrow keys, and zoom in or out. A live location always shares where you really are
+- the pin can be put anywhere before you send it: drag the map, tap it or use the arrow keys, and zoom in or out. In the web and desktop apps it also works when your device can't find where you are. A live location always shares where you really are
 - public links to locations, also live ones
 - maps come from OpenFreeMap and have the colors of Noteheim, also dark ones. To load them only after a tap, turn off "Show maps right away" in Settings
 - a photo can be changed before you send it. Press it in the text field to crop, turn or straighten it, paint on it or write on it. You can open it again and go on, until the note is saved
@@ -27,6 +27,7 @@
 - the web app downloads about a quarter less when it opens, and the page of a public link about half
 - up to 200 notes are saved with one request, and a small photo needs one instead of two. So notes written offline, or before you had an account, get to the server faster
 - your own server wakes up only the devices that a change is for
+- the Linux app has a GTK 4 and libadwaita window, with a header bar and menu like other GNOME apps. The `.deb` and `.rpm` need libadwaita 1.5 (Ubuntu 24.04, Debian 13, Fedora 40 or newer), on an older system use Flatpak. Your notes stay
 - a plus replaces the paper clip next to the text field, with files and location under it
 - GIFs are sent as videos without sound, which are usually several times smaller. Transparent ones stay GIFs, and so do all of them where the app or browser can't make a video. To send the original, turn off "Compress images"
 - videos without sound play by themselves in the chat, up to 20 MB and only while you see them. The system's setting for less motion turns it off. Videos you have already saved keep the play button

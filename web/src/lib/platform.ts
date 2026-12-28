@@ -8,6 +8,8 @@ export const invoke = (command: string, args?: object, options?: object): Promis
 
 /** Whose look the desktop app takes on, see shell.css. */
 export const shell = !isDesktop ? "" : /Mac/.test(navigator.userAgent) ? "macos" : /Linux/.test(navigator.userAgent) ? "linux" : "";
+/** There the header bar isn't in the page, see desktop/src/linux.rs. */
+export const gtk = shell === "linux";
 
 export const isTouch = matchMedia("(pointer: coarse)").matches;
 
@@ -40,7 +42,7 @@ export const alone = async (name: string, f: () => Promise<void>): Promise<void>
 
 /* ---------- Location ---------- */
 
-const LOST = "Your location can't be found. It may help to go outside or to turn on Wi-Fi.";
+const LOST = `Your location can't be found. It may help to ${gtk ? "turn on Wi-Fi and Location in the privacy settings of this computer" : "go outside or to turn on Wi-Fi"}.`;
 type Fix = { lat: number; lon: number; acc: number };
 
 /** Follows where this device is, until the returned function is called. `denied`: it won't get better by waiting. */
@@ -132,6 +134,7 @@ export function onReminder(open: (id: string) => void) {
 }
 
 export async function copy(text: string) {
+  if (gtk) return invoke("copy", { text });
   try {
     await navigator.clipboard.writeText(text);
   } catch {
@@ -154,7 +157,7 @@ export function pastedFiles(data: DataTransfer): File[] {
 }
 
 /** WebKitGTK gives web pages neither dropped files nor pasted images, so on Linux the app shell reads them. */
-export async function onNativeFiles(add: (files: File[]) => void, hover: (over: boolean) => void) {
+export async function onNativeFiles(add: (files: File[]) => void, hover: (over: boolean) => void, insert: (text: string) => void) {
   if (!isDesktop) return;
   const { listen } = (window as any).__TAURI__.event;
   const read = async (paths: string[]) => {
@@ -169,12 +172,20 @@ export async function onNativeFiles(add: (files: File[]) => void, hover: (over: 
   await listen("tauri://drag-enter", () => hover(true));
   await listen("tauri://drag-leave", () => hover(false));
   await listen("tauri://drag-drop", (e: { payload: { paths: string[] } }) => (hover(false), read(e.payload.paths)));
+  await listen("insert", (e: { payload: string }) => insert(e.payload));
 }
 
-export async function nativeClipboardImage(): Promise<File | null> {
-  if (!isDesktop || !/Linux/.test(navigator.userAgent)) return null;
-  const png: ArrayBuffer | null = await invoke("clipboard_image").catch(() => null);
-  return png?.byteLength ? new File([png], "Pasted image.png", { type: "image/png" }) : null;
+/** What the header bar of GTK shows, and what is chosen in it. */
+export const setHeader = (header: { chat?: boolean; status?: string; update?: string; updating?: boolean }) => void (gtk && invoke("header", header));
+export const onHeader = (choose: (what: "search" | "settings" | "install") => void) =>
+  void (gtk && (window as any).__TAURI__.event.listen("header", (e: any) => choose(e.payload)));
+if (gtk) {
+  void (window as any).__TAURI__.event.listen("say", (e: { payload: string }) => ui.say(e.payload));
+  let covered = false;
+  new MutationObserver(() => {
+    const on = !!document.querySelector("dialog[open]");
+    if (on !== covered) void invoke("covered", { on: (covered = on) });
+  }).observe(document, { subtree: true, childList: true, attributeFilter: ["open"] });
 }
 
 function guessType(path: string) {

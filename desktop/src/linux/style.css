@@ -1,0 +1,8 @@
+@define-color accent_bg_color #f6b21b;
+@define-color accent_fg_color #1c2326;
+/* From libadwaita 1.6 on, the accent of the desktop is in variables, and those win over the colors above. */
+:root { --accent-bg-color: #f6b21b; --accent-fg-color: #1c2326; --accent-color: oklab(from #f6b21b var(--standalone-color-oklab)); }
+
+/* As dark as the notes are behind a dialog, see dialog::backdrop in web/src/shell.css. */
+.covered > .top-bar { background-image: image(rgba(0, 0, 6, 0.25)); }
+.covered.dark > .top-bar { background-image: image(rgba(0, 0, 6, 0.5)); }

@@ -1,13 +1,12 @@
 <script lang="ts">
   import { claim, resetPassword, sendCode, signIn, status, tryCode, type SignedIn } from "../lib/account";
   import { ApiError, CLOUD, isDesktop, server, setServer, SITE, withScheme, type Refusal } from "../lib/api";
-  import { openLink, shell } from "../lib/platform";
+  import { gtk, openLink, shell } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import { ago } from "../lib/text";
   import { NOBODY } from "../lib/types";
   import { slide, ui } from "../lib/ui.svelte";
   import Human from "./Human.svelte";
-  import WindowControls from "./WindowControls.svelte";
 
   let { done, back }: { done: (s: SignedIn) => Promise<void>; back: () => void } = $props();
 
@@ -155,9 +154,9 @@
 {/snippet}
 {#snippet link(href: string, text: string)}<a {href} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, href)}>{text}</a>{/snippet}
 
-{#if shell}
+{#if shell && !gtk}
   <header class="titlebar" data-tauri-drag-region="deep">
-    <div class="column"><WindowControls side="left" /><WindowControls side="right" /></div>
+    <div class="column"></div>
   </header>
 {/if}
 <main class={{ branded }}>

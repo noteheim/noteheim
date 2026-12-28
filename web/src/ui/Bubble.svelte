@@ -110,7 +110,7 @@
   id="m-{m.id}"
   class={{ selected: ui.selected.has(m.id), flash: ui.highlight === m.id, selecting, active, fresh }}
   onclickcapture={clickCapture}
-  onpointerdown={() => (selection = String(getSelection()))}
+  onpointerdown={(e) => (selection = getSelection()?.containsNode(e.currentTarget, true) ? String(getSelection()) : "")}
   oncontextmenu={(e) => {
     // Keep the browser's own menu for selected text and links, except a preview, which fills the whole note.
     if ((e.target as Element).closest("a[href]:not(.preview)") || selection) return;

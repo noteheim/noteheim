@@ -60,8 +60,8 @@ jobs:
         include:
           - { name: macos, os: macos-15-intel, args: "--target universal-apple-darwin --bundles app,dmg", out: universal-apple-darwin/release }
           - { name: windows, os: windows-2025, args: --bundles nsis, out: release }
-          - { name: linux-amd64, os: ubuntu-22.04, args: "--bundles deb,rpm", out: release }
-          - { name: linux-arm64, os: ubuntu-22.04-arm, args: "--bundles deb,rpm", out: release }
+          - { name: linux-amd64, os: ubuntu-24.04, arch: amd64, out: release }
+          - { name: linux-arm64, os: ubuntu-24.04-arm, arch: arm64, out: release }
     runs-on: ${{ matrix.os }}
     defaults:
       run: { shell: bash }
@@ -70,7 +70,7 @@ jobs:
       - uses: actions/setup-node@v7
         with: { node-version: 24, cache: npm, cache-dependency-path: "*/package-lock.json" }
       - if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y libwebkit2gtk-4.1-dev librsvg2-dev xvfb
+        run: sudo apt-get update && sudo apt-get install -y libadwaita-1-dev libwebkitgtk-6.0-dev xvfb
       - if: runner.os == 'macOS'
         run: rustup target add x86_64-apple-darwin aarch64-apple-darwin
       - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
@@ -79,18 +79,35 @@ jobs:
       - run: cargo test --locked
         working-directory: desktop
       # Only releases are signed for updates, because a pull request from a fork has no secrets.
-      - run: |
-          if [ -n "$KEY" ]; then export TAURI_SIGNING_RPM_KEY="$KEY"; fi
-          npx tauri build ${{ matrix.args }} $([ "$GITHUB_REF_TYPE" = tag ] && echo '--config {"bundle":{"createUpdaterArtifacts":true}}')
+      - if: runner.os != 'Linux'
+        run: npx tauri build ${{ matrix.args }} $([ "$GITHUB_REF_TYPE" = tag ] && echo '--config {"bundle":{"createUpdaterArtifacts":true}}')
         working-directory: desktop
         env:
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+      - if: runner.os == 'Linux'
+        name: Linux packages
+        run: |
+          cargo build --release --locked
+          export VERSION=$(node -p 'require("../web/package.json").version')
+          if [ -n "$KEY" ]; then export KEY_FILE="$RUNNER_TEMP/packages.asc"; echo "$KEY" > "$KEY_FILE"; fi
+          mkdir -p target/release/bundle/{deb,rpm}
+          for f in "deb/Noteheim_${VERSION}_$ARCH.deb" "rpm/Noteheim-$VERSION-1.$(uname -m).rpm"; do
+            go run github.com/goreleaser/nfpm/v2/cmd/nfpm@v2.49.2 package -f packages/nfpm.yaml -t "target/release/bundle/$f"
+            if [ "$GITHUB_REF_TYPE" = tag ]; then npx tauri signer sign "target/release/bundle/$f"; fi
+          done
+          # The app has to be installed to open, AppArmor in Ubuntu 24.04 stops it otherwise.
+          sudo apt-get install -y ./target/release/bundle/deb/*.deb
+        working-directory: desktop
+        env:
+          ARCH: ${{ matrix.arch }}
           KEY: ${{ secrets.PACKAGES_KEY }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
       - name: It opens
         env: { NOTEHEIM_UPDATES: "off" }
         run: |
-          app=desktop/target/${{ matrix.out }}/noteheim
+          app=${{ runner.os == 'Linux' && '/usr/bin/noteheim' || format('desktop/target/{0}/noteheim', matrix.out) }}
           for _ in 1 2 3; do
             NOTEHEIM_TIMING=1 ${{ runner.os == 'Linux' && 'xvfb-run -a dbus-run-session' || '' }} "$app" > opened.txt 2>&1 &
             for _ in $(seq 60); do grep -q 'on screen' opened.txt && break; sleep 0.5; done

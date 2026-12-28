@@ -319,3 +319,41 @@ test("the free plan shares for at most an hour", async ({ server, browser }) => 
   await expect(a.getByText("On the free plan a live location lasts at most an hour")).toBeVisible();
   await expect(bubbles(a)).toHaveCount(0);
 });
+
+test("a place can be chosen on the map when the device can't be found", async ({ server, browser }) => {
+  const page = await server.device(browser, isolated);
+  await prepare(page);
+  await page.addInitScript(() => (navigator.geolocation.watchPosition = (_, failed) => (failed!({ code: 2, PERMISSION_DENIED: 1 } as GeolocationPositionError), 1)));
+  await page.reload();
+  const open = async () => {
+    await page.getByRole("button", { name: "Add", exact: true }).click();
+    await page.getByRole("menuitem", { name: "Location" }).click();
+    await expect(page.getByRole("alert")).toContainText("can't be found");
+    await page.getByRole("button", { name: "Choose on the map" }).click();
+  };
+  const place = async () => {
+    await page.getByRole("button", { name: "Send this location" }).click();
+    const href = await bubbles(page).last().getByRole("link", { name: "Open in maps" }).last().getAttribute("href");
+    return /(-?[\d.]+)(?:,|%2C)(-?[\d.]+)$/.exec(decodeURIComponent(href!))!.slice(1).map(Number);
+  };
+  await open();
+  const map = page.getByRole("application");
+  const box = (await map.boundingBox())!;
+  const [x, y] = [box.x + box.width / 2, box.y + box.height / 2];
+  // One level closer, where the world is 4096 pixels wide.
+  await page.mouse.move(x, y);
+  await page.mouse.wheel(0, -200);
+  await page.mouse.down();
+  await page.mouse.move(x - 156, y, { steps: 3 });
+  await page.mouse.up();
+  const start = await page.evaluate(() => -new Date().getTimezoneOffset() / 4);
+  const [lat, lon] = await place();
+  expect(lat).toBeCloseTo(30, 0);
+  expect(lon).toBeCloseTo(start + (156 / 4096) * 360, 0);
+  await expect(bubbles(page)).not.toContainText("Accurate");
+  // The next one starts where the last one was.
+  await open();
+  await map.press("ArrowRight");
+  const next = await place();
+  expect(next[1] - lon).toBeCloseTo((20 / 1024 / 2 ** 13) * 360, 4);
+});
