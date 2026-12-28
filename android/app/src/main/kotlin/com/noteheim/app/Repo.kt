@@ -250,8 +250,11 @@ object Repo {
             val messages = open(batch.messages.orEmpty())
             if (!batch.reset && messages.isNotEmpty()) db.save(messages, "cursor" to batch.cursor)
             scope.launch {
+                // A new connection doesn't say that there are none.
+                if (batch.lists != null || !online.value) Lists.all = batch.lists.orEmpty()
                 receive(batch, messages)
                 Live.heard(batch)
+                Lists.check()
             }
             return more(batch)
         }
@@ -295,6 +298,9 @@ object Repo {
                 val m = json.decodeFromString<Batch>(text)
                 if (m.messages != null) {
                     if (!withContext(Dispatchers.IO) { got(m) }) return
+                } else if (m.lists != null) {
+                    Lists.all = m.lists
+                    Lists.check()
                 } else Live.heard(m)
                 if (m.more) ws.send("more")
                 m.limit?.let(::warn)
@@ -600,6 +606,7 @@ object Repo {
 
     private suspend fun forget() {
         Live.forget()
+        Lists.forget()
         Speech.forget()
         hangUp()
         forgetShowing()
@@ -648,10 +655,10 @@ object Repo {
     private val running = HashSet<Lane>()
     private val sending = HashMap<String, Job>()
 
-    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false) {
+    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false, base: String? = null) {
         val now = System.currentTimeMillis()
         last = maxOf(last + 1, now * 1000)
-        val op = Op(last, kind, id, body, files, remindAt, lane, now, quiet = quiet)
+        val op = Op(last, kind, id, body, files, remindAt, lane, now, quiet = quiet, base = base)
         outbox.update { it + op }
         scope.launch(disk) { db.put(op) }
         pump(lane)
@@ -683,6 +690,15 @@ object Repo {
         enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text)
     }
 
+    /** A change of a checklist from [base]. It isn't marked as edited, because every tick is one. */
+    fun editList(id: String, base: String, body: String) {
+        val ops = outbox.value.filter { it.id == id }
+        // Two that are waiting become one. Not when the first one is on its way, because the server may have it already.
+        val joined = ops.lastOrNull()?.takeIf { it.base != null && it.body == base && (ops.size > 1 || id !in sending) }
+        if (joined != null) dequeue(listOf(joined))
+        enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, quiet = true, base = joined?.base ?: base)
+    }
+
     /** Something the app has found out about a note, see [Op.quiet]. */
     fun amend(id: String, body: String) {
         dequeue(outbox.value.filter { it.id == id && it.quiet }) // only the newest counts
@@ -695,9 +711,12 @@ object Repo {
         ring()
     }
 
+    /** As the server has it. */
+    suspend fun saved(id: String): Message? = messages.value.find { it.id == id } ?: withContext(disk) { db.get(id) }
+
     /** With this phone's unsent changes. */
     suspend fun find(id: String): Message? {
-        val m = messages.value.find { it.id == id } ?: withContext(disk) { db.get(id) }
+        val m = saved(id)
         return overlay(listOfNotNull(m?.takeIf { !it.deleted }), outbox.value).find { it.id == id }
     }
 
@@ -765,6 +784,7 @@ object Repo {
                         op.kind != Kind.Create -> {
                             dequeue(listOf(op))
                             if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
+                            if (op.base != null) notice.value = "The checklist couldn't be saved. ${e.message}"
                         }
                         else -> {
                             val failed = op.copy(error = e.message, need = if (e.extra.full) e.extra.need else 0, big = e.extra.big)
@@ -789,7 +809,10 @@ object Repo {
             messages.update { all -> all.filter { it.id != op.id } }
             return
         }
-        if (op.kind != Kind.Create) return change(op)
+        if (op.kind != Kind.Create) {
+            change(op)
+            return Lists.check(op.id)
+        }
         for (f in op.files) upload(f)
         // The file is up. Notes written before it go first, so they stay above it, unless they are stuck.
         if (op.lane == Lane.Upload && !op.moved) {
@@ -870,15 +893,16 @@ object Repo {
     }
 
     /** Everything in a note is encrypted together, so the parts that stay the same have to be sent again. */
-    private suspend fun change(op: Op) {
+    suspend fun change(op: Op): Message {
         val notes = api.session.notes
         val edited = op.kind == Kind.Edit
-        var m = messages.value.find { it.id == op.id } ?: withContext(disk) { db.get(op.id) } ?: throw ApiException(404, "This note no longer exists.")
+        var m = saved(op.id) ?: throw ApiException(404, "This note no longer exists.")
         while (!m.deleted) {
             if (op.quiet && written(m.body, op) == m.body) break // somebody has written something in the meantime
             if (!edited && m.body == UNREADABLE) throw ApiException(400, UNREADABLE) // would replace what is there
             if (m.files.any { it.key.isEmpty() }) throw IOException("the server is still encrypting this note from version 0.1")
-            val content = if (edited) Content(op.body, m.files, preview(op.body, m.files), m.remind_at) else Content(m.body, m.files, m.preview, op.remind_at)
+            val body = written(m.body, op)
+            val content = if (edited) Content(body, m.files, preview(body, m.files), m.remind_at) else Content(m.body, m.files, m.preview, op.remind_at)
             val data = notes.seal(op.id, content)
             // A new reminder is sent even if it's due already, because this phone may have been offline until now.
             val pushAt = pushAt(if (edited) future(m.remind_at) else op.remind_at)
@@ -894,6 +918,7 @@ object Repo {
         } catch (e: ApiException) {
             if (e.status != 404 && e.status != 405) throw e
         }
+        return m
     }
 
     private var chunk = 8L * 1024 * 1024

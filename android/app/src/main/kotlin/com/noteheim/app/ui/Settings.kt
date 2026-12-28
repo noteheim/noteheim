@@ -80,6 +80,8 @@ import com.noteheim.app.Account
 import com.noteheim.app.Device
 import com.noteheim.app.Me
 import com.noteheim.app.Plans
+import com.noteheim.app.LinkKind
+import com.noteheim.app.Lists
 import com.noteheim.app.Repo
 import com.noteheim.app.Share
 import com.noteheim.app.Speech
@@ -93,6 +95,7 @@ import com.noteheim.app.formatSpace
 import com.noteheim.app.getAccount
 import com.noteheim.app.getPlans
 import com.noteheim.app.listShares
+import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
 import com.noteheim.app.manage
 import com.noteheim.app.revokeShare
@@ -155,7 +158,9 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     suspend fun load() {
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
         if (page == Page.Links) links = listShares().map { s ->
-            val name = if (s.file_id.isNotEmpty()) Repo.file(s.message_id, s.file_id)?.name else Repo.find(s.message_id)?.let { if (parsePlace(it.body)?.live != null) "a live location" else "a location" }
+            val name = if (s.file_id.isNotEmpty()) Repo.file(s.message_id, s.file_id)?.name else Repo.find(s.message_id)?.let {
+                if (s.list != null) parseList(it)?.run { title.ifEmpty { rows.first().text } } ?: "a checklist" else if (parsePlace(it.body)?.live != null) "a live location" else "a location"
+            }
             s to (name ?: "something that isn't on this phone yet")
         }
         if (page == Page.Plan) {
@@ -292,7 +297,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Box(Modifier.padding(horizontal = 20.dp, vertical = 8.dp)) { Quiet("Signed in to $server as ${me.name}") }
                         if (cloud) Item("Plan", "Your space, and what happens when it's full") { go(Page.Plan) }
                         Item("Devices", "Add another device, or sign one out") { go(Page.Devices) }
-                        Item("Public links", "Files and locations you shared, and revoking them") { go(Page.Links) }
+                        Item("Public links", "What you shared, and revoking it") { go(Page.Links) }
                         if (me.is_admin) Item("People", "Who can use this server") { go(Page.People) }
                         Item("Change password", "Signs out your other devices") { go(Page.Password) }
                         Transcripts { go(Page.Speech) }
@@ -336,15 +341,15 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                     }
 
                     Page.Links -> Section {
-                        Quiet("Anyone with one of these links can open its file or location without signing in. To make one, hold a file or location and choose \"Public link\".")
+                        Quiet("Anyone with one of these links can open its file, location or checklist without signing in. To make one, hold a note and choose \"Public link\".")
                         Problem()
                         val all = links
                         if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)
                         for ((share, name) in all.orEmpty()) {
-                            Entry(if (share.file_id.isEmpty()) name.replaceFirstChar(Char::uppercase) else name, "Created ${seen(share.created_at)}", "Revoke", busy) {
+                            Entry(if (share.file_id.isEmpty()) name.replaceFirstChar(Char::uppercase) else name, "${share.list?.let { if (it == LinkKind.write) "Can change it. " else "Read-only. " }.orEmpty()}Created ${seen(share.created_at)}", "Revoke", busy) {
                                 ask = Question("Revoke the link to $name? It stops working for everyone who has it.", "Revoke") {
                                     run {
-                                        revokeShare(share)
+                                        if (share.list != null) Lists.revoke(share.message_id, share.list) else revokeShare(share)
                                         load()
                                     }
                                 }

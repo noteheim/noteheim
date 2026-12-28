@@ -84,6 +84,7 @@ import com.noteheim.app.formatDuration
 import com.noteheim.app.fileSource
 import com.noteheim.app.folded
 import com.noteheim.app.formatSize
+import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
 import com.noteheim.app.thumbSource
 import java.util.Date
@@ -99,6 +100,8 @@ class BubbleActions(
     val openFile: (FileInfo) -> Unit,
     val saveFile: (FileInfo) -> Unit,
     val plans: () -> Unit,
+    /** Opens the checklist, with a new item if it's true. */
+    val list: (Boolean) -> Unit,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -116,6 +119,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
             withLink(LinkAnnotation.Clickable("all", TextLinkStyles(SpanStyle(c.link, fontWeight = FontWeight.SemiBold))) { if (!selecting) unfolded = true }) { append("Show all") }
         })
     }
+    val list = remember(m.body, m.files) { parseList(m) }
     val place = remember(m.body, m.files) { m.files.isEmpty() && parsePlace(m.body) != null }
     val big = remember(m.body) { m.files.isEmpty() && isBigEmoji(m.body) }
     val bare = visuals.isNotEmpty() && m.body.isEmpty() && others.isEmpty()
@@ -139,7 +143,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                 visuals.size > 1 -> Modifier.width(minOf(limit, 400.dp))
                 place -> Modifier.width(minOf(limit, 320.dp))
                 visuals.size == 1 -> Modifier.width(pictureWidth(visuals[0], limit))
-                else -> Modifier.widthIn(max = limit)
+                else -> Modifier.widthIn(if (list == null) 0.dp else minOf(limit, 260.dp), limit)
             }
             Box(
                 Modifier.then(width).clip(noteShape)
@@ -168,7 +172,8 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                                 }
                             }
                             val link = remember(m) { if (m.preview?.title.isNullOrEmpty()) null else onlyLink(m.body) }
-                            if (place) Box(Modifier.align(Alignment.End)) { stamp() }
+                            if (list != null) Checks(list, m, selecting, actions.tap, { actions.press(null) }, actions.list, stamp)
+                            else if (place) Box(Modifier.align(Alignment.End)) { stamp() }
                             else if (big) {
                                 Text(m.body.trim(), Modifier.align(Alignment.End), fontSize = 46.sp, lineHeight = 54.sp)
                                 Box(Modifier.align(Alignment.End)) { stamp() }

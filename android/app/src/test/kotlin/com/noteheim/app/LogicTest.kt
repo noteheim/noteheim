@@ -369,4 +369,112 @@ class LogicTest {
         // While it's recorded, the loudest moment can be one that isn't shown anymore.
         assertEquals(2 / 3f, heights(listOf(1e-5), 1e-4).single(), .001f)
     }
+
+    /* ---------- Checklists. The same cases as in web/tests/lists.spec.ts ---------- */
+
+    /** "milk, *bread" is a checklist where bread is ticked. "Shopping: milk" has a title. */
+    private fun list(short: String): String {
+        val title = short.substringBefore(": ", "")
+        val items = short.substringAfter(": ").split(", ").map { if (it.startsWith("*")) "- [x] ${it.drop(1)}" else "- [ ] $it" }
+        return (listOf(title).filter { it.isNotEmpty() } + items).joinToString("\n")
+    }
+
+    @Test
+    fun changesOfAChecklistAreMergedByItem() {
+        val cases = listOf(
+            listOf("two ticks", "a1, b2, c3", "*a1, b2, c3", "a1, b2, *c3", "*a1, b2, *c3"),
+            listOf("a tick and a new text", "milk, bread", "*milk, bread", "oat milk, bread", "*oat milk, bread"),
+            listOf("a tick and an untick", "*milk, bread", "milk, bread", "*milk, *bread", "milk, *bread"),
+            listOf("a move and a tick", "a1, b2, c3", "c3, a1, b2", "a1, *b2, c3", "c3, a1, *b2"),
+            listOf("a move and an addition", "a1, b2, c3", "c3, a1, b2", "a1, b2, d4, c3", "c3, a1, b2, d4"),
+            listOf("additions at the end", "a1", "a1, mine", "a1, theirs", "a1, mine, theirs"),
+            listOf("additions in the middle", "a1, b2", "a1, mine, b2", "a1, b2, theirs", "a1, mine, b2, theirs"),
+            listOf("the same addition", "a1", "a1, milk", "a1, bread, *milk", "a1, bread, *milk"),
+            listOf("the same item twice", "a1", "a1, milk, milk", "a1, milk", "a1, milk, milk"),
+            listOf("a deletion and a tick", "a1, b2", "b2", "*a1, b2", "b2"),
+            listOf("a deletion and a new text", "milk, bread", "bread", "oat milk, bread", "oat milk, bread"),
+            listOf("a new text and a deletion", "milk, bread", "oat milk, bread", "bread", "oat milk, bread"),
+            listOf("two new texts", "milk", "oat milk", "milk 2x", "oat milk"),
+            listOf("something else in its place isn't ticked", "milk, bread", "milk, eggs", "milk, *bread", "milk, eggs"),
+            listOf("a title and a tick", "Shopping: a1", "Shop: a1", "Shopping: *a1", "Shop: *a1"),
+            listOf("everything deleted", "a1, b2", "", "a1, *b2", ""),
+            listOf("a list that was empty", "", "milk", "eggs", "milk, eggs"),
+        )
+        for ((what, base, mine, theirs, result) in cases) {
+            val r = list(result)
+            assertEquals(what, r, mergeLists(list(base), list(mine), list(theirs)))
+            // The answer of the server got lost, and the same change is sent again.
+            assertEquals("$what, repeated", r, mergeLists(list(base), list(mine), r))
+        }
+        // A line from an app that doesn't know checklists.
+        assertEquals("- [x] a1\ncall mum", mergeLists("- [ ] a1", "- [x] a1", "- [ ] a1\ncall mum"))
+        val change = op(1, Kind.Edit, "a", list("*a1, b2")).copy(quiet = true, base = list("a1, b2"))
+        assertEquals(list("*a1, *b2"), written(list("a1, *b2"), change))
+        // Two changes that wait here don't mark it as edited.
+        val shown = overlay(listOf(message("a", 1, list("a1, b2, *c3"))), listOf(change, change.copy(n = 2, body = list("*a1, *b2"), base = list("*a1, b2")))).single()
+        assertEquals(list("*a1, *b2, *c3") to null, shown.body to shown.edited_at)
+    }
+
+    @Test
+    fun whateverPeopleDoAtOnceEverybodyEndsWithTheSameChecklist() {
+        val random = kotlin.random.Random(7)
+        var added = 0
+        fun change(body: String): String {
+            val rows = parseList(body)!!.rows.toMutableList()
+            val at = random.nextInt(rows.size)
+            when (random.nextInt(6)) {
+                0, 1 -> rows[at] = rows[at].copy(done = rows[at].done != true)
+                2 -> rows.add(at, Entry("new ${++added}"))
+                3 -> rows.add(Entry("last ${++added}"))
+                4 -> if (rows.size > 2) rows.removeAt(at)
+                else -> random.nextInt(rows.size).let { to -> rows.add(to, rows.removeAt(at)) }
+            }
+            return formatList(Checklist("", rows))
+        }
+        fun texts(s: String) = parseList(s)!!.rows.map { it.text }
+        repeat(3000) {
+            val base = list("milk, *bread, eggs, two apples, coffee")
+            var note = base
+            var copy = base
+            repeat(random.nextInt(1, 5)) { note = change(note) }
+            repeat(random.nextInt(1, 5)) { copy = change(copy) }
+            val both = mergeLists(base, note, copy)
+            // The note is saved and then the app is closed, so another device does it again.
+            assertEquals(both.lines().sorted(), mergeLists(base, both, copy).lines().sorted())
+            assertEquals(texts(both).distinct(), texts(both))
+            for (t in texts(note) + texts(copy)) if (t.startsWith("new") || t.startsWith("last")) assertTrue(t, t in texts(both))
+        }
+    }
+
+    @Test
+    fun aChecklistIsANoteThatOtherAppsCanRead() {
+        val body = "Shopping\n- [ ] milk\n- [x] bread"
+        assertEquals(Checklist("Shopping", listOf(Entry("milk", false), Entry("bread", true))), parseList(body))
+        assertEquals(body, formatList(parseList(body)!!))
+        assertEquals("Shopping\nmilk\nbread", readable(body))
+        assertEquals(Entry("call mum", null), parseList("Shopping\ncall mum\n- [ ] milk")!!.rows[0])
+        assertEquals(listOf(Entry("")), parseList("- [ ]")!!.rows)
+        for (other in listOf("", "milk", "- milk\n- bread", "[x] milk", "a\nb\nc\nd\n- [ ] milk", "geo:1,2")) assertEquals(other, null, parseList(other))
+        assertEquals("- [ ] ", formatList(tidy(Checklist(" ", listOf(Entry(" ", true))))))
+        assertEquals("- [ ] ", EMPTY_LIST)
+        assertEquals(listOf(Entry("a", true)), tidy(Checklist("", listOf(Entry("a ", true), Entry("")))).rows)
+    }
+
+    @Test
+    fun ticksStayWithTheirLines() {
+        fun rows(short: String) = short.split(",").map { Entry(it.removePrefix("*"), it.startsWith("*")) }
+        val cases = listOf(
+            listOf("*milk,bread", "milk,,bread", "*milk,,bread"), // Enter at the end
+            listOf("*milk,bread", ",milk,bread", ",*milk,bread"), // at the start
+            listOf("*milk,bread", "mi,lk,bread", "*mi,lk,bread"), // and in the middle
+            listOf("*milk,bread", "milkbread", "*milkbread"),
+            listOf("milk,*bread", "milk x,bread", "milk x,*bread"),
+            listOf("a,*b,c", "a,c", "a,c"),
+            listOf("a,*b", "a,x,y,b", "a,x,y,*b"),
+            listOf("*a", "", ""),
+        )
+        for ((before, now, after) in cases) assertEquals("$before > $now", rows(after), retick(rows(before), now.split(",")))
+        val lines = pasted("- [x] milk\n* bread\n• eggs\n☑ tea\n[ ] 2 apples\n-5 °C\n")
+        assertEquals(listOf("*milk", "bread", "eggs", "*tea", "2 apples", "-5 °C"), lines.map { (if (it.done == true) "*" else "") + it.text })
+    }
 }

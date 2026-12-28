@@ -45,8 +45,9 @@ fun mapsLink(p: Place) = "https://www.google.com/maps/search/?api=1&query=${digi
 /** For the maps app on this phone, whichever it is. */
 fun geoLink(p: Place) = "${digits(p.lat)},${digits(p.lon)}".let { "geo:$it?q=$it" }
 
-/** What a note says where there is no map: in the search, in reminders and when several are copied. */
-fun readable(body: String): String = parsePlace(body)?.let { "${if (it.live != null) "Live location" else "Location"} ${coordinates(it)}" } ?: body
+/** What a note says where there is no map and no checkbox: in the search, in reminders and when several are copied. */
+fun readable(body: String): String =
+    parsePlace(body)?.let { "${if (it.live != null) "Live location" else "Location"} ${coordinates(it)}" } ?: parseList(body)?.let(::plain) ?: body
 
 /** In metres. Good enough for the distances somebody moves in half a minute. */
 fun distance(a: Place, b: Place): Double {
@@ -62,5 +63,10 @@ fun metres(m: Double) = if (m < 1000) "${ceil(m).toInt()} m" else "${(if (m < 10
 
 fun isLive(p: Place?, now: Long = System.currentTimeMillis()) = p?.live != null && p.live > now
 
-/** What the note says after a change. A quiet one only fills an empty note or moves a live location. */
-fun written(body: String, o: Op) = if (o.kind == Kind.Edit && !(o.quiet && body.isNotEmpty() && parsePlace(body)?.live == null)) o.body else body
+/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Checklists are merged. */
+fun written(body: String, o: Op) = when {
+    o.kind != Kind.Edit -> body
+    o.base != null -> mergeLists(o.base, o.body, body)
+    o.quiet && body.isNotEmpty() && parsePlace(body)?.live == null -> body
+    else -> o.body
+}

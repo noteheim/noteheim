@@ -40,14 +40,19 @@ class Ui : ViewModel() {
     var selected by mutableStateOf<Set<String>>(emptySet())
     var menu by mutableStateOf<Pair<Message, FileInfo?>?>(null)
     var viewing by mutableStateOf<FileInfo?>(null)
-    /** The file or location whose public link is open. */
+
+    /** The checklist that is being edited. */
+    var list by mutableStateOf<ListEditor?>(null)
+        private set
+
+    /** The file, location or checklist whose public link is open. */
     var sharing by mutableStateOf<Shareable?>(null)
     var settings by mutableStateOf(false)
 
     /** The settings open at the transcripts. */
     var speech by mutableStateOf(false)
 
-    /** The plans are open, and why: "links" if someone on the free one wanted a public link, "live" for a long live location. */
+    /** The plans are open, and why: "links" if someone on the free one wanted a public link, "live" for a long live location, "lists" for a link to change a checklist. */
     var plans by mutableStateOf<String?>(null)
     var highlight by mutableStateOf("")
 
@@ -69,12 +74,29 @@ class Ui : ViewModel() {
         Repo.tidy(staged.map { it.id })
     }
 
-    fun save(prefs: SharedPreferences) = prefs.edit()
+    /** Opens a checklist from the chat, or a new one. */
+    fun openList(m: Message? = null, add: Boolean = m == null) {
+        closeList()
+        list = ListEditor(m?.id, m?.body.orEmpty(), add)
+    }
+
+    /** It isn't there anymore. */
+    fun dropList() {
+        list = null
+    }
+
+    fun closeList() {
+        list?.close()
+        list = null
+    }
+
+    fun save(prefs: SharedPreferences) = prefs.also { list?.flush() }.edit()
         .putString("draft", if (editing != null) aside else text.text.toString())
         .putString("staged", json.encodeToString(staged.toList()))
         .apply()
 
     fun clear() {
+        list = null
         edit(null)
         text.setTextAndPlaceCursorAtEnd("")
         staged.toList().forEach(::unstage)
