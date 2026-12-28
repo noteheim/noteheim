@@ -1,7 +1,7 @@
 use crate::{
-    auth::{random_hex, MediaUser, User},
-    db::now,
-    lists, polls, App, Error, Result,
+    auth::{Auth, MediaAuth},
+    db::Op,
+    App, Error, Result,
 };
 use axum::{
     body::{Body, Bytes},
@@ -11,11 +11,11 @@ use axum::{
     Json,
 };
 use futures_util::StreamExt;
-use rusqlite::{params, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use std::{
-    path::PathBuf,
+    path::{self, PathBuf},
     sync::Arc,
     time::{Duration, SystemTime},
 };
@@ -25,7 +25,6 @@ use tower_http::services::ServeFile;
 
 const ABANDONED: Duration = Duration::from_secs(24 * 3600);
 const MAX_THUMB: usize = 512 * 1024;
-pub const MAX_SHARE: usize = 16 * 1024;
 
 /// Ids become file names, so only a canonical UUID is accepted.
 pub fn check_id(id: &str) -> Result<()> {
@@ -37,52 +36,61 @@ pub fn check_id(id: &str) -> Result<()> {
     ok.then_some(()).ok_or_else(|| Error::bad("Invalid id"))
 }
 
-pub fn unlink(app: &App, id: &str) {
-    let _ = std::fs::remove_file(app.file(id));
-    let _ = std::fs::remove_file(app.thumb(id));
+/// Of the server's folder.
+pub fn unlink(dir: &path::Path, id: &str) {
+    let _ = std::fs::remove_file(file(dir, id));
+    let _ = std::fs::remove_file(thumb(dir, id));
+}
+
+fn file(dir: &path::Path, id: &str) -> PathBuf {
+    dir.join("files").join(id)
+}
+
+fn thumb(dir: &path::Path, id: &str) -> PathBuf {
+    file(dir, &format!("{id}.thumb"))
+}
+
+/// The ids of files that a query with one number returns.
+pub fn ids(db: &Connection, sql: &str, n: i64) -> Result<Vec<String>> {
+    Ok(db.prepare_cached(sql)?.query_map([n], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?)
 }
 
 impl App {
-    pub fn file(&self, id: &str) -> PathBuf {
-        self.dir.join("files").join(id)
-    }
-
-    pub fn thumb(&self, id: &str) -> PathBuf {
-        self.dir.join("files").join(format!("{id}.thumb"))
-    }
-
     /// The length on disk is the only record of upload progress, so it is right even after a crash.
     pub fn received(&self, id: &str) -> u64 {
-        std::fs::metadata(self.file(id)).map_or(0, |m| m.len())
+        std::fs::metadata(file(&self.dir, id)).map_or(0, |m| m.len())
     }
 
-    /// Deletes uploads that never became part of a message, and files nothing refers to.
-    pub async fn collect_garbage(self: &Arc<Self>) -> Result<()> {
+    /// Deletes uploads that never became part of a note.
+    pub async fn collect_abandoned(self: &Arc<Self>) -> Result<()> {
         let app = self.clone();
-        let names = tokio::task::spawn_blocking(move || -> Result<Vec<_>> {
-            Ok(std::fs::read_dir(app.dir.join("files"))?.flatten().map(|e| e.file_name()).collect())
+        self.run(move |db| {
+            let waiting: Vec<String> = db.prepare("SELECT id FROM file WHERE message_n IS NULL")?.query_map([], |r| r.get(0))?.collect::<rusqlite::Result<_>>()?;
+            for id in waiting {
+                let changed = std::fs::metadata(file(&app.dir, &id)).and_then(|m| m.modified());
+                if changed.map_or(true, |t| SystemTime::now().duration_since(t).is_ok_and(|age| age > ABANDONED)) {
+                    db.execute("DELETE FROM file WHERE id = ?", [&id])?;
+                    unlink(&app.dir, &id);
+                }
+            }
+            Ok(())
         })
         .await
-        .map_err(|e| Error::internal(e.to_string()))??;
+    }
+
+    /// Deletes what a crash has left between the database and the disk. Only needed after a start.
+    pub async fn collect_strays(self: &Arc<Self>) -> Result<()> {
+        let mut names = std::fs::read_dir(self.dir.join("files"))?.flatten().map(|e| e.file_name()).peekable();
         // Nobody can read or write meanwhile, so an account with 100,000 files is not checked at once.
-        for some in names.chunks(200) {
-            let (app, some) = (self.clone(), some.to_vec());
+        while names.peek().is_some() {
+            let (app, some) = (self.clone(), names.by_ref().take(200).collect::<Vec<_>>());
             self.run(move |db| {
+                let mut known = db.prepare_cached("SELECT 1 FROM file WHERE id = ?")?;
                 for name in some {
                     let name = name.to_string_lossy();
                     let id = name.trim_end_matches(".thumb");
-                    let attached: Option<bool> = db
-                        .prepare_cached("SELECT EXISTS(SELECT 1 FROM message_file WHERE file_id = f.id) FROM file f WHERE f.id = ?")?
-                        .query_row([id], |r| r.get(0))
-                        .optional()?;
-                    let old = || {
-                        std::fs::metadata(app.dir.join("files").join(&*name))
-                            .and_then(|m| m.modified())
-                            .is_ok_and(|t| SystemTime::now().duration_since(t).is_ok_and(|age| age > ABANDONED))
-                    };
-                    if attached.is_none() || (attached == Some(false) && old()) {
-                        db.execute("DELETE FROM file WHERE id = ?", [id])?;
-                        unlink(&app, id);
+                    if !known.exists([id])? {
+                        unlink(&app.dir, id);
                     }
                 }
                 Ok(())
@@ -100,57 +108,59 @@ pub struct NewFile {
 }
 
 /// Announces a file and says how much of it is already here. Safe to repeat: that is how an upload resumes.
-pub async fn create(State(app): State<Arc<App>>, user: User, Json(f): Json<NewFile>) -> Result<Json<Value>> {
-    check_id(&f.id)?;
-    if f.size < 0 {
+fn announce(op: &Op, id: &str, size: i64) -> Result<u64> {
+    check_id(id)?;
+    if size < 0 {
         return Err(Error::bad("Invalid file"));
     }
-    let a = app.clone();
-    app.run(move |db| {
-        db.execute(
-            "INSERT INTO file (id, user_id, name, mime, size) VALUES (?, ?, '', '', ?) ON CONFLICT DO NOTHING",
-            params![f.id, user.id, f.size],
-        )?;
-        owned(db, &f.id, user.id)?;
-        if f.size == 0 {
-            std::fs::File::create(a.file(&f.id))?;
-        }
-        Ok(Json(json!({ "received": a.received(&f.id) })))
-    })
-    .await
+    let new = op.db.prepare_cached("INSERT INTO file (id, user_id, size) VALUES (?, ?, ?) ON CONFLICT DO NOTHING")?.execute(params![id, op.user.id, size])?;
+    owned(op, id)?;
+    if new == 1 {
+        std::fs::File::create(file(&op.app.dir, id))?; // its time says how old an unfinished upload is
+    }
+    Ok(op.app.received(id))
 }
 
-fn owned(db: &rusqlite::Connection, id: &str, user: i64) -> Result<u64> {
-    db.query_row("SELECT size FROM file WHERE id = ? AND user_id = ?", params![id, user], |r| r.get::<_, i64>(0))
+pub async fn create(State(app): State<Arc<App>>, auth: Auth, Json(f): Json<NewFile>) -> Result<Json<Value>> {
+    let received = app.signed_in(auth, move |op| announce(op, &f.id, f.size)).await?;
+    Ok(Json(json!({ "received": received })))
+}
+
+fn owned(op: &Op, id: &str) -> Result<u64> {
+    op.db
+        .prepare_cached("SELECT size FROM file WHERE id = ? AND user_id = ?")?
+        .query_row(params![id, op.user.id], |r| r.get::<_, i64>(0))
         .optional()?
         .map(|s| s as u64)
         .ok_or_else(Error::not_found)
 }
 
 #[derive(Deserialize)]
-pub struct Offset {
+pub struct Part {
     offset: u64,
+    /// Of the whole file, so that a small one doesn't have to be announced before.
+    size: Option<i64>,
 }
 
-pub async fn upload(
-    State(app): State<Arc<App>>,
-    user: User,
-    Path(id): Path<String>,
-    Query(Offset { offset }): Query<Offset>,
-    body: Body,
-) -> Result<Json<Value>> {
+pub async fn upload(State(app): State<Arc<App>>, auth: Auth, Path(id): Path<String>, Query(p): Query<Part>, body: Body) -> Result<Json<Value>> {
     check_id(&id)?;
-    let i = id.clone();
-    let size = app.run(move |db| owned(db, &i, user.id)).await?;
-    let received = app.received(&id);
+    let (i, offset) = (id.clone(), p.offset);
+    let (size, received) = app
+        .signed_in(auth, move |op| {
+            if let (0, Some(size)) = (offset, p.size) {
+                announce(op, &i, size)?;
+            }
+            Ok((owned(op, &i)?, op.app.received(&i)))
+        })
+        .await?;
     if offset > received || offset >= size {
         return Ok(Json(json!({ "received": received }))); // the client carries on from here
     }
     // Writes at an explicit position instead of appending: if a dropped connection is still being
     // read while the client already resumed, both write the same bytes to the same place.
-    let mut file = tokio::fs::OpenOptions::new().create(true).truncate(false).write(true).open(app.file(&id)).await?;
-    file.set_max_buf_size(64 * 1024);
-    file.seek(std::io::SeekFrom::Start(offset)).await?;
+    let mut to = tokio::fs::OpenOptions::new().create(true).truncate(false).write(true).open(file(&app.dir, &id)).await?;
+    to.set_max_buf_size(64 * 1024);
+    to.seek(std::io::SeekFrom::Start(offset)).await?;
     let mut at = offset;
     let mut body = body.into_data_stream();
     while let Some(chunk) = body.next().await {
@@ -159,48 +169,40 @@ pub async fn upload(
         if at > size {
             return Err(Error::bad("More data than announced"));
         }
-        file.write_all(&chunk).await?;
+        to.write_all(&chunk).await?;
     }
-    file.flush().await?;
+    to.flush().await?;
     if at == size {
-        file.sync_data().await?;
+        to.sync_data().await?;
     }
     Ok(Json(json!({ "received": app.received(&id) })))
 }
 
-pub async fn put_thumb(
-    State(app): State<Arc<App>>,
-    user: User,
-    Path(id): Path<String>,
-    body: Bytes,
-) -> Result<StatusCode> {
+pub async fn put_thumb(State(app): State<Arc<App>>, auth: Auth, Path(id): Path<String>, body: Bytes) -> Result<StatusCode> {
     check_id(&id)?;
     if body.is_empty() || body.len() > MAX_THUMB {
         return Err(Error::bad("Invalid thumbnail"));
     }
-    let a = app.clone();
-    app.run(move |db| {
-        owned(db, &id, user.id)?;
-        std::fs::write(a.thumb(&id), &body)?;
-        db.execute("UPDATE file SET has_thumb = 1 WHERE id = ?", [id])?;
+    app.signed_in(auth, move |op| {
+        owned(op, &id)?;
+        std::fs::write(thumb(&op.app.dir, &id), &body)?;
         Ok(StatusCode::NO_CONTENT)
     })
     .await
 }
 
-pub async fn get_thumb(State(app): State<Arc<App>>, user: MediaUser, Path(id): Path<String>, req: Request) -> Result<Response> {
-    let path = app.thumb(&id);
-    serve(app, user, id, path, req).await
+pub async fn get_thumb(State(app): State<Arc<App>>, auth: MediaAuth, Path(id): Path<String>, req: Request) -> Result<Response> {
+    let path = thumb(&app.dir, &id);
+    serve(app, auth, id, path, req).await
 }
 
-pub async fn get_file(State(app): State<Arc<App>>, user: MediaUser, Path(id): Path<String>, req: Request) -> Result<Response> {
-    let path = app.file(&id);
-    serve(app, user, id, path, req).await
+pub async fn get_file(State(app): State<Arc<App>>, auth: MediaAuth, Path(id): Path<String>, req: Request) -> Result<Response> {
+    let path = file(&app.dir, &id);
+    serve(app, auth, id, path, req).await
 }
 
-async fn serve(app: Arc<App>, MediaUser(user): MediaUser, id: String, path: PathBuf, req: Request) -> Result<Response> {
-    check_id(&id)?;
-    app.run(move |db| owned(db, &id, user)).await?;
+async fn serve(app: Arc<App>, MediaAuth(auth): MediaAuth, id: String, path: PathBuf, req: Request) -> Result<Response> {
+    app.signed_in(auth, move |op| owned(op, &id)).await?;
     send(path, req, "private, max-age=31536000, immutable").await
 }
 
@@ -221,97 +223,8 @@ async fn send(path: PathBuf, req: Request, cache: &'static str) -> Result<Respon
     Ok(res)
 }
 
-#[derive(Deserialize)]
-pub struct NewShare {
-    /// What the file is, encrypted with the file's own key.
-    data: String,
-}
-
-/// Makes a public link. A file has at most one, so asking again returns the same.
-pub async fn share(State(app): State<Arc<App>>, user: User, Path(id): Path<String>, Json(s): Json<NewShare>) -> Result<Json<Value>> {
-    if s.data.is_empty() || s.data.len() > MAX_SHARE {
-        return Err(Error::bad("Invalid link"));
-    }
-    app.run(move |db| {
-        owned(db, &id, user.id)?;
-        // Only files in a note. Others may be incomplete.
-        db.execute(
-            "INSERT INTO share SELECT ?, file_id, ?, ? FROM message_file WHERE file_id = ? ON CONFLICT DO NOTHING",
-            params![random_hex::<16>(), s.data, now(), id],
-        )?;
-        db.query_row("SELECT token FROM share WHERE file_id = ?", [id], |r| r.get::<_, String>(0))
-            .optional()?
-            .map(|token| Json(json!({ "token": token })))
-            .ok_or_else(Error::not_found)
-    })
-    .await
-}
-
-pub async fn unshare(State(app): State<Arc<App>>, user: User, Path(id): Path<String>) -> Result<StatusCode> {
-    app.run(move |db| {
-        owned(db, &id, user.id)?;
-        db.execute("DELETE FROM share WHERE file_id = ?", [id])?;
-        Ok(StatusCode::NO_CONTENT)
-    })
-    .await
-}
-
-/// The account's public links, newest first. The ones to notes have no file.
-pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<Value>>> {
-    app.run(move |db| {
-        let mut q = db.prepare(
-            "SELECT s.token, s.file_id, m.id, s.created_at, NULL, NULL FROM share s JOIN message_file f ON f.file_id = s.file_id
-             JOIN message m ON m.n = f.message_n WHERE m.user_id = ?1
-             UNION ALL SELECT s.token, '', m.id, s.created_at, NULL, NULL FROM note_share s JOIN message m ON m.n = s.message_n
-             WHERE m.user_id = ?1 AND coalesce(s.until > ?2, 1)
-             UNION ALL SELECT read_token, '', m.id, read_at, 'read', NULL FROM note_copy JOIN message m ON n = message_n
-             WHERE m.user_id = ?1 AND read_token IS NOT NULL
-             UNION ALL SELECT write_token, '', m.id, write_at, 'write', NULL FROM note_copy JOIN message m ON n = message_n
-             WHERE m.user_id = ?1 AND write_token IS NOT NULL
-             UNION ALL SELECT read_token, '', m.id, read_at, NULL, 'read' FROM poll JOIN message m ON n = message_n
-             WHERE m.user_id = ?1 AND read_token IS NOT NULL
-             UNION ALL SELECT write_token, '', m.id, write_at, NULL, 'write' FROM poll JOIN message m ON n = message_n
-             WHERE m.user_id = ?1 AND write_token IS NOT NULL ORDER BY 4 DESC",
-        )?;
-        let rows = q.query_map(params![user.id, now()], |r| {
-            Ok(json!({ "token": r.get::<_, String>(0)?, "file_id": r.get::<_, String>(1)?,
-                "message_id": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?, "list": r.get::<_, Option<String>>(4)?,
-                "poll": r.get::<_, Option<String>>(5)? }))
-        })?;
-        Ok(Json(rows.collect::<rusqlite::Result<_>>()?))
-    })
-    .await
-}
-
-/// Public. The token can't be guessed, and without the key from the link the answer is useless.
-pub async fn shared(State(app): State<Arc<App>>, Path(token): Path<String>, Query(visitor): Query<polls::Visitor>) -> Result<Response> {
-    let body: Value = app
-        .run(move |db| {
-            if let Some((_, copy)) = lists::behind(db, &token)? {
-                return Ok(copy);
-            }
-            if let Some(poll) = polls::behind(db, &token, visitor)? {
-                return Ok(poll);
-            }
-            db.query_row(
-                "SELECT data FROM share WHERE token = ?1
-                 UNION ALL SELECT data FROM note_share WHERE token = ?1 AND coalesce(until > ?2, 1)",
-                params![token, now()],
-                |r| Ok(json!({ "data": r.get::<_, String>(0)? })),
-            )
-            .optional()?
-            .ok_or_else(Error::not_found)
-        })
-        .await?;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
-}
-
 /// Public. Never cached on the way, a revoked link has to stop working at once.
-pub async fn shared_file(State(app): State<Arc<App>>, Path(token): Path<String>, req: Request) -> Result<Response> {
-    let id: String = app
-        .run(move |db| {
-            db.query_row("SELECT file_id FROM share WHERE token = ?", [token], |r| r.get(0)).optional()?.ok_or_else(Error::not_found)
-        })
-        .await?;
-    send(app.file(&id), req, "no-store").await
+pub async fn shared(State(app): State<Arc<App>>, Path(token): Path<String>, req: Request) -> Result<Response> {
+    let id = app.with_link(token, |_, link| if link.kind == "file" { Ok(link.target) } else { Err(Error::not_found()) }).await?;
+    send(file(&app.dir, &id), req, "no-store").await
 }
