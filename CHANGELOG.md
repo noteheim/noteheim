@@ -30,6 +30,7 @@
 - plans in a small window of the macOS and Linux apps don't cover the window buttons anymore
 - the text field grows with a longer note also in older browsers, where it stayed one line high
 - a page in Settings opens at its top, and not where the previous one was scrolled to
+- a note that is too long for your own server is refused also in Safari, with "Try again" under it. Before, it was sent again and again, and the notes after it waited
 
 ## [0.2.0] - 2026-12-25
 

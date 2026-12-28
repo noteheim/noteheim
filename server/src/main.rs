@@ -25,16 +25,22 @@ use rusqlite::Connection;
 use std::{
     io::{Read, Write},
     net::TcpStream,
+    os::fd::AsFd,
     path::PathBuf,
     sync::{Arc, Mutex},
     time::Duration,
 };
-use tokio::sync::{broadcast, watch};
+use tokio::{
+    io::AsyncWriteExt,
+    sync::{broadcast, watch},
+};
 use tower_http::{cors::CorsLayer, timeout::RequestBodyTimeoutLayer};
 
 /// How long a connection may wait for the next request, or for the rest of one. Longer than proxies keep theirs open
 /// (Caddy 2 minutes, Cloudflare Tunnel 90 seconds), so that they never send a request into a closed one.
 const IDLE: Duration = Duration::from_secs(150);
+/// How long a client may go on sending a request that was refused before all of it was here.
+const REFUSED: Duration = Duration::from_secs(60);
 
 pub struct App {
     db: Mutex<Connection>,
@@ -287,7 +293,14 @@ async fn accept(listener: tokio::net::TcpListener, router: Router) {
         let _ = tcp.set_nodelay(true); // small events must leave immediately
         let (http, service) = (http.clone(), service.clone());
         tokio::spawn(async move {
+            let rest = tcp.as_fd().try_clone_to_owned();
             let _ = http.serve_connection(TokioIo::new(tcp), service).await; // an error is only a lost connection
+            // Closed with something unread, the connection breaks while the client is still sending. It would never see
+            // that its request is too large, and send it again and again.
+            if let Ok(mut rest) = rest.and_then(|fd| tokio::net::TcpStream::from_std(fd.into())) {
+                let _ = rest.shutdown().await;
+                let _ = tokio::time::timeout(REFUSED, tokio::io::copy(&mut rest, &mut tokio::io::sink())).await;
+            }
         });
     }
 }
