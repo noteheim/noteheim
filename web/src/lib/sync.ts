@@ -18,6 +18,8 @@ import { measure } from "./wave";
 const SILENCE = 25_000;
 const CLOUD_SILENCE = 90_000;
 const PING = 60_000;
+/** An answer to a ping that takes longer probably won't come. If it does, there was one connection too many. */
+const ANSWER = 1500;
 /** Bigger files are uploaded from the original instead of being copied into browser storage first. */
 const COPY_LIMIT = 200 * 1024 * 1024;
 
@@ -25,6 +27,8 @@ let cursor = 0;
 let running = false;
 let stream: AbortController | undefined;
 let lastByte = 0;
+/** Asks the cloud for a sign of life. False when there is no open connection. */
+let ping = () => false;
 const waiting = new Set<() => void>();
 const uploads = new Map<string, db.Upload>();
 const aborts = new Map<string, AbortController>();
@@ -158,10 +162,12 @@ async function overStream(signal: AbortSignal, got: (batch: Batch) => void) {
 
 /** In the cloud nothing runs between two changes, and only a WebSocket can stay open meanwhile. */
 async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
-  const url = `${(server.url || location.origin).replace(/^http/, "ws")}/api/events?since=${cursor}`;
+  // It says if the plan is a different one by now.
+  const url = `${(server.url || location.origin).replace(/^http/, "ws")}/api/events?since=${cursor}&plan=${store.me!.plan}`;
   // It can't send headers. The desktop app has no cookie, so its token goes where the protocols are.
   const ws = (socket = new WebSocket(url, server.token ? ["noteheim", server.token] : []));
-  const ping = setInterval(() => ws.readyState === ws.OPEN && ws.send("ping"), PING);
+  const mine = (ping = () => ws.readyState === ws.OPEN && (ws.send("ping"), true));
+  const timer = setInterval(mine, PING);
   let opened = false;
   try {
     await new Promise<void>((resolve, reject) => {
@@ -179,7 +185,10 @@ async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
           if (m.more) ws.send("more");
           if (m.limit) warn(m.limit.kind, m.limit.left, m.limit.until);
           if (m.removed) store.markRemoved(m.removed);
-          if (m.plan) store.me = { ...store.me!, plan: m.plan };
+          if (m.plan) {
+            store.me = { ...store.me!, plan: m.plan };
+            store.snapshot();
+          }
           if (m.removed || m.plan) retryBig();
         } catch (e) {
           reject(e);
@@ -191,7 +200,8 @@ async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
       };
     });
   } finally {
-    clearInterval(ping);
+    clearInterval(timer);
+    if (ping === mine) ping = () => false;
     ws.close();
   }
   // Browsers don't say why a connection was refused, for example by Cloudflare before it reached the server.
@@ -361,17 +371,34 @@ export function resume() {
   wake();
 }
 
+/** Every new connection counts in the cloud, and the answer to a ping doesn't. So only a dead one is replaced. */
+let checking = false;
+async function check(dead: () => void) {
+  if (checking) return;
+  const asked = Date.now();
+  if (!ping()) return dead();
+  checking = true;
+  await new Promise((r) => setTimeout(r, ANSWER));
+  checking = false;
+  if (lastByte < asked) dead();
+}
+
 let hiddenAt = 0;
 document.addEventListener("visibilitychange", () => {
   if (document.hidden) {
     hiddenAt = Date.now();
     store.writeSnapshot();
-    // Every new connection counts in the cloud, and the old one says it if it was closed meanwhile.
-  } else if (Date.now() - hiddenAt > (server.cloud ? PING : 1000)) resume();
+  } else if (Date.now() - hiddenAt > 1000) void (server.cloud ? check(resume) : resume());
 });
 addEventListener("pageshow", (e) => e.persisted && resume());
 addEventListener("online", resume);
-setInterval(() => running && Date.now() - lastByte > (server.cloud ? CLOUD_SILENCE : SILENCE) && stream?.abort("silence"), 5000);
+setInterval(() => {
+  if (!running || Date.now() - lastByte <= (server.cloud ? CLOUD_SILENCE : SILENCE)) return;
+  // Not resume(), which would also cut short a wait for the next day.
+  const dead = () => stream?.abort("silence");
+  // A computer that slept was silent too, but its connection may still work.
+  void (server.cloud ? check(dead) : dead());
+}, 5000);
 
 /** Called when the server no longer knows this device. */
 let onSignedOut = () => {};
@@ -536,7 +563,8 @@ async function deliver(op: Op, signal: AbortSignal) {
   if (store.local) return settle(op);
   const path = `/api/messages/${op.id}`;
   if (op.kind === "delete") {
-    await api("DELETE", path);
+    const m = store.messages.find((m) => m.id === op.id) ?? (await db.getMessage(op.id));
+    await api("DELETE", future(m?.remind_at) ? `${path}?wake=1` : path);
     // The tombstone arrives through the stream. Hide the message now, so it can't flash up in between.
     store.hide(op.id);
     return;
@@ -585,9 +613,10 @@ export async function change(op: Op) {
       ? { body, files, preview: preview(body, files), remind_at: m.remind_at }
       : { body: m.body, files, preview: m.preview, remind_at: op.remind_at };
     const data = notes!.seal(op.id, content);
+    // `wake`: closed phones have to know about the change now, because they set their own alarm.
     // A new reminder is sent even if it's due already, because this device may have been offline until now.
     const push_at = await reminders.pushAt(edited ? future(m.remind_at) : op.remind_at);
-    const now: WireMessage = await api("PATCH", `/api/messages/${op.id}`, { data, seq: m.seq, edited: edited && !op.quiet, push_at });
+    const now: WireMessage = await api("PATCH", `/api/messages/${op.id}`, { data, seq: m.seq, edited: edited && !op.quiet, push_at, wake: !edited || !!future(m.remind_at) });
     m = await keep(now);
     if (now.data === data) break;
     // Another device has changed the note in the meantime. Again, with what it says now.

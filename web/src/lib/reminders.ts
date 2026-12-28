@@ -1,5 +1,5 @@
 import { key } from "./account";
-import { api, ApiError, isDesktop } from "./api";
+import { api, ApiError, isDesktop, server } from "./api";
 import * as db from "./db";
 import { readable } from "./geo";
 import { notify } from "./platform";
@@ -41,6 +41,7 @@ export function forget() {
   loaded = renewed = store.push = false;
   tracked.clear();
   localStorage.removeItem("rung");
+  localStorage.removeItem("pushed");
 }
 
 /** What a notification says. The service worker has the same rule. */
@@ -89,12 +90,18 @@ async function register() {
   await db.setMeta("key", key); // the service worker can't read localStorage
   const reminders = [...tracked.values()].filter((m) => m.seq && m.remind_at && m.remind_at > Date.now()).map((m) => ({ id: m.id, seq: m.seq, at: m.remind_at }));
   await api("PUT", "/api/push", { endpoint, ...keys, reminders });
+  localStorage.setItem("pushed", today(endpoint));
 }
+const today = (endpoint?: string) => `${new Date().toDateString()} ${endpoint}`;
 
-/** Once after every start, when all of the history is here. The browser may have changed the address, or this is a new sign-in. */
+/**
+ * Once after every start, when all of the history is here. The browser may have changed the address, or this is a new
+ * sign-in. In the cloud every request counts, so there the same address is sent once a day.
+ */
 export async function renew() {
   if (renewed || !loaded || !store.push || !store.complete || !store.online) return;
   renewed = true;
+  if (server.cloud && localStorage.getItem("pushed") === today((await subscription())?.endpoint)) return;
   await register().catch(() => (renewed = false));
 }
 
@@ -102,6 +109,7 @@ export async function setPush(on: boolean) {
   if (!on) {
     await api("DELETE", "/api/push");
     store.push = false;
+    localStorage.removeItem("pushed");
     await (await subscription())?.unsubscribe();
     await db.setMeta("key", "");
     return;

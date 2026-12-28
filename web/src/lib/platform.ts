@@ -1,5 +1,5 @@
 import { ui } from "./ui.svelte";
-import { fileUrl, isDesktop, server } from "./api";
+import { fileUrl, isDesktop } from "./api";
 import { setMeta } from "./db";
 import { mapsLink, type Place } from "./geo";
 import { loadFile } from "./media";
@@ -18,7 +18,7 @@ export const isTouch = matchMedia("(pointer: coarse)").matches;
 export const canOpen = (f: FileInfo) => /^(text|image|video|audio)\/|^application\/pdf$/.test(f.mime);
 
 /** What the desktop app needs to download and decrypt a file by itself. */
-const source = (f: FileInfo) => ({ url: `${fileUrl(f.id)}?k=${server.media_key}`, key: f.key, size: f.size, mime: f.mime, name: f.name });
+const source = (f: FileInfo) => ({ url: fileUrl(f.id), key: f.key, size: f.size, mime: f.mime, name: f.name });
 
 const failed = (f: FileInfo) =>
   ui.say(store.removed.has(f.id) ? `${f.name} was removed to make space` : store.local ? `${f.name} couldn't be opened or saved` : `${f.name} couldn't be downloaded`);

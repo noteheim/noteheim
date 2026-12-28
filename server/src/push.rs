@@ -1,5 +1,6 @@
-//! Reminders for browsers that are not open (Web Push). The times are only here while somebody has turned this on. The
-//! push carries the note the way the server has it, encrypted with a key only the devices know, and is encrypted once
+//! Reminders for browsers and phones where Noteheim is closed (Web Push). A browser gets them when they are due, so the
+//! times are here while somebody has turned that on. Our app gets every change right away and rings by itself. The push
+//! carries the note the way the server has it, encrypted with a key only the devices know, and is encrypted once
 //! more for the browser, as RFC 8291 requires.
 use crate::{auth::User, db::now, App, Error, Result};
 use aes_gcm::{aead::Aead, Aes128Gcm, KeyInit, Nonce};
@@ -11,7 +12,7 @@ use ring::{
     rand::SystemRandom,
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
 };
-use rusqlite::{params, Connection, OptionalExtension};
+use rusqlite::{params, Connection, OptionalExtension, Transaction};
 use serde::Deserialize;
 use serde_json::{json, Value};
 use sha2::Sha256;
@@ -42,11 +43,11 @@ fn signing_key(db: &Connection) -> Result<EcdsaKeyPair> {
 pub async fn status(State(app): State<Arc<App>>, user: User) -> Result<Json<Value>> {
     app.run(move |db| {
         let on: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM session WHERE user_id = ? AND push_endpoint IS NOT NULL)",
+            "SELECT EXISTS(SELECT 1 FROM session WHERE user_id = ? AND push_endpoint IS NOT NULL AND push_app IS NULL)",
             [user.id],
             |r| r.get(0),
         )?;
-        Ok(Json(json!({ "on": on, "key": Base64Url::encode_string(signing_key(db)?.public_key().as_ref()) })))
+        Ok(Json(json!({ "on": on, "apps": true, "key": Base64Url::encode_string(signing_key(db)?.public_key().as_ref()) })))
     })
     .await
 }
@@ -58,6 +59,9 @@ pub struct Subscription {
     auth: String,
     /// Reminders that were set before this was turned on.
     reminders: Vec<Reminder>,
+    /// It's our app and not a browser.
+    #[serde(default)]
+    app: bool,
 }
 
 #[derive(Deserialize)]
@@ -92,8 +96,8 @@ pub async fn subscribe(State(app): State<Arc<App>>, user: User, Json(s): Json<Su
         // The same browser may have been signed in before.
         tx.execute("UPDATE session SET push_endpoint = NULL WHERE push_endpoint = ? AND id <> ?", params![s.endpoint, user.session])?;
         tx.execute(
-            "UPDATE session SET push_endpoint = ?, push_p256dh = ?, push_auth = ? WHERE id = ?",
-            params![s.endpoint, s.p256dh, s.auth, user.session],
+            "UPDATE session SET push_endpoint = ?, push_p256dh = ?, push_auth = ?, push_app = ? WHERE id = ?",
+            params![s.endpoint, s.p256dh, s.auth, s.app.then_some(1), user.session],
         )?;
         for r in &s.reminders {
             tx.execute(
@@ -114,12 +118,30 @@ pub async fn unsubscribe(State(app): State<Arc<App>>, user: User) -> Result<Stat
     Ok(StatusCode::NO_CONTENT)
 }
 
-struct Push {
+pub struct Push {
     session: i64,
     endpoint: String,
     p256dh: String,
     auth: String,
     text: String,
+    /// Seconds for which it waits for a phone that is off.
+    ttl: u32,
+}
+
+/// Tells the account's other phones about a changed reminder. `note` is the way the app gets it from everywhere else.
+pub fn for_apps(tx: &Transaction, user: &User, id: &str, note: &str) -> Result<Vec<Push>> {
+    // The app asks for a note that is too long.
+    let text = if note.len() > SIZE { json!({ "id": id }).to_string() } else { note.to_string() };
+    let apps = tx
+        .prepare_cached(
+            "SELECT id, push_endpoint, push_p256dh, push_auth FROM session
+             WHERE user_id = ? AND push_endpoint IS NOT NULL AND push_app = 1 AND id <> ?",
+        )?
+        .query_map([user.id, user.session], |r| {
+            Ok(Push { session: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, text: text.clone(), ttl: 28 * 86_400 })
+        })?
+        .collect::<rusqlite::Result<_>>()?;
+    Ok(apps)
 }
 
 /// What has to be sent now, and when to look again.
@@ -129,13 +151,14 @@ fn due(db: &mut Connection) -> Result<(Vec<Push>, Option<i64>)> {
     // Nobody wants them anymore: turned off, signed out or expired. Then the server shouldn't know the times either.
     tx.execute(
         "UPDATE message SET push_at = NULL WHERE push_at IS NOT NULL AND NOT EXISTS
-         (SELECT 1 FROM session s WHERE s.user_id = message.user_id AND s.push_endpoint IS NOT NULL)",
+         (SELECT 1 FROM session s WHERE s.user_id = message.user_id AND s.push_endpoint IS NOT NULL AND s.push_app IS NULL)",
         [],
     )?;
     let pushes = tx
         .prepare_cached(
             "SELECT s.id, s.push_endpoint, s.push_p256dh, s.push_auth, m.id, m.data FROM message m
-             JOIN session s ON s.user_id = m.user_id AND s.push_endpoint IS NOT NULL WHERE m.push_at <= ?",
+             JOIN session s ON s.user_id = m.user_id AND s.push_endpoint IS NOT NULL AND s.push_app IS NULL
+             WHERE m.push_at <= ?",
         )?
         .query_map([now], |r| {
             let (id, data): (String, Option<String>) = (r.get(4)?, r.get(5)?);
@@ -143,7 +166,7 @@ fn due(db: &mut Connection) -> Result<(Vec<Push>, Option<i64>)> {
             if text.len() > SIZE {
                 text = json!({ "id": id }).to_string(); // the browser may have the note already
             }
-            Ok(Push { session: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, text })
+            Ok(Push { session: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, text, ttl: 86_400 })
         })?
         .collect::<rusqlite::Result<_>>()?;
     tx.execute("UPDATE message SET push_at = NULL WHERE push_at <= ?", [now])?;
@@ -153,14 +176,18 @@ fn due(db: &mut Connection) -> Result<(Vec<Push>, Option<i64>)> {
 }
 
 impl App {
+    pub fn send_pushes(self: &Arc<Self>, pushes: Vec<Push>) {
+        for p in pushes {
+            tokio::spawn(self.clone().deliver(p));
+        }
+    }
+
     pub async fn push_reminders(self: Arc<Self>) {
         let mut changed = self.changed.subscribe();
         loop {
             changed.borrow_and_update();
             let (pushes, next) = self.run(due).await.unwrap_or_default();
-            for p in pushes {
-                tokio::spawn(self.clone().deliver(p));
-            }
+            self.send_pushes(pushes);
             // At least once a minute, because the clock may be changed or the computer may have slept.
             let wait = next.map_or(60_000, |t| (t - now()).clamp(0, 60_000));
             tokio::select! {
@@ -216,7 +243,7 @@ fn send(p: &Push, key: &EcdsaKeyPair) -> Option<u16> {
         .set("Authorization", &format!("vapid t={token}.{signature}, k={}", Base64Url::encode_string(key.public_key().as_ref())))
         .set("Content-Encoding", "aes128gcm")
         .set("Content-Type", "application/octet-stream")
-        .set("TTL", "86400") // a phone that is off gets it within a day
+        .set("TTL", &p.ttl.to_string())
         .set("Urgency", "high");
     match request.send_bytes(&encrypt(p)?) {
         Ok(r) | Err(ureq::Error::Status(_, r)) => Some(r.status()),

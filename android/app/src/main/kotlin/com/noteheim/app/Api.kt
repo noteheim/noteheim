@@ -42,6 +42,8 @@ data class Session(
     val me: Me? = null,
     /** It is the hosted service, which sends live changes over a WebSocket and has plans. */
     val cloud: Boolean = false,
+    /** When the server last got the address for pushes, see [Push]. 0 if it can't send any. */
+    val push: Long = 0,
 ) {
     val notes by lazy { Notes(key) }
 }

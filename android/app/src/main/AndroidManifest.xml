@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <!-- Reminders. The first permission for exact alarms is for Android 12, the second one for newer versions. -->
@@ -64,6 +64,14 @@
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>
+        <service android:name=".Push" android:exported="false">
+            <intent-filter>
+                <action android:name="org.unifiedpush.android.connector.PUSH_EVENT" />
+            </intent-filter>
+        </service>
+        <!-- Pushes come only through Google Play services, so other apps don't need these. -->
+        <receiver android:name="org.unifiedpush.android.connector.internal.MessagingReceiverImpl" android:exported="false" tools:replace="android:exported" />
+        <service android:name="org.unifiedpush.android.connector.internal.RaiseToForegroundService" tools:node="remove" />
         <provider
             android:name="androidx.core.content.FileProvider"
             android:authorities="${applicationId}.files"

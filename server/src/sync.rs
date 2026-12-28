@@ -2,7 +2,7 @@ use crate::{
     auth::User,
     db::{next_seq, now},
     files::{check_id, unlink},
-    lists, polls, App, Error, Result,
+    lists, polls, push, App, Error, Result,
 };
 use axum::{
     body::Body,
@@ -133,6 +133,9 @@ pub struct Edit {
     edited: bool,
     /// When to wake browsers up for the reminder. Only sent if one of them asked for it, see push.rs.
     push_at: Option<i64>,
+    /// A reminder has changed, so apps that are closed have to know now, see push.rs.
+    #[serde(default)]
+    wake: bool,
 }
 
 pub async fn edit(
@@ -144,7 +147,7 @@ pub async fn edit(
     if e.data.is_empty() {
         return Err(Error::bad("The message is empty"));
     }
-    let json = app
+    let (json, pushes) = app
         .run(move |db| {
             let tx = db.transaction()?;
             if owner(&tx, &id)? != Some(user.id) {
@@ -157,20 +160,28 @@ pub async fn edit(
                 params![e.data, e.seq, now(), seq, id, e.edited, e.push_at],
             )?;
             let json = one(&tx, &id)?;
+            let pushes = if e.wake && changed == 1 { push::for_apps(&tx, &user, &id, &json)? } else { vec![] };
             if changed == 1 {
                 tx.commit()?;
             }
-            Ok(json)
+            Ok((json, pushes))
         })
         .await?;
     app.changed.send_replace(());
+    app.send_pushes(pushes);
     Ok(json_response(json))
 }
 
-pub async fn delete(State(app): State<Arc<App>>, user: User, Path(id): Path<String>) -> Result<StatusCode> {
+#[derive(Deserialize)]
+pub struct Deletion {
+    /// The note had a reminder, see [Edit].
+    wake: Option<String>,
+}
+
+pub async fn delete(State(app): State<Arc<App>>, user: User, Path(id): Path<String>, Query(q): Query<Deletion>) -> Result<StatusCode> {
     check_id(&id)?;
     let a = app.clone();
-    app.run(move |db| {
+    let pushes = app.run(move |db| {
         let tx = db.transaction()?;
         match owner(&tx, &id)? {
             Some(owner) if owner != user.id => return Err(Error::not_found()),
@@ -188,7 +199,7 @@ pub async fn delete(State(app): State<Arc<App>>, user: User, Path(id): Path<Stri
         let gone: bool =
             tx.query_row("SELECT deleted_at IS NOT NULL FROM message WHERE id = ?", [&id], |r| r.get(0))?;
         if gone {
-            return Ok(());
+            return Ok(vec![]);
         }
         let files = tx
             .prepare(
@@ -205,12 +216,14 @@ pub async fn delete(State(app): State<Arc<App>>, user: User, Path(id): Path<Stri
         tx.execute("DELETE FROM note_share WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
         tx.execute("DELETE FROM list_share WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
         tx.execute("DELETE FROM poll WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
+        let pushes = if q.wake.is_some() { push::for_apps(&tx, &user, &id, &one(&tx, &id)?)? } else { vec![] };
         tx.commit()?;
         files.iter().for_each(|f| unlink(&a, f));
-        Ok(())
+        Ok(pushes)
     })
     .await?;
     app.changed.send_replace(());
+    app.send_pushes(pushes);
     Ok(StatusCode::NO_CONTENT)
 }
 

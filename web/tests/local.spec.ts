@@ -153,7 +153,9 @@ test("notes survive when the app is closed in the middle of the sign-in", async 
   await expect(saved(app)).toHaveCount(3);
   await expect.poll(() => app.evaluate(() => JSON.parse(localStorage.getItem("snapshot")!)?.messages.length)).toBe(3);
   const before = await app.evaluate(() => localStorage.getItem("snapshot")!);
-  await app.context().route("**/api/messages/*", (r) => r.abort());
+  // In the cloud the desktop app sends them through /api/plain.
+  const sending = /\/api\/(messages\/|plain$)/;
+  await app.context().route(sending, (r) => (r.request().url() + r.request().postData()).includes("/api/messages/") ? r.abort() : r.continue());
   await setUpSync(app, server);
   await expect(app.getByTitle("Waiting to be saved")).toHaveCount(3);
   await app.close();
@@ -162,7 +164,7 @@ test("notes survive when the app is closed in the middle of the sign-in", async 
   const again = await open(app.context(), server, before);
   await expect(saved(again)).toHaveCount(3);
   expect(await bodies(again)).toEqual(["one", "two", "three"]);
-  await app.context().unroute("**/api/messages/*");
+  await app.context().unroute(sending);
   await setUpSync(again, server);
   await expect(saved(again)).toHaveCount(3);
   const other = await server.device(browser);

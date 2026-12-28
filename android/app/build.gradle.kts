@@ -72,6 +72,8 @@ dependencies {
     implementation("io.coil-kt.coil3:coil-network-okhttp:3.7.0")
     implementation("me.saket.telephoto:zoomable-image-coil3:0.19.0")
     implementation("io.nayuki:qrcodegen:1.8.0")
+    implementation("org.unifiedpush.android:connector:3.3.6")
+    implementation("org.unifiedpush.android:embedded-fcm-distributor:3.1.0")
     testImplementation("junit:junit:4.13.2")
     baselineProfile(project(":baselineprofile"))
 }
