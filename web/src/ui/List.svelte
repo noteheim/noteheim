@@ -48,7 +48,7 @@
   dialog::backdrop { background: rgb(10 14 16 / 0.5); }
   header { flex: none; display: flex; align-items: center; padding: 10px 10px 2px 14px; }
   h1 { flex: 1; margin: 0; font-size: 14px; font-weight: 550; color: var(--quiet); }
-  .page { flex: 1; min-height: 120px; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: 8px; }
+  .page { flex: 1; display: flex; flex-direction: column; min-height: 120px; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: 8px; }
   @media (max-width: 600px) {
     /* The visible part of the screen, without the keyboard. */
     dialog { width: 100%; height: var(--height, 100dvh); max-height: none; margin: 0; border-radius: 0; padding-top: env(safe-area-inset-top); }

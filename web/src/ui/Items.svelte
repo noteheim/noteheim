@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { formatList, mergeRows, lines as split, pasted, retick, tidy, type Row } from "../lib/list";
+  import Icon from "./Icon.svelte";
 
   /**
    * Editing a checklist. The items are one text field with a line for each, so everything that works in text works here
@@ -85,6 +86,11 @@
   function typed() {
     rows = retick(rows, field.value.split("\n"));
     changed(1000);
+  }
+  function add() {
+    rows = [...rows, EMPTY];
+    field.focus();
+    void select({ line: rows.length - 1, column: 0 }).then(() => lines.lastElementChild?.scrollIntoView({ block: "nearest" }));
   }
   function check(i: number) {
     rows = rows.with(i, { ...rows[i], done: !rows[i].done });
@@ -173,13 +179,16 @@
       </div>
     {/each}
   </div>
+  <!-- Enter does the same, but not everybody who gets a link knows. -->
+  <button class={["add", { hidden: !rows.at(-1)!.text.trim() }]} onmousedown={(e) => e.preventDefault()} onclick={add}><Icon name="plus" size={18} />Add item</button>
   <textarea {@attach ready} value={text} aria-label="Items, one on each line" placeholder="Add an item" enterkeyhint="enter" autocapitalize="sentences" rows="1"
     oninput={typed} onblur={flush} {onkeydown} {onbeforeinput} {onpaste} oncompositionstart={() => (composing = true)} oncompositionend={() => ((composing = false), absorb())}></textarea>
 </div>
 
 <style>
-  .title { width: 100%; height: 44px; padding: 0 12px 0 14px; border: 0; outline: 0; background: none; font-size: 20px; font-weight: 650; }
-  .items { --left: 46px; --right: 40px; position: relative; padding-bottom: 8px; line-height: 30px; }
+  .title { flex: none; width: 100%; height: 44px; padding: 0 12px 0 14px; border: 0; outline: 0; background: none; font-size: 20px; font-weight: 650; }
+  /* Where it can, it fills the page, so a tap under the last item goes to its end. */
+  .items { --left: 46px; --right: 40px; flex: 1 0 auto; position: relative; padding-bottom: 8px; line-height: 30px; }
   .line { position: relative; min-height: 30px; scroll-margin-block: 60px; }
   /* Otherwise the lines of a long item look like several. */
   .line + .line::before { content: ""; position: absolute; inset: 0 14px auto var(--left); height: 1px; background: var(--line); }
@@ -195,6 +204,8 @@
   textarea::placeholder { color: var(--quiet); }
   /* WebKit on iPhones adds 3 px on both sides of the text by itself. */
   @supports (-webkit-touch-callout: none) { textarea { padding-inline: calc(var(--left) - 3px) calc(var(--right) - 3px); } }
+  .add { position: relative; z-index: 1; display: flex; align-items: center; gap: 13px; padding: 0 14px 0 15px; border: 0; background: none; color: var(--quiet); font: inherit; cursor: pointer; }
+  .add.hidden { visibility: hidden; }
   .handle { position: absolute; z-index: 1; inset: 0 0 auto auto; width: 40px; height: 30px; cursor: grab; touch-action: none; opacity: 0.55; padding: 6px 14px; background: radial-gradient(circle, var(--quiet) 1.4px, transparent 1.8px) 0 0 / 6px 6px content-box; }
   .dragging .handle { cursor: grabbing; }
   .dragged { background: color-mix(in srgb, var(--marigold) 26%, transparent); }

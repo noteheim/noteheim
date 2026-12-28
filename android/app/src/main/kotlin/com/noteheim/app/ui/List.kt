@@ -3,6 +3,7 @@ package com.noteheim.app.ui
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.detectDragGestures
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -10,10 +11,12 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
@@ -152,6 +155,12 @@ class ListEditor(id: String?, body: String, /** It starts with a new item. */ va
         if (created && base == EMPTY_LIST) id?.let(Repo::delete)
     }
 
+    /** Enter at the end does the same. */
+    fun append() = items.edit {
+        append("\n")
+        selection = TextRange(length)
+    }
+
     fun check(i: Int) {
         typed()
         ticked = rows.mapIndexed { at, r -> if (at == i) r.copy(done = r.done != true) else r }
@@ -279,6 +288,18 @@ fun ListScreen(editor: ListEditor, close: () -> Unit) {
                 },
             )
             Items(editor, Modifier.focusRequester(focus))
+            if (editor.rows.last().text.isNotBlank()) Row(
+                Modifier.clickable {
+                    editor.append()
+                    focus.requestFocus()
+                }.heightIn(min = 44.dp).padding(start = 16.dp, end = 16.dp),
+                Arrangement.spacedBy(12.dp),
+                Alignment.CenterVertically,
+            ) {
+                Icon(Icons.plus.value, null, Modifier.size(20.dp), c.quiet)
+                Text("Add item", color = c.quiet, fontSize = 17.sp)
+            }
+            Spacer(Modifier.height(24.dp))
         }
     }
 }
@@ -296,7 +317,7 @@ private fun Items(editor: ListEditor, modifier: Modifier) {
     val scope = rememberCoroutineScope()
     val style = LocalTextStyle.current.merge(color = c.ink, fontSize = 17.sp, lineHeight = 36.sp)
     Box(
-        Modifier.fillMaxWidth().padding(bottom = 24.dp).bringIntoViewRequester(view).drawBehind {
+        Modifier.fillMaxWidth().bringIntoViewRequester(view).drawBehind {
             val l = layout() ?: return@drawBehind
             val starts = l.starts()
             starts.forEachIndexed { i, line ->

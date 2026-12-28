@@ -169,8 +169,13 @@ test("a checklist is written line by line @phone", async ({ server, browser }) =
   await a.getByRole("button", { name: "Add item" }).click();
   await expect(field(a)).toBeFocused();
   await a.keyboard.type("tea");
+  await a.getByLabel("Title").click();
+  // Under the last item, on a phone there is a lot of room.
+  const { x, y, width, height } = (await a.getByRole("dialog").boundingBox())!;
+  await a.mouse.click(x + width / 2, y + height - 12);
+  await a.keyboard.type("!");
   await a.keyboard.press("Escape");
-  await shown(b).toBe("*milk, *eggs!, bread, dark, tea");
+  await shown(b).toBe("*milk, *eggs!, bread, dark, tea!");
 });
 
 test("a list is pasted with its marks, moved by the handle and cleaned up", async ({ server, browser }) => {
@@ -285,10 +290,7 @@ test("a checklist is shared to look at and to change @phone", async ({ server, b
 
   // The owner, two guests and a reader see the same.
   await guest.getByRole("checkbox", { name: "cake" }).click();
-  await field(other).focus();
-  await other.keyboard.press("ControlOrMeta+End");
-  await field(other).evaluate((el: HTMLTextAreaElement) => el.setSelectionRange(el.value.length, el.value.length));
-  await other.keyboard.press("Enter");
+  await other.getByRole("button", { name: "Add item" }).click();
   await other.keyboard.type("balloons");
   await a.getByRole("button", { name: "Add item" }).click();
   await a.keyboard.type("music");
