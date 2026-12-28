@@ -10,6 +10,7 @@ import androidx.activity.result.contract.ActivityResultContracts.TakePicture
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -24,6 +25,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyRow
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
@@ -63,6 +65,7 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -77,8 +80,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.PopupProperties
 import androidx.core.content.FileProvider
 import coil3.compose.AsyncImage
-import com.noteheim.app.FileInfo
 import com.noteheim.app.Repo
+import com.noteheim.app.Staged
 import com.noteheim.app.blur
 import com.noteheim.app.formatDuration
 import com.noteheim.app.formatSize
@@ -95,7 +98,7 @@ fun Composer(ui: Ui, sent: () -> Unit) {
         if (ui.submit()) sent()
     }
 
-    val memo = rememberMemo(sent) { ui.staged += it }
+    val memo = rememberMemo(sent) { ui.staged += Staged(it) }
 
     LaunchedEffect(ui.editing) { if (ui.editing != null) focus.requestFocus() }
 
@@ -109,8 +112,22 @@ fun Composer(ui: Ui, sent: () -> Unit) {
         }
         if (ui.staged.isNotEmpty() || ui.preparing > 0) {
             LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
-                items(ui.staged, { it.id }) { Staged(it) { ui.unstage(it) } }
+                items(ui.staged, { it.file.id }) { Waiting(it, ui.compress, it !in ui.redone, { ui.photo = PhotoEditor(it) }) { ui.unstage(it) } }
                 if (ui.preparing > 0) item { Tile { Text("Reading…", Modifier.align(Alignment.Center), c.quiet, fontSize = 12.sp) } }
+            }
+            val photos = ui.staged.filter { it.source != null }
+            if (photos.isNotEmpty()) {
+                val before = formatSize(photos.sumOf { it.source!!.size })
+                val after = formatSize(photos.sumOf { it.file.size })
+                Row(
+                    Modifier.toggleable(ui.compress, role = Role.Checkbox) { ui.compress = it }.heightIn(min = 44.dp).padding(horizontal = 14.dp),
+                    Arrangement.spacedBy(10.dp),
+                    Alignment.CenterVertically,
+                ) {
+                    Tick(ui.compress)
+                    Text("Compress images", color = c.ink, fontSize = 15.sp)
+                    Text(if (!ui.compress) "Sent as files, $before" else if (before == after) "" else "$after instead of $before", color = c.quiet, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
             }
         }
         Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
@@ -216,11 +233,15 @@ private fun Tile(content: @Composable androidx.compose.foundation.layout.BoxScop
     Box(Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).background(LocalPalette.current.field), content = content)
 
 @Composable
-private fun Staged(f: FileInfo, remove: () -> Unit) = Tile {
+private fun Waiting(s: Staged, compress: Boolean, ready: Boolean, change: () -> Unit, remove: () -> Unit) = Tile {
     val c = LocalPalette.current
+    val f = if (compress) s.file else s.source ?: s.file
     if (f.isVisual) {
         blur(f.thumbhash)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         AsyncImage(Repo.thumbnail(f.id).takeIf { it.exists() } ?: Repo.original(f.id), f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        if (s.photo) Box(Modifier.fillMaxSize().clickable(ready, onClickLabel = "Crop, rotate, draw or write on it", role = Role.Button, onClick = change)) {
+            Icon(Icons.edit.value, "Edit ${f.name}", Modifier.align(Alignment.BottomStart).padding(5.dp).size(22.dp).background(Scrim, CircleShape).padding(4.dp), Color.White)
+        }
     } else {
         Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {
             Text(f.name, color = c.ink, fontSize = 12.sp, lineHeight = 15.sp, maxLines = 3, overflow = TextOverflow.Ellipsis)

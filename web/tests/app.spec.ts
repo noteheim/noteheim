@@ -123,7 +123,7 @@ test("a link sent from a browser gets its title from the desktop app @phone", as
 test("pasted and dropped files arrive as an album and file cards", async ({ server, browser }) => {
   const [pc, phone] = [await server.device(browser), await server.device(browser)];
   await deliver(pc, "paste", ["png"]);
-  await expect(pc.getByRole("button", { name: "Remove p0.png" })).toBeVisible();
+  await expect(pc.getByRole("button", { name: /^Remove p0\./ })).toBeVisible();
   await write(pc, "a caption");
   await deliver(pc, "drop", ["png", "png", "png"]);
   await expect(pc.getByRole("button", { name: /^Remove/ })).toHaveCount(3);
@@ -145,7 +145,7 @@ test("pasted and dropped files arrive as an album and file cards", async ({ serv
   for (const img of await pictures.all()) await expect.poll(() => img.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(100);
 
   // The viewer shows the original, not the thumbnail.
-  await phone.getByRole("button", { name: "Open p0.png" }).first().click();
+  await phone.getByRole("button", { name: /^Open p0\./ }).first().click();
   const full = phone.getByRole("dialog").locator('img[src^="blob:"]');
   await expect.poll(() => full.evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(1200);
   await phone.keyboard.press("ArrowRight");
@@ -168,7 +168,7 @@ test("notes written offline survive a reload and are sent once", async ({ server
   await write(pc, "offline one");
   await write(pc, "offline two");
   await deliver(pc, "paste", ["png"]);
-  await expect(pc.getByRole("button", { name: "Remove p0.png" })).toBeVisible();
+  await expect(pc.getByRole("button", { name: /^Remove p0\./ })).toBeVisible();
   await write(pc, "offline picture");
   await expect(pc.getByTitle("Waiting to be saved")).toHaveCount(3);
   // Playwright's WebKit can't load a page from a service worker while the server is down.
@@ -507,7 +507,7 @@ test("a picture follows the finger and the next one takes its place", async ({ s
   await expect(page.getByRole("button", { name: /^Remove/ })).toHaveCount(2);
   await page.getByRole("button", { name: "Save", exact: true }).click();
   await expect(saved(page)).toHaveCount(1);
-  await page.getByRole("button", { name: "Open p0.png" }).click();
+  await page.getByRole("button", { name: /^Open p0\./ }).click();
   const stage = page.locator("dialog .stage");
   // Not every browser lets a page create touches, and only these two numbers are read.
   const touch = (type: string, x: number) =>
@@ -523,7 +523,7 @@ test("a picture follows the finger and the next one takes its place", async ({ s
     await expect(stage).toHaveCSS("translate", "none");
   };
   await swipe(280);
-  await expect(page.getByRole("dialog", { name: "p0.png" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /^p0\./ })).toBeVisible();
   await swipe(180);
-  await expect(page.getByRole("dialog", { name: "p1.png" })).toBeVisible();
+  await expect(page.getByRole("dialog", { name: /^p1\./ })).toBeVisible();
 });

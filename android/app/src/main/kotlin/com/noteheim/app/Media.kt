@@ -5,6 +5,7 @@ import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.graphics.Bitmap
+import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
 import android.net.Uri
@@ -30,6 +31,7 @@ import com.noteheim.app.ui.say
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.Serializable
 import okhttp3.Request
 import java.io.InputStream
 import okio.buffer
@@ -37,6 +39,9 @@ import okio.sink
 import java.io.File
 import java.io.IOException
 import java.io.OutputStream
+import java.io.RandomAccessFile
+import java.nio.ByteBuffer
+import java.nio.ByteOrder
 import java.text.DecimalFormat
 import java.util.Locale
 import java.util.UUID
@@ -45,8 +50,38 @@ import kotlin.math.roundToInt
 
 private const val THUMB = 960
 
-/** Copies a picked, pasted or shared file into the outbox and makes its thumbnail. Null if it can't be read. */
-suspend fun prepare(context: Context, uri: Uri): FileInfo? = withContext(Dispatchers.IO) {
+private const val PHOTO = 2560
+
+/** The server takes 512 KB, with a little for the encryption. */
+private const val THUMB_LIMIT = 500_000L
+
+/** Everything can open these, so nothing is gained when the compressed one isn't smaller. */
+private val COMMON = setOf("image/png", "image/jpeg", "image/webp")
+
+/** A file that waits in the text field. */
+@Serializable
+data class Staged(
+    val file: FileInfo,
+    /** Of a photo or a GIF: the same as it was before it was compressed. It can be sent instead, as a plain file. */
+    val source: FileInfo? = null,
+    /** What the [source] was before the [edits]. */
+    val original: FileInfo? = null,
+    val edits: Edits? = null,
+    /** It can be opened in the editor. */
+    val photo: Boolean = false,
+    /** The original is transparent. */
+    val clear: Boolean = false,
+) {
+    val ids get() = setOfNotNull(file.id, source?.id, original?.id)
+}
+
+/** The previous version stored only the files. */
+fun stagedFrom(stored: String): List<Staged> = runCatching { json.decodeFromString<List<Staged>>(stored) }
+    .getOrElse { json.decodeFromString<List<FileInfo>>(stored).map(::Staged) }
+    .map { it.copy(file = it.file.withKey()) }
+
+/** Copies a picked, pasted or shared file into the outbox and prepares it. Null if it can't be read. */
+suspend fun prepare(context: Context, uri: Uri): Staged? = withContext(Dispatchers.IO) {
     val resolver = context.contentResolver
     val id = UUID.randomUUID().toString()
     val original = Repo.original(id)
@@ -68,68 +103,182 @@ suspend fun prepare(context: Context, uri: Uri): FileInfo? = withContext(Dispatc
         extension.isEmpty() -> types.getExtensionFromMimeType(mime)?.let { "$shown.$it" } ?: shown
         else -> shown
     }
-    val info = FileInfo(id, name, mime, original.length(), key = newKey())
+    stage(FileInfo(id, name, mime, original.length(), key = newKey()))
+}
+
+/** Compresses photos, measures what can be shown or heard, and makes the thumbnails here, because the server can't see what is in a file. */
+suspend fun stage(info: FileInfo): Staged = withContext(Dispatchers.IO) {
+    val file = Repo.original(info.id)
     try {
         when {
-            mime == "image/svg+xml" -> info
-            mime.startsWith("image/") -> picture(info, original)
-            mime.startsWith("video/") -> video(info, original)
-            info.isAudio -> measured(info, original)
-            else -> info
+            info.mime == "image/svg+xml" -> Staged(info)
+            info.mime == "image/gif" -> gif(info, file)
+            info.mime.startsWith("image/") -> picture(info, file)
+            info.mime.startsWith("video/") -> Staged(video(info, file))
+            info.isAudio -> Staged(measured(info, file))
+            else -> Staged(info)
         }
     } catch (_: Exception) {
-        info // this phone can't show it, but it is still saved, as a plain file
+        Staged(info) // this phone can't show it, but it is still saved, as a plain file
+    } catch (_: OutOfMemoryError) {
+        Staged(info)
     }
 }
 
-private fun picture(info: FileInfo, file: File): FileInfo {
+/** The photo with other [edits], or without any. The files of [old] that aren't needed anymore are the caller's to delete. */
+suspend fun edited(old: Staged, sheet: Sheet, edits: Edits): Staged = withContext(Dispatchers.IO) {
+    val original = old.original ?: old.source!!
+    if (edits == Edits()) return@withContext stage(original)
+    val mime = if (old.clear) "image/png" else "image/jpeg"
+    val source = FileInfo(UUID.randomUUID().toString(), renamed(original.name, mime), mime, 0, key = newKey())
+    val file = Repo.original(source.id)
+    try {
+        sheet.render(Repo.original(original.id), edits, old.clear, file)
+    } catch (e: Throwable) {
+        file.delete()
+        throw e
+    }
+    // From here on it's like a photo that was added this way.
+    stage(source.copy(size = file.length())).copy(original = original, edits = edits, clear = old.clear)
+}
+
+fun renamed(name: String, mime: String) = "${name.substringBeforeLast('.')}.${mime.substringAfter('/').replace("jpeg", "jpg")}"
+
+class Decoded(val bitmap: Bitmap, val width: Int, val height: Int)
+
+/** Turned like the camera was held, and at most [most] pixels on the longest side. With its full size, too. */
+fun decode(file: File, most: Int = Int.MAX_VALUE): Decoded {
     var width = 0
     var height = 0
     val bitmap = ImageDecoder.decodeBitmap(ImageDecoder.createSource(file)) { decoder, header, _ ->
         width = header.size.width
         height = header.size.height
         decoder.allocator = ImageDecoder.ALLOCATOR_SOFTWARE
-        val scale = minOf(1f, THUMB.toFloat() / max(width, height))
+        decoder.setTargetColorSpace(ColorSpace.get(ColorSpace.Named.SRGB))
+        val scale = minOf(1f, most.toFloat() / max(width, height))
         decoder.setTargetSize(max(1, (width * scale).roundToInt()), max(1, (height * scale).roundToInt()))
     }
-    // GIF and WebP are shown as they are, so that animations keep moving.
-    val keep = info.mime != "image/gif" && info.mime != "image/webp"
-    return thumbnail(info.copy(width = width, height = height), bitmap, keep)
+    return Decoded(bitmap, width, height)
+}
+
+private fun Bitmap.within(most: Int): Bitmap {
+    val s = minOf(1f, most.toFloat() / max(width, height))
+    return if (s == 1f) this else scale(max(1, (width * s).roundToInt()), max(1, (height * s).roundToInt()))
+}
+
+private fun Bitmap.webp(to: File) {
+    @Suppress("DEPRECATION")
+    val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
+    to.outputStream().use { compress(format, 80, it) }
+}
+
+private fun picture(source: FileInfo, file: File): Staged {
+    // Animations keep moving, so they stay as they are.
+    if (animated(file)) return Staged(still(source, file))
+    val decoded = decode(file, PHOTO)
+    val small = source.copy(id = UUID.randomUUID().toString(), name = renamed(source.name, "image/webp"), mime = "image/webp", key = newKey())
+    val to = Repo.original(small.id)
+    decoded.bitmap.webp(to)
+    var info = small.copy(size = to.length(), width = decoded.bitmap.width, height = decoded.bitmap.height)
+    if (info.size >= source.size && source.mime in COMMON) {
+        to.delete()
+        info = source.copy(width = decoded.width, height = decoded.height)
+    }
+    info = thumbnail(info, decoded.bitmap.within(THUMB))
+    return Staged(info, source, photo = true, clear = transparent(info.thumbhash))
+}
+
+/** Only its size and blurred preview. It is shown from the file itself. */
+private fun still(info: FileInfo, file: File) = decode(file, THUMB).run { thumbnail(info.copy(width = width, height = height), bitmap, false) }
+
+private fun gif(source: FileInfo, file: File): Staged {
+    val bytes = file.readBytes()
+    val frames = gifFrames(bytes)
+    if (frames.size == 1) return picture(source, file)
+    val video = source.copy(id = UUID.randomUUID().toString(), name = renamed(source.name, "video/mp4"), mime = "video/mp4", key = newKey())
+    val to = Repo.original(video.id)
+    try {
+        if (toVideo(bytes, frames, to) && to.length() < source.size) {
+            val moving = video(video.copy(size = to.length()), to)
+            if (moving.isVisual) return Staged(moving, source)
+        }
+    } catch (_: Exception) {
+        // It stays a GIF.
+    }
+    to.delete()
+    return Staged(still(source, file), source)
 }
 
 private fun video(info: FileInfo, file: File): FileInfo = MediaMetadataRetriever().run {
     try {
         setDataSource(file.path)
         val seconds = extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)?.toLongOrNull()?.div(1000.0)
+        val silent = extractMetadata(MediaMetadataRetriever.METADATA_KEY_HAS_AUDIO) == null
         val frame = getFrameAtTime(100_000) ?: return info
-        val scale = minOf(1f, THUMB.toFloat() / max(frame.width, frame.height))
-        val small = frame.scale((frame.width * scale).roundToInt(), (frame.height * scale).roundToInt())
-        thumbnail(info.copy(width = frame.width, height = frame.height, duration = seconds), small, true)
+        thumbnail(info.copy(width = frame.width, height = frame.height, duration = seconds, silent = true.takeIf { silent }), frame.within(THUMB))
     } finally {
         release()
     }
 }
 
-private fun thumbnail(info: FileInfo, bitmap: Bitmap, keep: Boolean): FileInfo {
-    val s = minOf(1f, 100f / max(bitmap.width, bitmap.height))
-    val tiny = bitmap.scale(max(1, (bitmap.width * s).toInt()), max(1, (bitmap.height * s).toInt()))
+private fun thumbnail(info: FileInfo, bitmap: Bitmap, keep: Boolean = true): FileInfo {
+    val tiny = bitmap.within(100)
     val pixels = IntArray(tiny.width * tiny.height).also { tiny.getPixels(it, 0, tiny.width, 0, 0, tiny.width, tiny.height) }
     val hash = Base64.encodeToString(ThumbHash.encode(tiny.width, tiny.height, pixels), Base64.NO_WRAP)
     val file = Repo.thumbnail(info.id)
     if (keep) {
-        @Suppress("DEPRECATION")
-        val format = if (Build.VERSION.SDK_INT >= 30) Bitmap.CompressFormat.WEBP_LOSSY else Bitmap.CompressFormat.WEBP
-        file.outputStream().use { bitmap.compress(format, 80, it) }
-        if (!info.isVideo && file.length() > info.size) file.delete()
+        bitmap.webp(file)
+        if (file.length() > if (info.isVideo) THUMB_LIMIT else minOf(info.size, THUMB_LIMIT)) file.delete()
     }
     return info.copy(thumbhash = hash, has_thumb = file.exists())
 }
 
+/** What the parts of a PNG or WebP are called, until [found] says that is enough. */
+private fun part(file: File, found: (String) -> Boolean): String? = RandomAccessFile(file, "r").use { f ->
+    val b = ByteArray(12)
+    fun read(at: Long) = (at + 12 <= f.length()).also { if (it) f.apply { seek(at) }.readFully(b) }
+    fun name(at: Int) = String(b, at, 4, Charsets.ISO_8859_1)
+    if (!read(0)) return null
+    val png = name(0) == "\u0089PNG"
+    if (!png && !(name(0) == "RIFF" && name(8) == "WEBP")) return name(8).takeIf(found) // AVIF has its kind there
+    var at = if (png) 8L else 12L
+    while (read(at)) {
+        name(if (png) 4 else 0).let { if (found(it)) return it }
+        val size = ByteBuffer.wrap(b, if (png) 0 else 4, 4).order(if (png) ByteOrder.BIG_ENDIAN else ByteOrder.LITTLE_ENDIAN).int.toUInt().toLong()
+        at += if (png) size + 12 else size + 8 + size % 2
+    }
+    null
+}
+
+fun animated(file: File): Boolean {
+    val moving = setOf("ANIM", "ANMF", "acTL", "avis")
+    return part(file) { it in moving || it in setOf("VP8 ", "VP8L", "IDAT") } in moving
+}
+
+/** The PNG of a picture that has lost quality before would only be several times larger. */
+fun isLossy(file: File) = part(file) { it == "VP8 " || it == "VP8L" } == "VP8 "
+
+/** People can do little with a WebP outside of a browser, so [file] becomes what it was before, or what everything opens. Returns its new name and type. */
+private fun forSaving(f: FileInfo, file: File): FileInfo {
+    val clear = transparent(f.thumbhash)
+    if (animated(file) || clear && isLossy(file)) return f
+    val mime = if (clear) "image/png" else "image/jpeg"
+    val bitmap = decode(file).bitmap
+    file.outputStream().use { bitmap.compress(if (clear) Bitmap.CompressFormat.PNG else Bitmap.CompressFormat.JPEG, 92, it) }
+    return f.copy(name = renamed(f.name, mime), mime = mime)
+}
+
+/** Whether something can be seen through the picture. The hash has a bit for it. */
+fun transparent(hash: String?) = hash != null && runCatching { java.util.Base64.getDecoder().decode(hash)[2] < 0 }.getOrDefault(false)
+
+/** Moves in the chat without a tap, like a GIF. Not a big one, that could be expensive on mobile data. */
+val FileInfo.movesAlone get() = silent == true && isVideo && size <= 20_000_000
+
 private val blurs = LruCache<String, ImageBitmap>(200)
 
-/** The tiny blurred preview that fills the space until the picture arrives. */
+/** The tiny blurred preview that fills the space until the picture arrives. A transparent one has none, it would stay visible behind it. */
 fun blur(hash: String?): ImageBitmap? {
-    hash ?: return null
+    if (hash == null || transparent(hash)) return null
     blurs[hash]?.let { return it }
     return runCatching {
         val i = ThumbHash.decode(Base64.decode(hash, Base64.DEFAULT))
@@ -170,10 +319,12 @@ private suspend fun download(f: FileInfo, open: () -> OutputStream) = try {
     Repo.report(f.id, null)
 }
 
-/** Fetches the file if needed and opens it in another app. An APK goes to the system installer. False if nothing can open it. */
-suspend fun openFile(context: Context, f: FileInfo): Boolean {
+/** A copy that stays when the file moves from here to the server. */
+fun copyOf(context: Context, f: FileInfo) = File(context.cacheDir, "opened/${f.id}/${f.name.replace('/', '_')}")
+
+suspend fun fetched(context: Context, f: FileInfo): File {
     val dir = File(context.cacheDir, "opened/${f.id}").apply { mkdirs() }
-    val file = File(dir, f.name.replace('/', '_'))
+    val file = copyOf(context, f)
     if (file.length() != f.size) {
         val partial = File(dir, ".partial")
         try {
@@ -183,8 +334,11 @@ suspend fun openFile(context: Context, f: FileInfo): Boolean {
             partial.delete()
         }
     }
-    return view(context, file, f.mime)
+    return file
 }
+
+/** Fetches the file if needed and opens it in another app. An APK goes to the system installer. False if nothing can open it. */
+suspend fun openFile(context: Context, f: FileInfo) = view(context, fetched(context, f), f.mime)
 
 /** False if nothing can open it. */
 fun view(context: Context, file: File, mime: String): Boolean {
@@ -201,17 +355,29 @@ fun view(context: Context, file: File, mime: String): Boolean {
 /** Into the Downloads folder. Android's download manager can't decrypt, so this does the same: it goes on when the app is closed. */
 class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
     override suspend fun doWork(): Result {
-        val f = json.decodeFromString<FileInfo>(inputData.getString("file")!!)
+        var f = json.decodeFromString<FileInfo>(inputData.getString("file")!!)
         val resolver = applicationContext.contentResolver
-        val row = ContentValues().apply {
-            put(MediaStore.Downloads.DISPLAY_NAME, f.name.replace('/', '_'))
-            put(MediaStore.Downloads.MIME_TYPE, f.mime)
-            put(MediaStore.Downloads.IS_PENDING, 1) // hidden from other apps until it is complete
-        }
-        val uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, row) ?: return Result.failure()
+        val temporary = File(applicationContext.cacheDir, "saving-${f.id}")
+        var uri: Uri? = null
         var complete = false
         try {
-            fetch(f) { resolver.openOutputStream(uri) ?: throw IOException("can't write") }
+            if (f.isVisual && f.mime == "image/webp") {
+                fetch(f) { temporary.outputStream() }
+                f = withContext(Dispatchers.IO) {
+                    runCatching { forSaving(f, temporary) }.getOrElse {
+                        temporary.delete() // it may be half written, so the original is fetched once more
+                        f
+                    }
+                }
+            }
+            val row = ContentValues().apply {
+                put(MediaStore.Downloads.DISPLAY_NAME, f.name.replace('/', '_'))
+                put(MediaStore.Downloads.MIME_TYPE, f.mime)
+                put(MediaStore.Downloads.IS_PENDING, 1) // hidden from other apps until it is complete
+            }
+            uri = resolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, row) ?: return Result.failure()
+            val open = { resolver.openOutputStream(uri) ?: throw IOException("can't write") }
+            if (temporary.exists()) withContext(Dispatchers.IO) { open().use { to -> temporary.inputStream().use { it.copyTo(to) } } } else fetch(f, open)
             resolver.update(uri, ContentValues().apply { put(MediaStore.Downloads.IS_PENDING, 0) }, null, null)
             complete = true
         } catch (e: Exception) {
@@ -220,7 +386,8 @@ class SaveWorker(context: Context, params: WorkerParameters) : CoroutineWorker(c
             withContext(Dispatchers.Main) { say(applicationContext, "${f.name} couldn't be saved") }
             return Result.failure()
         } finally {
-            if (!complete) resolver.delete(uri, null, null)
+            temporary.delete()
+            if (!complete) uri?.let { resolver.delete(it, null, null) }
         }
         withContext(Dispatchers.Main) { say(applicationContext, "${f.name} is in Downloads") }
         return Result.success()

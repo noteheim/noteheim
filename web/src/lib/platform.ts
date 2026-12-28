@@ -2,7 +2,7 @@ import { ui } from "./ui.svelte";
 import { fileUrl, isDesktop } from "./api";
 import { setMeta } from "./db";
 import { mapsLink, type Place } from "./geo";
-import { loadFile } from "./media";
+import { forSaving, loadFile } from "./media";
 import { store } from "./store.svelte";
 import type { FileInfo, Preview } from "./types";
 
@@ -23,12 +23,23 @@ const source = (f: FileInfo) => ({ url: fileUrl(f.id), key: f.key, size: f.size,
 const failed = (f: FileInfo) =>
   ui.say(store.removed.has(f.id) ? `${f.name} was removed to make space` : store.local ? `${f.name} couldn't be opened or saved` : `${f.name} couldn't be downloaded`);
 
-/** Without a server there is nothing to download, only this page has the file. */
+/** Without a server there is nothing to download, only this page has the file. It also converts a WebP before saving it. */
 async function native(command: "save_file" | "open_file", f: FileInfo) {
-  if (!store.local) return invoke(command, { file: source(f) });
+  const saves = command === "save_file";
+  if (!store.local && !(saves && f.mime === "image/webp")) return invoke(command, { file: source(f) });
   // ponytail: the whole file goes through memory. Send it in pieces if someone keeps files too big for that.
-  const headers = { name: encodeURIComponent(f.name), open: String(command === "open_file") };
-  return invoke("local_file", await (await loadFile(f)).arrayBuffer(), { headers });
+  const whole = await loadFile(f);
+  const { name, file } = saves ? await forSaving(f, whole) : { name: f.name, file: whole };
+  return invoke("local_file", await file.arrayBuffer(), { headers: { name: encodeURIComponent(name), open: String(!saves) } });
+}
+
+/** The desktop app can write WebP where its webview can't, on a Mac. Null in a browser. */
+export async function nativeWebp(c: HTMLCanvasElement, quality: number): Promise<Blob | null> {
+  if (!isDesktop) return null;
+  const { data } = c.getContext("2d")!.getImageData(0, 0, c.width, c.height);
+  const headers = { width: String(c.width), height: String(c.height), quality: String(quality * 100) };
+  const webp: ArrayBuffer | null = await invoke("encode_webp", data.buffer, { headers }).catch(() => null);
+  return webp?.byteLength ? new Blob([webp], { type: "image/webp" }) : null;
 }
 
 /**
@@ -79,10 +90,11 @@ export async function save(f: FileInfo) {
   try {
     // ponytail: the whole file goes through the browser's blob storage. Stream it with the service worker if someone
     // saves files too big for that, Safari can't do it though.
-    const url = URL.createObjectURL(await fetchWhole(f));
+    const { name, file } = await forSaving(f, await fetchWhole(f));
+    const url = URL.createObjectURL(file);
     const a = document.createElement("a");
     a.href = url;
-    a.download = f.name;
+    a.download = name;
     a.click();
     setTimeout(() => URL.revokeObjectURL(url), 60_000);
   } catch {

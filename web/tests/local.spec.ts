@@ -61,7 +61,7 @@ async function paste(page: Page) {
   });
   await page.getByRole("button", { name: "Save", exact: true }).click();
 }
-const loaded = (p: Page) => expect.poll(() => p.getByRole("img", { name: "photo.png" }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
+const loaded = (p: Page) => expect.poll(() => p.getByRole("img", { name: /^photo\./ }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBeGreaterThan(0);
 
 test("the desktop app works without a server and moves everything to one later", async ({ server, browser, browserName, playwright }) => {
   await server.seed(1, () => "from the server");

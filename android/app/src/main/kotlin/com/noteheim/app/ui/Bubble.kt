@@ -1,9 +1,11 @@
 package com.noteheim.app.ui
 
+import android.animation.ValueAnimator
 import android.content.Context
 import android.net.Uri
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import android.view.TextureView
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -22,6 +24,7 @@ import androidx.compose.foundation.layout.aspectRatio
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
@@ -32,6 +35,9 @@ import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -40,6 +46,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -58,6 +65,8 @@ import androidx.compose.ui.layout.MeasureScope
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -72,7 +81,14 @@ import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.compose.LifecycleResumeEffect
+import androidx.media3.common.MediaItem
+import androidx.media3.common.PlaybackException
+import androidx.media3.common.Player
+import androidx.media3.exoplayer.ExoPlayer
 import coil3.compose.AsyncImage
+import com.noteheim.app.ApiException
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Message
 import com.noteheim.app.Op
@@ -80,15 +96,20 @@ import com.noteheim.app.Preview
 import com.noteheim.app.Repo
 import com.noteheim.app.Speech
 import com.noteheim.app.blur
+import com.noteheim.app.fetched
 import com.noteheim.app.formatDuration
 import com.noteheim.app.fileSource
 import com.noteheim.app.folded
 import com.noteheim.app.formatSize
+import com.noteheim.app.movesAlone
 import com.noteheim.app.parseList
 import com.noteheim.app.parseSnippet
 import com.noteheim.app.parsePlace
 import com.noteheim.app.parsePoll
 import com.noteheim.app.thumbSource
+import kotlinx.coroutines.delay
+import java.io.File
+import java.io.IOException
 import java.util.Date
 import kotlin.math.ceil
 import kotlin.math.max
@@ -355,23 +376,75 @@ private fun Album(files: List<FileInfo>, progress: Map<String, Float>, removed: 
 private fun Picture(f: FileInfo, part: Float?, removed: Boolean, modifier: Modifier) {
     // Until it was sent, the picture comes from this phone. It stays the source afterwards, so nothing flickers.
     val model = remember(f.id) { if (f.has_thumb || f.isVideo) thumbSource(f) else fileSource(f) }
-    Box(modifier, Alignment.Center) {
+    // The name is on the box, because a screen reader doesn't see the preview under a moving video.
+    Box(modifier.semantics { contentDescription = f.name }, Alignment.Center) {
         blur(f.thumbhash)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        AsyncImage(model, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        // The preview stays under it until it starts, or if it can't.
+        var moving by remember { mutableStateOf(false) }
+        if (f.movesAlone && !removed && !LocalCovered.current && ValueAnimator.areAnimatorsEnabled()) Moving(f) { moving = it }
         if (part != null) {
             Box(Modifier.size(50.dp).clip(CircleShape).background(Scrim), Alignment.Center) { Ring(part) }
         } else if (removed) {
             Text(REMOVED, Modifier.padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Scrim).padding(horizontal = 10.dp, vertical = 4.dp), Color.White, fontSize = 13.sp)
-        } else if (f.isVideo) {
+        } else if (f.isVideo && !moving) {
             Box(Modifier.size(50.dp).clip(CircleShape).background(Scrim), Alignment.Center) { Icon(Icons.play.value, "Video", tint = Color.White) }
         }
-        f.duration?.let {
+        f.duration?.takeIf { !moving }?.let {
             Text(
                 formatDuration(it),
                 Modifier.align(Alignment.TopStart).padding(8.dp).clip(CircleShape).background(Scrim).padding(horizontal = 7.dp),
                 color = Color.White, fontSize = 12.sp,
             )
         }
+    }
+}
+
+/** The viewer or the editor is over the chat. Videos stop then, because a phone can only decode a few at once. */
+val LocalCovered = compositionLocalOf { false }
+
+/** Plays without a sound for as long as it's on the screen. */
+@Composable
+private fun Moving(f: FileInfo, started: (Boolean) -> Unit) {
+    val context = LocalContext.current
+    var file by remember { mutableStateOf<File?>(null) }
+    LaunchedEffect(f.id) {
+        delay(250) // not for those that only pass by
+        file = try {
+            fetched(context, f)
+        } catch (e: IOException) {
+            null
+        } catch (e: ApiException) {
+            null
+        }
+    }
+    val uri = file?.let(Uri::fromFile) ?: return
+    val player = remember {
+        ExoPlayer.Builder(context, decoders(context)).build().apply {
+            setMediaItem(MediaItem.fromUri(uri))
+            repeatMode = Player.REPEAT_MODE_ONE
+            volume = 0f
+            addListener(object : Player.Listener {
+                override fun onRenderedFirstFrame() = started(true)
+                override fun onPlayerError(error: PlaybackException) = started(false)
+            })
+            prepare()
+        }
+    }
+    LifecycleResumeEffect(player) {
+        player.play()
+        onPauseOrDispose { player.pause() }
+    }
+    DisposableEffect(player) {
+        onDispose {
+            player.release()
+            started(false)
+        }
+    }
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), Alignment.Center) {
+        // A video fills its view, so to be cut like a picture, the view is larger than what is seen of it.
+        val scale = max(maxWidth / f.width!!.dp, maxHeight / f.height!!.dp)
+        AndroidView({ TextureView(it).also(player::setVideoTextureView) }, Modifier.requiredSize((f.width * scale).dp, (f.height * scale).dp))
     }
 }
 

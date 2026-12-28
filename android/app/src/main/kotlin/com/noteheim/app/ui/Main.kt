@@ -443,6 +443,9 @@ fun Main(ui: Ui) {
         val gallery = messages.asReversed().filter { it.id !in waiting }.flatMap { m -> m.files.filter { it.isVisual } }
         Viewer(gallery.ifEmpty { listOf(first) }, first) { ui.viewing = null }
     }
+    AnimatedContent(ui.photo, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "photo") { editor ->
+        if (editor != null) EditorScreen(editor, { ui.change(context.applicationContext, editor) }) { ui.photo = null }
+    }
     ui.sharing?.let {
         ShareDialog(it, {
             ui.sharing = null
@@ -488,7 +491,7 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
                     pruning = ui.pruning == m.id,
                     pruned = { ui.pruning = "" },
                 )
-                CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "") {
+                CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "", LocalCovered provides (ui.viewing != null || ui.photo != null || ui.snippet != null)) {
                     Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id || m.id == ui.list?.id || m.id == ui.snippet?.id, actions)
                 }
                 if (ui.menu?.first?.id == m.id) {

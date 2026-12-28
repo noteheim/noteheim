@@ -18,6 +18,8 @@ data class FileInfo(
     val has_thumb: Boolean = false,
     /** Of a sound: how loud it is from start to end, 48 bytes in Base64. */
     val waveform: String? = null,
+    /** A video without a sound track. Null when it isn't known. */
+    val silent: Boolean? = null,
     /** Decrypts the file and its thumbnail. Empty for files that were added in version 0.1. */
     val key: String = "",
 ) : Shareable {

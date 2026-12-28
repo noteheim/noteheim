@@ -10,6 +10,8 @@ export interface FileInfo {
   has_thumb: boolean;
   /** Of a sound: how loud it is from start to end, 48 bytes in Base64. */
   waveform?: string;
+  /** A video without a sound track. Missing when it isn't known. */
+  silent?: true;
   /** Decrypts the file and its thumbnail. */
   key: string;
 }

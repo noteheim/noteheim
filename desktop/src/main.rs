@@ -271,6 +271,23 @@ fn clipboard_image() -> Result<Response> {
     Err("Not needed on this system".into())
 }
 
+/// Compresses a picture to WebP where the webview can't, on a Mac. The page sends its RGBA pixels, and the rest in the headers.
+#[tauri::command(async)]
+fn encode_webp(request: tauri::ipc::Request) -> Result<Response> {
+    let tauri::ipc::InvokeBody::Raw(pixels) = request.body() else { return Err("Not a picture".into()) };
+    let header = |name| request.headers().get(name).and_then(|v| v.to_str().ok()?.parse().ok()).unwrap_or_default();
+    to_webp(pixels, header("width"), header("height"), header("quality")).map(Response::new)
+}
+
+fn to_webp(pixels: &[u8], width: u32, height: u32, quality: u32) -> Result<Vec<u8>> {
+    // The encoder reads as many pixels as the size says. WebP has at most 16383 on a side.
+    if ![width, height].iter().all(|n| (1..=16_383).contains(n)) || pixels.len() != width as usize * height as usize * 4 {
+        return Err("Not a picture".into());
+    }
+    let webp = webp::Encoder::from_rgba(pixels, width, height).encode_simple(false, quality.min(100) as f32);
+    webp.map(|w| w.to_vec()).map_err(|e| format!("{e:?}"))
+}
+
 /// Called when the page has put the messages on screen. `NOTEHEIM_TIMING=1` prints how long opening took.
 #[tauri::command]
 fn ready(started: State<Started>) {
@@ -419,7 +436,7 @@ fn main() {
         .manage(Dropped::default())
         .manage(started)
         .manage(update::Found::default())
-        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, read_file, clipboard_image, ready, notify, place::locate, update::updates, update::set_updates, update::check_update, update::install_update])
+        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, read_file, clipboard_image, encode_webp, ready, notify, place::locate, update::updates, update::set_updates, update::check_update, update::install_update])
         // Linux refuses everything nobody answers. The system still asks where it has its own question.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Microphone | PermissionKind::Geolocation => PermissionResponse::Allow,
@@ -535,6 +552,20 @@ mod tests {
         for bad in ["a.js", "a.txt.exe", "a.exe. ", "a.command", "a.desktop", "a.lnk", "a.pdf:x.exe", "pdf", "", ".."] {
             assert!(!opens_safely(bad), "{bad}");
         }
+    }
+
+    #[test]
+    fn pictures_become_webp_and_stay_transparent() {
+        let pixels: Vec<u8> = (0..64 * 32).flat_map(|i| if i % 64 < 32 { [200, 30, 30, 255] } else { [0, 0, 0, 0] }).collect();
+        let webp = to_webp(&pixels, 64, 32, 80).unwrap();
+        assert_eq!((&webp[..4], &webp[8..12]), (&b"RIFF"[..], &b"WEBP"[..]));
+        let back = webp::Decoder::new(&webp).decode().unwrap();
+        assert_eq!((back.width(), back.height(), back.is_alpha()), (64, 32, true));
+        assert!(back[0] > 170 && back[3] == 255 && back[63 * 4 + 3] == 0);
+        for (width, height) in [(65, 32), (0, 0), (u32::MAX, u32::MAX)] {
+            assert!(to_webp(&pixels, width, height, 80).is_err());
+        }
+        assert!(to_webp(&[], 0, 0, 80).is_err());
     }
 
     /// The same file is in web/tests/crypto.spec.ts.
