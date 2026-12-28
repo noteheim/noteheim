@@ -3,10 +3,11 @@
   import { canOpen, copy, copyImage, open, save } from "../lib/platform";
   import { coordinates, isLive, mapsLink } from "../lib/geo";
   import { current, stopLive } from "../lib/live.svelte";
+  import { formatList, parseList, tidy, type Row } from "../lib/list";
   import { speech, startTranscript, stopTranscript } from "../lib/speech.svelte";
   import type { Shareable } from "../lib/share";
   import { store } from "../lib/store.svelte";
-  import { remove } from "../lib/sync";
+  import { editList, remove } from "../lib/sync";
   import type { FileInfo, Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import Popup, { type Item } from "./Popup.svelte";
@@ -21,6 +22,7 @@
     const link = /https?:\/\/[^\s<>"]+/.exec(m.body)?.[0];
     const list: Item[] = [];
     const place = current(m);
+    const checks = m.files.length ? null : parseList(m.body);
     const say = async (s: string) => (await copy(s), ui.say("Copied"));
     const share = (x: Shareable) => list.push(["link", "Public link", () => (store.me?.plan === "free" ? (ui.plans = "links") : (ui.sharing = x))]);
     if (place) {
@@ -44,7 +46,16 @@
     if (sent && m.files.length > 1) list.push(["download", `Save all ${m.files.length} files`, async () => {
       for (const f of m.files) (await save(f), await new Promise((r) => setTimeout(r, 300))); // browsers drop downloads started together
     }]);
-    if (!place && (m.body || m.files.length)) list.push(["edit", m.body ? "Edit" : "Add a caption", () => (ui.editing = m)]);
+    // One of its links is free in the cloud. Not `sent`, or the menu would change under the pointer after a tick.
+    if (m.seq && checks && !store.local) list.push(["link", "Public link", () => (ui.sharing = m)]);
+    if (checks) {
+      const change = (rows: Row[]) => editList(m.id, m.body, formatList(tidy({ ...checks, rows })));
+      list.push(["edit", "Edit", () => ui.openList({ id: m.id })]);
+      if (checks.rows.some((r) => r.done)) list.push(
+        ["square", "Untick all", () => change(checks.rows.map((r) => ({ ...r, done: r.done && false })))],
+        ["checklist", "Delete ticked items", async () => (await ui.ask("Delete the ticked items?", "Delete")) && change(checks.rows.filter((r) => !r.done))],
+      );
+    } else if (!place && (m.body || m.files.length)) list.push(["edit", m.body ? "Edit" : "Add a caption", () => (ui.editing = m)]);
     list.push(["bell", m.remind_at && m.remind_at > Date.now() ? "Change reminder" : "Remind me", () => (ui.reminding = m)]);
     list.push(["select", "Select", () => ui.toggle(m.id)]);
     list.push(["trash", "Delete", async () => (await ui.ask(`Delete this message${store.local ? "" : " on all your devices"}?`, "Delete")) && remove(m.id), true]);

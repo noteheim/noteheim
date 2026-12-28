@@ -84,6 +84,7 @@ import com.noteheim.app.formatDuration
 import com.noteheim.app.fileSource
 import com.noteheim.app.folded
 import com.noteheim.app.formatSize
+import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
 import com.noteheim.app.thumbSource
 import java.util.Date
@@ -99,6 +100,8 @@ class BubbleActions(
     val openFile: (FileInfo) -> Unit,
     val saveFile: (FileInfo) -> Unit,
     val plans: () -> Unit,
+    /** Opens the checklist, with a new item if it's true. */
+    val list: (Boolean) -> Unit,
 )
 
 @OptIn(ExperimentalFoundationApi::class)
@@ -116,6 +119,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
             withLink(LinkAnnotation.Clickable("all", TextLinkStyles(SpanStyle(c.link, fontWeight = FontWeight.SemiBold))) { if (!selecting) unfolded = true }) { append("Show all") }
         })
     }
+    val list = remember(m.body, m.files) { parseList(m) }
     val place = remember(m.body, m.files) { m.files.isEmpty() && parsePlace(m.body) != null }
     val big = remember(m.body) { m.files.isEmpty() && isBigEmoji(m.body) }
     val bare = visuals.isNotEmpty() && m.body.isEmpty() && others.isEmpty()
@@ -151,7 +155,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                     if (place) PlaceCard(m, selecting, actions.tap) { actions.press(null) }
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
-                        Column((if (visuals.isEmpty() && !place) Modifier.width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
+                        Column((if (visuals.isEmpty() && !place) Modifier.widthIn(min = if (list == null) 0.dp else minOf(limit, 260.dp)).width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
                             val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
                             val working = Speech.working[m.id]
                             // A sound with nothing under it has the time of the note on its own last line.
@@ -168,7 +172,8 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                                 }
                             }
                             val link = remember(m) { if (m.preview?.title.isNullOrEmpty()) null else onlyLink(m.body) }
-                            if (place) Box(Modifier.align(Alignment.End)) { stamp() }
+                            if (list != null) Checks(list, m, selecting, actions.tap, { actions.press(null) }, actions.list, stamp)
+                            else if (place) Box(Modifier.align(Alignment.End)) { stamp() }
                             else if (big) {
                                 Text(m.body.trim(), Modifier.align(Alignment.End), fontSize = 46.sp, lineHeight = 54.sp)
                                 Box(Modifier.align(Alignment.End)) { stamp() }

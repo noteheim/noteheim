@@ -4,6 +4,7 @@
   import { getMessage } from "../lib/db";
   import { copy, installUpdate, onReminder } from "../lib/platform";
   import { readable } from "../lib/geo";
+  import { parseList } from "../lib/list";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/sync";
   import { fold, matcher, matches } from "../lib/text";
@@ -12,6 +13,7 @@
   import Bubble from "./Bubble.svelte";
   import Composer from "./Composer.svelte";
   import Icon from "./Icon.svelte";
+  import List from "./List.svelte";
   import Menu from "./Menu.svelte";
   import WindowControls from "./WindowControls.svelte";
   import Remind from "./Remind.svelte";
@@ -306,7 +308,7 @@
 
   const selected = $derived(store.visible.filter((m) => ui.selected.has(m.id)));
   async function copySelected() {
-    await copy(selected.map((m) => readable(m.body)).filter(Boolean).join("\n\n"));
+    await copy(selected.map((m) => (parseList(m.body) ? m.body : readable(m.body))).filter(Boolean).join("\n\n"));
     ui.selected = new Set();
     ui.say("Copied");
   }
@@ -420,6 +422,7 @@
 {#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}
 {#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share of={ui.sharing} />{/await}{/if}
 {#if ui.locating}{#await import("./Locate.svelte") then { default: Locate }}<Locate />{/await}{/if}
+{#key ui.list}{#if ui.list}<List {...ui.list} />{/if}{/key}
 {#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}
 {#if ui.full}{#await import("./Full.svelte") then { default: Full }}<Full />{/await}{/if}
 {#if ui.plans !== null}{#await import("./Plans.svelte") then { default: Plans }}<Plans />{/await}{/if}

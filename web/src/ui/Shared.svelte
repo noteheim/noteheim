@@ -4,11 +4,15 @@
   import { blur, formatSize, loadFile } from "../lib/media";
   import { isLive, parsePlace, type Place as At } from "../lib/geo";
   import { Notes } from "../lib/crypto";
+  import type { Guest } from "../lib/guest.svelte";
+  import { lines, parseList } from "../lib/list";
   import { followShare, openPosition, openShare } from "../lib/share";
   import type { FileInfo } from "../lib/types";
   import { measure } from "../lib/wave";
   import Audio from "./Audio.svelte";
+  import Checks from "./Checks.svelte";
   import Icon from "./Icon.svelte";
+  import Items from "./Items.svelte";
   import Place from "./Place.svelte";
 
   /** The page behind a public link. Whoever opens it has no account and nothing of theirs is stored. */
@@ -28,6 +32,11 @@
 
   let f = $state.raw<FileInfo | null>(null);
   let place = $state.raw<At | null>(null);
+  let guest = $state.raw<Guest | null>(null);
+  let items = $state<Items>();
+  /** Read-only. An older app may have made something else of it. */
+  const list = $derived(guest && lines(guest.body));
+  const what = $derived(place ? "location" : guest ? "checklist" : "file");
   /** What the server has instead of the name. */
   let sealed = $state("");
   let report = $state("");
@@ -54,15 +63,20 @@
       const shared = await openShare(token, key);
       f = shared.file ?? null;
       place = parsePlace(shared.body);
-      if (!f && !place) throw new Error("not a file and not a place");
+      guest = shared.guest ?? null;
+      if (!f && !place && !guest) throw new Error("not a file and not a place");
       sealed = shared.data;
       report = shared.report ?? "";
     } catch (e) {
       // Without an answer from our server it is a TypeError or a timeout. Anything else means the key doesn't fit.
       const unreachable = e instanceof TypeError || e instanceof DOMException || (e instanceof ApiError && e.status !== 404);
       retry = unreachable;
-      error = unreachable ? "The server can't be reached." : e instanceof ApiError ? gone : "This link is not complete. Copy all of it, or ask for it again.";
+      error = e instanceof ApiError && e.status === 429 ? e.message : unreachable ? "The server can't be reached." : e instanceof ApiError ? gone : "This link is not complete. Copy all of it, or ask for it again.";
       return;
+    }
+    if (guest) {
+      document.title = parseList(guest.body)?.title || "Checklist";
+      return visible(() => followShare(token, ({ list }) => list && guest!.got(list), () => (guest!.over = true)));
     }
     document.title = f?.name ?? (place!.live ? "Live location" : "Location");
     if (place?.live) follow(new Notes(key));
@@ -71,20 +85,23 @@
   void open();
 
   const over = () => ((place = null), (retry = false), (error = "The live location has ended."));
-  /** Only while the page is on the screen, because the device sends its position for as long as somebody looks. */
+  /** Only while the page is on the screen, because a device sends its position for as long as somebody looks. */
+  function visible(start: () => (() => void) | undefined) {
+    let stop: (() => void) | undefined;
+    const update = () => (stop?.(), (stop = document.hidden ? undefined : start()));
+    document.addEventListener("visibilitychange", update);
+    update();
+  }
   function follow(notes: Notes) {
     let stop: (() => void) | undefined;
-    const update = () => {
-      stop?.();
+    visible(() => {
       if (!place) return;
-      stop = document.hidden ? undefined : followShare(token, (data) => {
-        place = openPosition(notes, data, place) ?? place;
+      return (stop = followShare(token, ({ live }) => {
+        place = openPosition(notes, live!, place) ?? place;
         if (place && !isLive(place)) (stop?.(), over());
-      }, over);
-    };
-    document.addEventListener("visibilitychange", update);
+      }, over));
+    });
     setInterval(() => place && !isLive(place) && (stop?.(), over()), 5000);
-    update();
   }
 
   let loading: Promise<string> | undefined;
@@ -125,12 +142,14 @@
   <div class="preview" style:background-image={f!.thumbhash && `url("${blur(f!.thumbhash)}")`}><div class={{ sized }} style={sized}>{#if url}{@render media()}{/if}</div></div>
 {/snippet}
 
+<svelte:window onbeforeunload={(e) => (items?.flush(), guest?.waiting && !guest.over && e.preventDefault())} />
+
 <main class={{ cloud }}>
   {#if cloud}
     <header><a class="logo" href={SITE}><img src="/mark.svg" alt="" width="34" height="34" />Noteheim</a><a href="/">Create free account</a></header>
   {/if}
   <section class="stage">
-    <div class={["note", { media: preview && kind !== "audio" }]}>
+    <div class={["note", { media: preview && kind !== "audio", sheet: guest }]}>
       {#if f}
         {#if preview && kind === "image"}
           {@render frame(picture)}
@@ -151,6 +170,16 @@
         {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
       {:else if place}
         <div class="place"><Place {place} always waiting={!!place.live} /></div>
+      {:else if guest && list}
+        {#if guest.over && !guest.waiting}
+          <p class="error" role="alert">{gone}</p>
+        {:else if guest.write}
+          <Items bind:this={items} body={guest.body} save={(before, now) => guest!.save(before, now)} start="none" />
+          <p class="state" role="status">{guest.problem ? `Not saved yet. ${guest.problem}` : guest.waiting ? "Saving…" : "Everyone with this link can change it"}</p>
+        {:else}
+          {#if guest.waiting}<p class="danger" role="alert">{guest.over ? "This link was revoked" : "This link can't change the checklist anymore"}, so your last changes weren't saved. Copy what you need.</p>{/if}
+          <div class="list"><Checks {list} /></div>
+        {/if}
       {:else if error}
         <p class="error" role="alert">{error}</p>
         {#if retry}<button class="primary" onclick={open}>Try again</button>{/if}
@@ -158,7 +187,7 @@
         <p>Loading…</p>
       {/if}
     </div>
-    {#if report}<a class="under" href="mailto:{report}?subject=Report%20a%20public%20link&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about it, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this {place ? "location" : "file"}</a>{/if}
+    {#if report}<a class="under" href="mailto:{report}?subject=Report%20a%20public%20link&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about it, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this {what}</a>{/if}
   </section>
   {#if cloud}
     <section class="pitch">
@@ -166,7 +195,7 @@
       <div class="about">
         <div>
           <p>Whoever sent you this link uses Noteheim, a chat with yourself that nobody else can read. Send a photo, a link or a PDF from your laptop and open it on your phone.</p>
-          <p class="small">Links for other people, like this one, are in the <a href="{SITE}/#plans">paid plans</a>.</p>
+          <p class="small">{#if guest}Sharing a checklist to look at is free. Links that can change it are in the <a href="{SITE}/#plans">paid plans</a>.{:else}Links for other people, like this one, are in the <a href="{SITE}/#plans">paid plans</a>.{/if}</p>
         </div>
         <div class="start"><a class="button" href="/">Create free account</a><a href="{SITE}/download">Android, Windows, macOS and Linux apps</a></div>
       </div>
@@ -175,11 +204,11 @@
     {#if sealed}
       <section class="ours">
         <div>
-          <h2>You can open this {place ? "location" : "file"}. We can't.</h2>
+          <h2>You can open this {what}. We can't.</h2>
           <p>The key is in your link, after the #. Browsers never send that part to a server, so we don't have it.</p>
         </div>
         <div>
-          <h3>The {place ? "location" : "name of the file"} on our server</h3>
+          <h3>The {f ? "name of the file" : what} on our server</h3>
           <p class="sealed">{sealed.slice(0, 180)}</p>
         </div>
       </section>
@@ -219,6 +248,10 @@
   .place { width: min(460px, 100vw - 40px); }
   .place :global(.map) { height: min(46dvh, 380px); }
   .place :global(.about) { padding: 12px 16px; }
+  .sheet { --quiet: var(--quiet-on-note); --line: color-mix(in srgb, var(--ink) 10%, transparent); padding: 10px 0 4px; }
+  .sheet p.danger { padding-top: 6px; }
+  .sheet .state { padding: 6px 14px 10px; font-size: 13px; }
+  .list { padding: 4px 16px 10px; user-select: text; }
   .badge { flex: none; width: 54px; height: 54px; display: grid; place-items: center; border-radius: 12px; background: var(--marigold); color: var(--on-marigold); font-size: 15px; font-weight: 650; }
   .media .file { width: 0; min-width: 100%; }
   .meta { flex: 1 1 150px; min-width: 0; }

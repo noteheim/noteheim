@@ -91,6 +91,8 @@ object Icons {
     val select = icon("M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M8 12.5l3 3 5-6")
     val link = icon("M10 14a4 4 0 0 0 5.7 0l3-3a4 4 0 0 0-5.7-5.7l-1 1M14 10a4 4 0 0 0-5.7 0l-3 3a4 4 0 0 0 5.7 5.7l1-1")
     val file = icon("M6 3h8l4 4v14H6zM14 3v4h4")
+    val checklist = icon("M4 6.500l1.500 1.500L8.500 5M4 16.500l1.500 1.500 3-3M12 7h8M12 17h8")
+    val square = icon("M7 4.500h10a2.500 2.500 0 0 1 2.500 2.500v10a2.500 2.500 0 0 1-2.500 2.500H7A2.500 2.500 0 0 1 4.500 17V7A2.500 2.500 0 0 1 7 4.500")
     val share = icon("M12 15V4M8 8l4-4 4 4M6 12v8h12v-8")
     val photo = icon("M4 5h16v14H4zM4 16l5-5 4 4 3-3 4 4M15.5 9.5v.01")
     val camera = icon("M4 8h3l2-3h6l2 3h3v11H4zM12 16.500a3.500 3.500 0 1 0 0-7 3.500 3.500 0 0 0 0 7")

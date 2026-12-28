@@ -56,6 +56,8 @@ export interface Op {
   remind_at?: number | null;
   /** Written by the app and not by a person: a transcript, or the end of a live location. It isn't marked as edited, and never replaces what somebody wrote. */
   quiet?: true;
+  /** Of a checklist: what it said before this change, so that it can be merged with other changes. */
+  base?: string;
   /** Text never waits behind a large upload: each lane is sent in order, independently. */
   lane: "text" | "upload";
   created_at: number;

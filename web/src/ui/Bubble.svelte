@@ -3,17 +3,20 @@
   import { canOpen, open, openLink, save } from "../lib/platform";
   import { isLive } from "../lib/geo";
   import { current, isHere, look, stopLive, whileSeen } from "../lib/live.svelte";
+  import { formatList, parseList } from "../lib/list";
   import { speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
-  import { addWaveform, retry } from "../lib/sync";
-  import { isBigEmoji, onlyLink, parse, split } from "../lib/text";
+  import { addWaveform, editList, retry } from "../lib/sync";
+  import { isBigEmoji, onlyLink, split } from "../lib/text";
   import type { FileInfo, Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import { isAudio, isMemo } from "../lib/wave";
   import Audio from "./Audio.svelte";
+  import Checks from "./Checks.svelte";
   import Icon from "./Icon.svelte";
   import Picture from "./Picture.svelte";
   import Place from "./Place.svelte";
+  import Rich from "./Rich.svelte";
 
   /** `search` is set on the match that the search is showing. */
   let { message: m, search = "" }: { message: Message; search?: string } = $props();
@@ -25,7 +28,9 @@
   let unfolded = $state(false);
   const folded = $derived(!unfolded && !search && m.body.length > FOLD * 1.5 && others.some(isAudio));
   const working = $derived(speech.working[m.id]);
-  const parts = $derived(parse(folded ? `${m.body.slice(0, FOLD).replace(/\s+\S*$/, "")}… ` : m.body));
+  const shown = $derived(folded ? `${m.body.slice(0, FOLD).replace(/\s+\S*$/, "")}… ` : m.body);
+  const list = $derived(m.files.length ? null : parseList(m.body));
+  const check = (i: number) => editList(m.id, m.body, formatList({ ...list!, rows: list!.rows.with(i, { ...list!.rows[i], done: !list!.rows[i].done }) }));
   const link = $derived(m.preview?.title ? onlyLink(m.body) : null);
   const big = $derived(!m.files.length && isBigEmoji(m.body));
   const place = $derived(m.files.length ? null : current(m));
@@ -37,7 +42,7 @@
   const ending = $derived(m.body || m.remind_at || m.edited_at || working !== undefined ? undefined : others.slice(-1).find((f) => isAudio(f) && !store.removed.has(f.id)));
   const selecting = $derived(ui.selected.size > 0);
   /** The note that the menu or the editing is about. */
-  const active = $derived(ui.menu?.message.id === m.id || ui.editing?.id === m.id);
+  const active = $derived(ui.menu?.message.id === m.id || ui.editing?.id === m.id || ui.list?.id === m.id);
   /** Just written, here or on another device. The history doesn't move. */
   // svelte-ignore state_referenced_locally
   const fresh = Math.abs(Date.now() - m.created_at) < 2000;
@@ -116,7 +121,7 @@
   <button class="more" aria-label="Message options" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menu({ clientX: r.left, clientY: r.bottom, target: e.currentTarget }); }}>
     <Icon name="more" size={20} />
   </button>
-  <div class={["bubble", { big, place, media: visuals.length, many: visuals.length > 1, bare: visuals.length && !m.body && !others.length }]}>
+  <div class={["bubble", { big, place, list, media: visuals.length, many: visuals.length > 1, bare: visuals.length && !m.body && !others.length }]}>
     {#if visuals.length}
       <div class={["album", { single: visuals.length === 1 }]}>
         {#each visuals as f, i (f.id)}
@@ -143,8 +148,11 @@
       {/if}
     {/each}
     {#if place}<div class="card" {@attach looking && watch}><Place {place} waiting={looking} stop={() => stopLive(m.id, m.body)} /></div>{/if}
-    {#if !ending}<div class="text">
-      {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}{#each parts as p}{#if p.kind === "link"}<a href={p.url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, p.url)}>{@render marked(p.text)}</a>{:else if p.kind === "code"}<code>{@render marked(p.text)}</code>{:else if p.kind === "block"}<pre>{@render marked(p.text)}</pre>{:else}{@render marked(p.text)}{/if}{/each}{#if folded}<button class="unfold" onclick={() => (unfolded = true)}>Show all</button>{:else if working !== undefined && !m.body}<span class="working">Transcribing…{working > 0 ? ` ${Math.floor(working * 100)}%` : ""}</span>{/if}{/if}{@render stamp()}</div>{/if}
+    {#if list}
+      <Checks {list} {search} limit={search ? Infinity : 10} tick={check} more={() => ui.openList({ id: m.id })} />
+      <div class="last"><button class="add" onclick={() => ui.openList({ id: m.id, add: true })}><Icon name="plus" size={18} />Add item</button>{@render stamp()}</div>
+    {:else if !ending}<div class="text">
+      {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}<Rich text={shown} {search} />{#if folded}<button class="unfold" onclick={() => (unfolded = true)}>Show all</button>{:else if working !== undefined && !m.body}<span class="working">Transcribing…{working > 0 ? ` ${Math.floor(working * 100)}%` : ""}</span>{/if}{/if}{@render stamp()}</div>{/if}
     {#if op?.error}
       <div class="problem" role="alert">{op.error}
         {#if op.need}<button onclick={() => (ui.full = true)}>Make space</button>
@@ -174,6 +182,10 @@
   .media:not(.bare) .album { margin: -7px -11px 7px; width: calc(100% + 22px); max-width: none; }
   .place { width: min(320px, 86%); overflow: hidden; }
   .card :global(.map) { margin: -7px -11px 8px; }
+  .list { min-width: min(260px, 86%); }
+  .last { display: flex; align-items: flex-end; justify-content: space-between; }
+  .add { display: flex; align-items: center; gap: 11px; min-height: 32px; color: var(--quiet-on-note); }
+  .add:hover { color: var(--ink); }
   .stamp { float: right; display: inline-flex; align-items: center; gap: 4px; margin: 7px -3px -3px 12px; font-size: 12px; line-height: 16px; color: var(--quiet-on-note); white-space: nowrap; user-select: none; }
   .stamp > span { display: inline-flex; }
   .reminder { gap: 2px; margin-right: 4px; }
@@ -189,9 +201,6 @@
   .album { display: grid; grid-template-columns: 1fr 1fr; gap: 2px; overflow: hidden; }
   .album.single { display: block; width: auto; }
   .bare .album { border-radius: 14px 14px 4px 14px; }
-  code, pre { font: 14px/1.45 ui-monospace, "SF Mono", Menlo, Consolas, monospace; background: var(--note-code); border-radius: 5px; }
-  code { padding: 1px 4px; }
-  pre { margin: 4px 0; padding: 8px 10px; white-space: pre-wrap; }
   .file { display: flex; align-items: center; width: 300px; min-width: 100%; max-width: 100%; }
   .file .open { flex: 1; min-width: 0; display: flex; align-items: center; gap: 10px; padding: 4px 0; text-align: left; }
   .badge { flex: none; width: 46px; height: 46px; display: grid; place-items: center; border-radius: 10px; background: var(--marigold); color: var(--on-marigold); font-size: 13px; font-weight: 650; }
@@ -211,6 +220,7 @@
   @media (hover: hover) { article:hover .more { opacity: 1; } }
   @media (pointer: coarse) {
     .more { display: none; }
+    .add { min-height: 40px; }
     article { -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
   }
 </style>

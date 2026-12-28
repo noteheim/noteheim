@@ -99,6 +99,11 @@ class Notes(key: String) {
     /** They all have the same length, otherwise it would tell something about the place. */
     fun sealPosition(p: Place) = seal(key, json.encodeToString(formatPlace(p).padEnd(120)).toByteArray(), "live")
 
+    /** What people with a link to a checklist see. */
+    fun sealCopy(c: ListCopy) = seal(key, json.encodeToString(c).toByteArray(), "list")
+    fun openCopy(data: String): ListCopy? =
+        unseal(key, data, "list")?.let { runCatching { json.decodeFromString<ListCopy>(it.decodeToString()) }.getOrNull() }
+
     /** Null for anything that isn't newer, so a server can't show an old place again. */
     fun openPosition(data: String, before: Place?): Place? =
         unseal(key, data, "live")?.let { runCatching { json.decodeFromString<String>(it.decodeToString()) }.getOrNull() }

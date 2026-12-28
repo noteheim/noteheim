@@ -92,6 +92,7 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -103,6 +104,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noteheim.app.ApiException
+import com.noteheim.app.Entry
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Kind
 import com.noteheim.app.Live
@@ -112,11 +114,14 @@ import com.noteheim.app.Shareable
 import com.noteheim.app.Speech
 import com.noteheim.app.Updates
 import com.noteheim.app.coordinates
+import com.noteheim.app.formatList
 import com.noteheim.app.isLive
 import com.noteheim.app.mapsLink
 import com.noteheim.app.openFile
 import com.noteheim.app.overlay
+import com.noteheim.app.parseList
 import com.noteheim.app.readable
+import com.noteheim.app.tidy
 import java.io.IOException
 import java.util.Calendar
 import java.util.Date
@@ -314,13 +319,13 @@ fun Main(ui: Ui) {
         rest
     }
 
-    Column(Modifier.fillMaxSize().background(c.bar).windowInsetsPadding(WindowInsets.safeDrawing).then(receive), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().background(c.bar).windowInsetsPadding(WindowInsets.safeDrawing).then(receive).then(if (ui.list == null) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 760.dp).fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ui.selected.isNotEmpty()) {
                 IconButton({ ui.selected = emptySet() }) { Icon(Icons.close.value, "Cancel selection") }
                 Title("${ui.selected.size} selected", Modifier.weight(1f))
                 IconButton({
-                    copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { readable(it.body) })
+                    copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { if (parseList(it) == null) readable(it.body) else it.body })
                     ui.selected = emptySet()
                 }) { Icon(Icons.copy.value, "Copy text") }
                 IconButton({ delete(ui.selected) }) { Icon(Icons.trash.value, "Delete") }
@@ -358,7 +363,7 @@ fun Main(ui: Ui) {
             if (messages.isEmpty()) Empty("Write something down, or share a file here." + if (Repo.local) "" else " It shows up on all your devices.")
             // With the list of matches open, there is room to bring even the oldest note out from under it.
             val covered = searching && listing && results != null
-            Stream(ui, messages, list, if (covered) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, found.getOrNull(index)?.id, query.text.toString(), ::open) { ids -> delete(ids) }
+            Stream(ui, messages, list, if (covered) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, found.getOrNull(index)?.id, query.text.toString(), ::open, { ask = it }) { ids -> delete(ids) }
             FloatingDay(list, messages)
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 3 } }
             ToNewest(away, Modifier.align(Alignment.BottomEnd)) {
@@ -374,13 +379,34 @@ fun Main(ui: Ui) {
         Composer(ui) { scope.launch { list.scrollToItem(0) } }
     }
 
+    AnimatedContent(ui.list, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "checklist") { editor ->
+        if (editor == null) return@AnimatedContent
+        val note = messages.find { it.id == editor.id }
+        // A new one is there a moment after it was sent.
+        var known by remember { mutableStateOf(false) }
+        LaunchedEffect(note?.body) {
+            if (note != null) {
+                known = true
+                editor.absorb(note.body)
+            } else if (known && ui.list == editor) {
+                say(context, "This checklist was deleted")
+                ui.dropList()
+            }
+        }
+        ListScreen(editor, ui::closeList)
+    }
     AnimatedContent(ui.viewing, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "viewer") { first ->
         if (first == null) return@AnimatedContent
         val waiting = outbox.mapTo(HashSet()) { it.id }
         val gallery = messages.asReversed().filter { it.id !in waiting }.flatMap { m -> m.files.filter { it.isVisual } }
         Viewer(gallery.ifEmpty { listOf(first) }, first) { ui.viewing = null }
     }
-    ui.sharing?.let { ShareDialog(it) { ui.sharing = null } }
+    ui.sharing?.let {
+        ShareDialog(it, {
+            ui.sharing = null
+            ui.plans = "lists"
+        }) { ui.sharing = null }
+    }
     val full by Repo.full.collectAsState()
     if (full) FullDialog { Repo.full.value = false }
     ui.plans?.let { PlansDialog(it) { ui.plans = null } }
@@ -393,7 +419,7 @@ fun Main(ui: Ui) {
 }
 
 @Composable
-private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp, match: String?, query: String, open: (FileInfo) -> Unit, delete: (List<String>) -> Unit) {
+private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp, match: String?, query: String, open: (FileInfo) -> Unit, ask: (Question) -> Unit, delete: (List<String>) -> Unit) {
     val context = LocalContext.current
     val outbox by Repo.outbox.collectAsState()
     val progress by Repo.progress.collectAsState()
@@ -415,12 +441,13 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
                     openFile = { f -> if (op == null) open(f) },
                     saveFile = { save(context, it) },
                     plans = { ui.plans = "" },
+                    list = { add -> ui.openList(m, add) },
                 )
                 CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "") {
-                    Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id, actions)
+                    Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id || m.id == ui.list?.id, actions)
                 }
                 if (ui.menu?.first?.id == m.id) {
-                    Box(Modifier.align(Alignment.End).padding(end = 16.dp)) { Menu(ui, m, ui.menu?.second, op == null, open, delete) }
+                    Box(Modifier.align(Alignment.End).padding(end = 16.dp)) { Menu(ui, m, ui.menu?.second, op == null, open, ask, delete) }
                 }
             }
         }
@@ -428,7 +455,7 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
 }
 
 @Composable
-private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (FileInfo) -> Unit, delete: (List<String>) -> Unit) {
+private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (FileInfo) -> Unit, ask: (Question) -> Unit, delete: (List<String>) -> Unit) {
     val context = LocalContext.current
     fun choose(run: () -> Unit) = {
         ui.menu = null
@@ -439,6 +466,7 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
         val link = remember(m.body) { Regex("""https?://[^\s<>"]+""").find(m.body)?.value?.let(::trimLink) }
         val place = if (m.files.isEmpty()) Live.current(m) else null
         val live = isLive(place)
+        val list = parseList(m)
         val share = { x: Shareable -> choose { if (Repo.me.value?.plan == "free") ui.plans = "links" else ui.sharing = x } }
         if (place != null) {
             if (live) Item(Icons.stop, "Stop sharing", choose { Live.stop(m.id) })
@@ -462,7 +490,16 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
             if (!Repo.local) Item(Icons.link, "Public link", share(target))
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })
-        if (place == null) Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
+        // One of its links is free in the cloud. Not `sent`, or the menu would change under the finger after a tick.
+        if (list != null && m.seq > 0 && !Repo.local) Item(Icons.link, "Public link", choose { ui.sharing = m })
+        if (list != null) {
+            fun change(rows: List<Entry>) = Repo.editList(m.id, m.body, formatList(tidy(list.copy(rows = rows))))
+            Item(Icons.edit, "Edit", choose { ui.openList(m) })
+            if (list.rows.any { it.done == true }) {
+                Item(Icons.square, "Untick all", choose { change(list.rows.map { it.copy(done = it.done?.let { false }) }) })
+                Item(Icons.checklist, "Delete ticked items", choose { ask(Question("Delete the ticked items?", "Delete") { change(list.rows.filter { it.done != true }) }) })
+            }
+        } else if (place == null) Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
         Item(Icons.bell, if (planned(m) != null) "Change reminder" else "Remind me", choose { remind(context, m) })
         Item(Icons.select, "Select", choose { ui.toggle(m.id) })
         Item(Icons.trash, "Delete", choose { delete(listOf(m.id)) }, danger = true)

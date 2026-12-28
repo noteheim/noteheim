@@ -23,12 +23,15 @@ use std::{
 const PAIR_TTL: Duration = Duration::from_secs(300);
 const COOKIE_AGE: u32 = 400 * 24 * 3600; // the longest browsers accept
 const MAX_FAILS: u32 = 5;
+/// A minute, for one link.
+const MAX_WRITES: u32 = 120;
 const LOCKOUT: Duration = Duration::from_secs(30);
 
 #[derive(Default)]
 pub struct Limits {
     pairs: Mutex<HashMap<String, Pair>>,
     fails: Mutex<HashMap<String, (u32, Instant)>>,
+    writes: Mutex<HashMap<String, (u32, Instant)>>,
 }
 
 struct Pair {
@@ -54,6 +57,18 @@ impl Limits {
             return Err(Error(StatusCode::TOO_MANY_REQUESTS, "Too many attempts. Wait 30 seconds.".into()));
         }
         *f = (f.0 + 1, Instant::now());
+        Ok(())
+    }
+
+    /// Somebody without an account changes a checklist. Only for links that exist, so the memory can't be filled.
+    pub fn write(&self, token: &str) -> Result<()> {
+        let mut writes = self.writes.lock().unwrap();
+        writes.retain(|_, (_, since)| since.elapsed() < Duration::from_secs(60));
+        let w = writes.entry(token.into()).or_insert((0, Instant::now()));
+        if w.0 >= MAX_WRITES {
+            return Err(Error(StatusCode::TOO_MANY_REQUESTS, "Too many changes. Wait a minute.".into()));
+        }
+        w.0 += 1;
         Ok(())
     }
 

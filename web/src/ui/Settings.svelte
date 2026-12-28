@@ -8,6 +8,8 @@
   import { formatSize, formatSpace } from "../lib/media";
   import { isTouch, setUpdates, updates } from "../lib/platform";
   import { canPush, setPush } from "../lib/reminders";
+  import { revokeLink } from "../lib/linked";
+  import { parseList } from "../lib/list";
   import { listShares, revokeShare, type Share } from "../lib/share";
   import { addLanguage, languages, removeLanguage, sizeOf, speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
@@ -74,8 +76,14 @@
     if (page === "links") {
       const [shares, notes] = await Promise.all([listShares(), store.all()]);
       const names = new Map(notes.flatMap((m) => m.files.map((f) => [f.id, f.name])));
-      const places = new Map(notes.map((m) => [m.id, parsePlace(m.body)?.live ? "a live location" : "a location"]));
-      links = shares.map((s) => ({ ...s, name: (s.file_id ? names.get(s.file_id) : places.get(s.message_id)) ?? "something that isn't on this device yet" }));
+      const bodies = new Map(notes.map((m) => [m.id, m.body]));
+      const named = (s: Share) => {
+        const body = bodies.get(s.message_id);
+        if (s.file_id || body === undefined) return names.get(s.file_id);
+        const list = parseList(body);
+        return s.list ? list?.title || list?.rows[0]?.text || "a checklist" : parsePlace(body)?.live ? "a live location" : "a location";
+      };
+      links = shares.map((s) => ({ ...s, name: named(s) ?? "something that isn't on this device yet" }));
     }
   }
   const parent = (p: Page): Page => (p === "person" ? "people" : p === "leave" ? "plan" : "");
@@ -128,7 +136,7 @@
   }
   async function revoke(s: Share & { name: string }) {
     if (!(await ui.ask(`Revoke the link to ${s.name}? It stops working for everyone who has it.`, "Revoke"))) return;
-    await run(async () => (await revokeShare(s), await load()));
+    await run(async () => (await (s.list ? revokeLink(s.message_id, s.list) : revokeShare(s)), await load()));
   }
   async function removeUser(u: User) {
     if (!(await ui.ask(`Remove ${u.name} and delete all their notes and files?`, "Remove"))) return;
@@ -275,12 +283,12 @@
       </section>
     {:else if page === "links"}
       <section>
-        <p>Anyone with one of these links can open its file or location without signing in. To make one, choose "Public link" in the menu of a file or location.</p>
+        <p>Anyone with one of these links can open its file, location or checklist without signing in. To make one, choose "Public link" in the menu of a note.</p>
         {@render problem()}
         {#if links}
           <ul>
             {#each links as s (s.token)}
-              <li><span class="shared">{s.name}<small>Created {ago(s.created_at)}</small></span>
+              <li><span class="shared">{s.name}<small>{s.list === "write" ? "Can change it. " : s.list ? "Read-only. " : ""}Created {ago(s.created_at)}</small></span>
                 <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
             {:else}
               <li>There are no public links.</li>
@@ -401,7 +409,7 @@
       <nav>
         {#if server.cloud}{@render row("plan", "Your space, and what happens when it's full")}{/if}
         {@render row("devices", isTouch ? "Add another device, or sign one out" : "Add your phone, or sign out a device")}
-        {@render row("links", "Files and locations you shared, and revoking them")}
+        {@render row("links", "What you shared, and revoking it")}
         {#if store.me?.is_admin}{@render row("people", "Who can use this server")}{/if}
         {@render row("password", "Signs out your other devices")}
         {#if !isDesktop}

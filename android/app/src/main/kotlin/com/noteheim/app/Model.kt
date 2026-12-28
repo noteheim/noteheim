@@ -87,6 +87,8 @@ data class Op(
     val moved: Boolean = false,
     /** An edit by the app and not by a person: the end of a live location. It never replaces what somebody wrote, and isn't marked as an edit. */
     val quiet: Boolean = false,
+    /** Of a checklist: what it said before this change, so that it can be merged with other changes. */
+    val base: String? = null,
     /** Set when the server refused it for good. The user decides what happens next. */
     val error: String? = null,
     /** The cloud has no space for it. This many bytes are needed. */
@@ -137,6 +139,8 @@ val NOBODY = Me(0, "")
     /** About a live location, passed on from other devices and from visitors of a public link. The server keeps nothing of it. */
     val watch: Watch? = null,
     val live: Position? = null,
+    /** All checklists with a public link, when something about them has changed. */
+    val lists: List<Linked>? = null,
 )
 
 @Serializable data class Watch(val id: String, val first: Boolean = false)

@@ -2,6 +2,7 @@
   import { key as current, setKey, type SignedIn } from "../lib/account";
   import { api, isDesktop } from "../lib/api";
   import { checkForUpdate } from "../lib/platform";
+  import "../lib/linked";
   import { resumeLive } from "../lib/live.svelte";
   import { transcribeAll } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";

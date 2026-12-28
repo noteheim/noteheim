@@ -179,6 +179,7 @@ private fun Add(ui: Ui, add: (List<Uri>) -> Unit, sent: () -> Unit) {
                         photo = uri
                         runCatching { camera.launch(uri) }.onFailure { say(context, "There is no camera app") }
                     })
+                    Item(Icons.checklist, "Checklist", choose { ui.openList() })
                     Item(Icons.pin, "Location", choose { locating = true })
                 }
             }

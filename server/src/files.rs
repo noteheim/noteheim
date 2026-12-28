@@ -1,7 +1,7 @@
 use crate::{
     auth::{random_hex, MediaUser, User},
     db::now,
-    App, Error, Result,
+    lists, App, Error, Result,
 };
 use axum::{
     body::{Body, Bytes},
@@ -260,14 +260,18 @@ pub async fn unshare(State(app): State<Arc<App>>, user: User, Path(id): Path<Str
 pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<Value>>> {
     app.run(move |db| {
         let mut q = db.prepare(
-            "SELECT s.token, s.file_id, m.id, s.created_at FROM share s JOIN message_file f ON f.file_id = s.file_id
+            "SELECT s.token, s.file_id, m.id, s.created_at, NULL FROM share s JOIN message_file f ON f.file_id = s.file_id
              JOIN message m ON m.n = f.message_n WHERE m.user_id = ?1
-             UNION ALL SELECT s.token, '', m.id, s.created_at FROM note_share s JOIN message m ON m.n = s.message_n
-             WHERE m.user_id = ?1 AND coalesce(s.until > ?2, 1) ORDER BY 4 DESC",
+             UNION ALL SELECT s.token, '', m.id, s.created_at, NULL FROM note_share s JOIN message m ON m.n = s.message_n
+             WHERE m.user_id = ?1 AND coalesce(s.until > ?2, 1)
+             UNION ALL SELECT read_token, '', m.id, read_at, 'read' FROM list_share JOIN message m ON n = message_n
+             WHERE m.user_id = ?1 AND read_token IS NOT NULL
+             UNION ALL SELECT write_token, '', m.id, write_at, 'write' FROM list_share JOIN message m ON n = message_n
+             WHERE m.user_id = ?1 AND write_token IS NOT NULL ORDER BY 4 DESC",
         )?;
         let rows = q.query_map(params![user.id, now()], |r| {
             Ok(json!({ "token": r.get::<_, String>(0)?, "file_id": r.get::<_, String>(1)?,
-                "message_id": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)? }))
+                "message_id": r.get::<_, String>(2)?, "created_at": r.get::<_, i64>(3)?, "list": r.get::<_, Option<String>>(4)? }))
         })?;
         Ok(Json(rows.collect::<rusqlite::Result<_>>()?))
     })
@@ -276,19 +280,22 @@ pub async fn shares(State(app): State<Arc<App>>, user: User) -> Result<Json<Vec<
 
 /// Public. The token can't be guessed, and without the key from the link the answer is useless.
 pub async fn shared(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Response> {
-    let data: String = app
+    let body: Value = app
         .run(move |db| {
+            if let Some((_, copy)) = lists::behind(db, &token)? {
+                return Ok(copy);
+            }
             db.query_row(
                 "SELECT data FROM share WHERE token = ?1
                  UNION ALL SELECT data FROM note_share WHERE token = ?1 AND coalesce(until > ?2, 1)",
                 params![token, now()],
-                |r| r.get(0),
+                |r| Ok(json!({ "data": r.get::<_, String>(0)? })),
             )
             .optional()?
             .ok_or_else(Error::not_found)
         })
         .await?;
-    Ok(([(header::CACHE_CONTROL, "no-store")], Json(json!({ "data": data }))).into_response())
+    Ok(([(header::CACHE_CONTROL, "no-store")], Json(body)).into_response())
 }
 
 /// Public. Never cached on the way, a revoked link has to stop working at once.

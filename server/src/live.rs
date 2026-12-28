@@ -5,7 +5,7 @@ use crate::{
     auth::{random_hex, User},
     db::now,
     files::{check_id, MAX_SHARE},
-    App, Error, Result,
+    lists, App, Error, Result,
 };
 use axum::{
     body::Body,
@@ -113,6 +113,8 @@ pub async fn unshare(State(app): State<Arc<App>>, user: User, Path(id): Path<Str
             "DELETE FROM note_share WHERE message_n = (SELECT n FROM message WHERE id = ? AND user_id = ?)",
             params![id, user.id],
         )?;
+        // For apps that don't know links to checklists. They show them all as links to notes.
+        db.execute("DELETE FROM list_share WHERE message_n = (SELECT n FROM message WHERE id = ? AND user_id = ?)", params![id, user.id])?;
         Ok(())
     })
     .await?;
@@ -135,8 +137,12 @@ async fn behind(app: &Arc<App>, token: &str) -> Result<Option<(i64, String)>> {
     .await
 }
 
-/// Public. Positions as they come. An open one means that somebody looks.
+/// Public. The changes of a checklist, or positions as they come. An open one means that somebody looks.
 pub async fn follow(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Response> {
+    let link = token.clone();
+    if app.run(move |db| lists::behind(db, &link)).await?.is_some() {
+        return Ok(lists::follow(app, token));
+    }
     let (mut live, mut changed) = (app.live.subscribe(), app.changed.subscribe());
     let (user, note) = behind(&app, &token).await?.ok_or_else(Error::not_found)?;
     let stream = async_stream::stream! {

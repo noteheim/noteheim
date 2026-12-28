@@ -2,10 +2,10 @@ package com.noteheim.app
 
 import kotlinx.serialization.Serializable
 
-/* Public links to files and locations. The same as web/src/lib/share.ts, which explains them. */
+/* Public links to files, locations and checklists. The same as web/src/lib/share.ts, which explains them. */
 
-/** [file_id] is empty when the link leads to a note, which is a location. */
-@Serializable data class Share(val token: String, val file_id: String = "", val message_id: String = "", val created_at: Long)
+/** [file_id] is empty when the link leads to a note, which is a location or a checklist. Only the latter has a [list]. */
+@Serializable data class Share(val token: String, val file_id: String = "", val message_id: String = "", val created_at: Long, val list: LinkKind? = null)
 
 @Serializable data class ShareToken(val token: String)
 

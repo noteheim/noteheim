@@ -1,0 +1,133 @@
+package com.noteheim.app
+
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
+import java.io.IOException
+import kotlin.random.Random
+
+/** Which of the two public links of a checklist: one to look and one to change. */
+enum class LinkKind { read, write }
+
+/** The copy that people with a link see, null without one. [seq] is of the note that says the same, 0 after somebody with the link has changed the copy. */
+@Serializable data class Links(val data: String? = null, val version: Long? = null, val seq: Long? = null, val read: String? = null, val write: String? = null) {
+    fun token(kind: LinkKind) = if (kind == LinkKind.read) read else write
+}
+
+/** What is encrypted in [Links.data]. [note] is what the note said when both were last the same. */
+@Serializable data class ListCopy(val body: String = "", val note: String = "")
+
+/** A checklist with a public link, as the server announces it. */
+@Serializable data class Linked(val id: String, val version: Long = 0, val seq: Long = 0)
+
+/**
+ * Public links to checklists. The same as web/src/lib/linked.ts, which explains how the note and its copy are kept the
+ * same. On the main thread only, like [Repo].
+ */
+object Lists {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
+
+    /** What the server last said. */
+    var all = emptyList<Linked>()
+
+    private fun path(id: String) = "/api/messages/$id/list"
+    private fun notes(id: String) = Notes(shareKey(Repo.api.session.key, id))
+    private fun seal(id: String, body: String) = notes(id).sealCopy(ListCopy(body, body))
+
+    private suspend fun call(method: String, path: String, vararg body: Pair<String, Any?>): Links = try {
+        Repo.api.call(method, path, if (body.isEmpty()) null else obj(*body))
+    } catch (e: ApiException) {
+        if (e.status == 404 || e.status == 405) throw ApiException(e.status, "Your server is too old for links to checklists. Update it first.")
+        throw e
+    }
+
+    suspend fun links(id: String) = call("GET", path(id))
+
+    /** For the note as the server has it, because that is what its version belongs to. */
+    suspend fun create(id: String, kind: LinkKind): Links {
+        val m = Repo.saved(id) ?: throw ApiException(404, "This note no longer exists.")
+        return call("PUT", "${path(id)}/$kind", "data" to seal(id, m.body), "seq" to m.seq)
+    }
+
+    /** Without losing what was changed with it. */
+    suspend fun revoke(id: String, kind: LinkKind): Links {
+        if (kind == LinkKind.write) bring(id)
+        val last = call("DELETE", "${path(id)}/$kind")
+        if (last.seq == 0L) take(id, last.data!!) // while it was being revoked
+        return if (kind == LinkKind.read) last.copy(read = null) else last.copy(write = null)
+    }
+
+    /** The note after the changes in a copy. Strangers have written it, so nothing but a checklist gets out of it. */
+    private suspend fun take(id: String, data: String): Message? {
+        val copy = notes(id).openCopy(data) ?: return Repo.saved(id) // the note replaces it
+        val list = checklistOf(copy.body)
+        val body = formatList(tidy(list.copy(rows = list.rows.map { it.copy(done = it.done == true) })))
+        return Repo.change(Op(0, Kind.Edit, id, body, lane = Lane.Text, created_at = System.currentTimeMillis(), quiet = true, base = copy.note))
+    }
+
+    /** Makes the note and its copy the same. Several devices can do it at once, only the first one changes something. */
+    private suspend fun bring(id: String) {
+        var copy = Repo.api.call<Links>("GET", path(id))
+        while (true) {
+            val data = copy.data ?: break
+            val note = if (copy.seq == 0L) take(id, data) else Repo.saved(id)
+            if (note == null || note.deleted || copy.seq!! >= note.seq) break
+            copy = try {
+                Repo.api.call("PUT", path(id), obj("data" to seal(id, note.body), "version" to copy.version, "seq" to note.seq))
+            } catch (e: ApiException) {
+                if (e.status != 409) throw e
+                Repo.api.call("GET", path(id)) // somebody was faster
+            }
+        }
+        all = all.mapNotNull { if (it.id != id) it else if (copy.data == null) null else Linked(id, copy.version!!, copy.seq!!) }
+    }
+
+    /** When it happens, 0 while it does. */
+    private val timers = HashMap<String, Pair<Long, Job>>()
+
+    private fun later(id: String, ms: Long) {
+        val at = System.currentTimeMillis() + ms
+        val before = timers[id]
+        if (before != null && before.first <= at) return
+        before?.second?.cancel()
+        val job = scope.launch {
+            delay(ms)
+            timers[id] = 0L to timers.getValue(id).second
+            val failed = try {
+                bring(id)
+                0
+            } catch (e: ApiException) {
+                e.status
+            } catch (_: IOException) {
+                1
+            }
+            timers.remove(id)
+            if (failed == 0) check() // there may be more by now
+            // Too large stays too large until the next change. The note may also be one that this phone hasn't loaded yet.
+            else if (failed != 413 && all.any { it.id == id }) later(id, 30_000)
+        }
+        timers[id] = at to job
+    }
+
+    /**
+     * After every change from the server, and with the id of a note that this phone has just changed. What strangers have
+     * changed comes in at once, and first on a device that somebody looks at. When the note has changed, the device that
+     * did it is faster, and the others only do it if it couldn't.
+     */
+    suspend fun check(own: String? = null) {
+        for ((id, _, seq) in all) {
+            if (seq == 0L) later(id, Random.nextLong(1, 300) + if (Repo.front.value) 0 else 3000)
+            else if ((Repo.saved(id)?.seq ?: 0) > seq) later(id, if (own == id) 1 else Random.nextLong(3000, 6000))
+        }
+    }
+
+    fun forget() {
+        all = emptyList()
+        timers.values.forEach { it.second.cancel() }
+        timers.clear()
+    }
+}
