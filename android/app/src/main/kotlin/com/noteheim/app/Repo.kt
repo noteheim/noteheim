@@ -132,6 +132,7 @@ object Repo {
         complete.value = l.complete
         removed.value = l.removed
         atStart = l.messages.size < PAGE
+        scope.launch { takeDraft() }
     }
 
     /** There is no server (yet). */
@@ -575,9 +576,10 @@ object Repo {
         page.isNotEmpty()
     }
 
-    suspend fun search(q: String): List<Message> {
+    /** With [snippets] only those, and all of them without a [q]. */
+    suspend fun search(q: String, snippets: Boolean = false): List<Message> {
         val mine = outbox.value
-        return withContext(Dispatchers.IO) { db.search(q, mine) }
+        return withContext(Dispatchers.IO) { db.search(q, snippets, mine) }
     }
 
     /** Null when the note isn't on this phone yet. */
@@ -637,6 +639,7 @@ object Repo {
         withContext(disk) {
             db.clear(outboxToo = true)
             File(context.filesDir, "outbox").deleteRecursively()
+            draft.delete()
             File(context.cacheDir, "opened").deleteRecursively()
             SingletonImageLoader.get(context).run { memoryCache?.clear(); diskCache?.clear() }
         }
@@ -689,8 +692,7 @@ object Repo {
     }
 
     /** Returns the id of the new note. */
-    fun send(body: String, files: List<FileInfo> = emptyList()): String {
-        val id = UUID.randomUUID().toString()
+    fun send(body: String, files: List<FileInfo> = emptyList(), id: String = UUID.randomUUID().toString()): String {
         if (body.isNotEmpty() || files.isNotEmpty()) enqueue(Kind.Create, id, body, files, if (files.isEmpty()) Lane.Text else Lane.Upload)
         return id
     }
@@ -700,13 +702,31 @@ object Repo {
         enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text)
     }
 
-    /** A change of a checklist from [base]. It isn't marked as edited, because every tick is one. */
+    /** A change of a checklist or a snippet from [base]. It isn't marked as edited, because every tick is one. */
     fun editList(id: String, base: String, body: String) {
         val ops = outbox.value.filter { it.id == id }
         // Two that are waiting become one. Not when the first one is on its way, because the server may have it already.
         val joined = ops.lastOrNull()?.takeIf { it.base != null && it.body == base && (ops.size > 1 || id !in sending) }
         if (joined != null) dequeue(listOf(joined))
         enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, quiet = true, base = joined?.base ?: base)
+    }
+
+    private val draft get() = File(context.filesDir, "snippet.json")
+
+    /** Null once it's in the outbox, which is written to the disk before this. */
+    fun keepDraft(d: Draft?) = scope.launch(disk) {
+        if (d == null) draft.delete()
+        else File(context.filesDir, "snippet.new").run {
+            writeText(json.encodeToString(d))
+            renameTo(draft)
+        }
+    }
+
+    private suspend fun takeDraft() {
+        val d = withContext(disk) { runCatching { json.decodeFromString<Draft>(draft.readText()) }.getOrNull() } ?: return
+        if (d.base != null) editList(d.id, d.base, d.body)
+        else if (outbox.value.none { it.id == d.id } && saved(d.id) == null) send(d.body, id = d.id)
+        keepDraft(null)
     }
 
     /** Something the app has found out about a note, see [Op.quiet]. */
@@ -791,10 +811,11 @@ object Repo {
                             resting.update { if (rest == null) it - lane else it + (lane to System.currentTimeMillis() + rest) }
                             pause(rest ?: backoff(attempt++))
                         }
-                        op.kind != Kind.Create -> {
+                        // Nobody loses what they have written for minutes. In a note that is gone there is nothing to try again though.
+                        op.kind != Kind.Create && !(op.base != null && e.status != 404 && parseSnippet(op.body) != null) -> {
                             dequeue(listOf(op))
                             if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
-                            if (op.base != null) notice.value = "The checklist couldn't be saved. ${e.message}"
+                            if (op.base != null) notice.value = "The ${if (parseSnippet(op.body) == null) "checklist" else "snippet"} couldn't be saved. ${e.message}"
                         }
                         else -> {
                             val failed = op.copy(error = e.message, need = if (e.extra.full) e.extra.need else 0, big = e.extra.big)
@@ -916,7 +937,10 @@ object Repo {
             val data = notes.seal(op.id, content)
             // A new reminder is sent even if it's due already, because this phone may have been offline until now.
             val pushAt = pushAt(if (edited) future(m.remind_at) else op.remind_at)
-            val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", obj("data" to data, "seq" to m.seq, "edited" to (edited && !op.quiet), "push_at" to pushAt))
+            val fields = arrayOf("data" to data, "seq" to m.seq, "edited" to (edited && !op.quiet), "push_at" to pushAt)
+            val copy = Lists.copy(m, content.body)
+            val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", if (copy == null) obj(*fields) else obj(*fields, "copy" to copy))
+            now.linked?.let(Lists::changed)
             m = now.open(notes)
             keep(m)
             if (now.data == data) break

@@ -1,12 +1,15 @@
-import { notes, setKey } from "./account";
+import { key, notes, setKey } from "./account";
 import { api, ApiError, headers, refusal, server, toError, uuid } from "./api";
+import { shareKey } from "./crypto";
 import * as db from "./db";
+import { lock } from "./guest.svelte";
 import { loadFile, type Prepared } from "./media";
 import { warn } from "./limits";
 import { fetchPreview } from "./platform";
 import * as reminders from "./reminders";
 import { parsePlace, written } from "./geo";
 import type { View } from "./polls.svelte";
+import { fitsLink, isSnippet } from "./snippet";
 import { store } from "./store.svelte";
 import { onlyLink } from "./text";
 import type { FileInfo, Me, Message, Op, WireMessage } from "./types";
@@ -54,6 +57,7 @@ export async function start(me: Me) {
   // Firefox would show a question, and it hardly ever deletes anything.
   if (!/Firefox/.test(navigator.userAgent)) void navigator.storage?.persist?.().catch(() => {});
   cursor = (await db.getMeta<number>("cursor")) ?? 0;
+  await takeDraft();
   pump("text");
   pump("upload");
   void reminders.load();
@@ -78,7 +82,7 @@ interface Batch extends Signals {
   reset: boolean;
   /** Only from the cloud, which waits until it's asked for the rest. */
   more?: boolean;
-  /** All checklists with a public link, when something about them has changed. */
+  /** All checklists and snippets with a public link, when something about them has changed. */
   lists?: typeof store.lists;
   polls?: (View & { id: string })[];
 }
@@ -394,6 +398,7 @@ export async function stop() {
   setKey("");
   reminders.forget();
   localStorage.removeItem("live");
+  localStorage.removeItem("snippet");
   localStorage.removeItem("transcribe");
   store.outbox = [];
   store.reset();
@@ -425,14 +430,13 @@ function dequeue(ops: Op[], keepFiles = false) {
   void db.removeOps(ops, keepFiles);
 }
 
-export function send(body: string, prepared: Prepared[] = []) {
+export function send(body: string, prepared: Prepared[] = [], id = uuid()) {
   const files: FileInfo[] = prepared.map(({ file, thumb, info }) => {
     uploads.set(info.id, { file, thumb });
     if (file.size <= COPY_LIMIT) void db.putUpload(info.id, { file, thumb });
     return info;
   });
   if (!body && !files.length) return;
-  const id = uuid();
   enqueue({ kind: "create", id, body, files, lane: files.length ? "upload" : "text" });
   return id;
 }
@@ -442,7 +446,7 @@ export function edit(id: string, body: string) {
   enqueue({ kind: "edit", id, body, files: [], lane: store.pending(id)?.lane ?? "text" });
 }
 
-/** A change of a checklist from `base`. It isn't marked as edited, because every tick is one. */
+/** A change of a checklist or a snippet from `base`. It isn't marked as edited, because every tick is one. */
 export function editList(id: string, base: string, body: string) {
   const ops = store.outbox.filter((o) => o.id === id);
   const last = ops.at(-1);
@@ -450,6 +454,36 @@ export function editList(id: string, base: string, body: string) {
   const joined = last?.base !== undefined && last.body === base && (ops.length > 1 || !aborts.has(id));
   if (joined) dequeue([last]);
   enqueue({ kind: "edit", quiet: true, id, base: joined ? last.base : base, body, files: [], lane: store.pending(id)?.lane ?? "text" });
+}
+
+/** What somebody has written in a snippet and what isn't in the outbox yet. It comes back if the app or the phone dies. */
+export interface Draft {
+  id: string;
+  /** Null for a new one. */
+  base: string | null;
+  body: string;
+}
+let dropping = 0;
+export function keepDraft(draft: Draft) {
+  clearTimeout(dropping);
+  try {
+    localStorage.setItem("snippet", JSON.stringify(draft));
+  } catch {
+    // Storage full. It's still saved every few seconds.
+  }
+}
+/** Not right away: what is in the outbox needs a moment to get to the disk. */
+export function dropDraft() {
+  clearTimeout(dropping);
+  dropping = window.setTimeout(() => localStorage.removeItem("snippet"), 1000);
+}
+async function takeDraft() {
+  const draft: Draft | null = JSON.parse(localStorage.getItem("snippet") ?? "null");
+  if (!draft) return;
+  const known = store.visible.some((m) => m.id === draft.id) || (await db.getMessage(draft.id));
+  if (draft.base !== null) editList(draft.id, draft.base, draft.body);
+  else if (!known) send(draft.body, [], draft.id);
+  dropDraft();
 }
 
 /** Something the app has found out about a note, see Op.quiet. */
@@ -510,10 +544,11 @@ async function pump(lane: Op["lane"]) {
         // Anything but a clear refusal by the server is worth repeating. Repeats are harmless.
         const refused = e instanceof ApiError && ([400, 403, 404, 413, 507].includes(e.status) || e.status === 410);
         if (!refused) await pause(until(e) ?? backoff(attempt++));
-        else if (op.kind !== "create") {
+        // Nobody loses what they have written for minutes. In a note that is gone there is nothing to try again though.
+        else if (op.kind !== "create" && !(op.base !== undefined && isSnippet(op.body) && e.status !== 404)) {
           dequeue([op]);
           if (op.kind === "remind") ui.say("The reminder couldn't be saved");
-          if (op.base !== undefined) ui.say(`The checklist couldn't be saved. ${e.message}`);
+          if (op.base !== undefined) ui.say(`The ${isSnippet(op.body) ? "snippet" : "checklist"} couldn't be saved. ${e.message}`);
         }
         else fail(op, e);
       } finally {
@@ -587,7 +622,11 @@ export async function change(op: Op) {
     const data = notes!.seal(op.id, content);
     // A new reminder is sent even if it's due already, because this device may have been offline until now.
     const push_at = await reminders.pushAt(edited ? future(m.remind_at) : op.remind_at);
-    const now: WireMessage = await api("PATCH", `/api/messages/${op.id}`, { data, seq: m.seq, edited: edited && !op.quiet, push_at });
+    // What is behind its public link goes along, so the server has to be asked only once.
+    const link = store.lists.find((l) => l.id === op.id && l.seq && l.seq === m!.seq);
+    const copy = link && fitsLink(content.body) ? { data: lock(shareKey(key, op.id)).seal({ body: content.body, note: content.body }), version: link.version } : undefined;
+    const { linked, ...now }: WireMessage & { linked?: typeof link } = await api("PATCH", `/api/messages/${op.id}`, { data, seq: m.seq, edited: edited && !op.quiet, push_at, copy });
+    if (linked) store.lists = store.lists.map((l) => (l.id === op.id ? linked : l));
     m = await keep(now);
     if (now.data === data) break;
     // Another device has changed the note in the meantime. Again, with what it says now.

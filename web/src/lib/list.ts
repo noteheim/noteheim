@@ -1,3 +1,5 @@
+import { isSnippet, mergeSnippet } from "./snippet";
+
 /**
  * A checklist is a note with a line for every item, "- [ ] milk" or "- [x] bread", and an optional title above them.
  * Apps from before show it as such text, can edit it and keep all of it. They would lose anything stored next to the text.
@@ -27,7 +29,7 @@ export function lines(body: string): List {
 
 /** Null when the text is something else, which may still have a few items in it. */
 export function parseList(body: string): List | null {
-  if (!body.includes("[")) return null; // most notes
+  if (!body.includes("[") || isSnippet(body)) return null; // most notes
   const list = lines(body);
   const items = list.rows.filter((r) => r.done !== null).length;
   return items && items * 2 >= list.rows.length ? list : null;
@@ -119,10 +121,11 @@ export function mergeRows<T extends Row>(base: Row[], mine: T[], theirs: Row[]):
   return result;
 }
 
-/** The same for whole notes. Of two new titles, or two new texts of one item, `mine` wins. */
+/** The same for whole notes, also for snippets. Of two new titles, or two new texts of one item, `mine` wins. */
 export function merge(base: string, mine: string, theirs: string) {
   if (theirs === base || mine === theirs) return mine;
   if (mine === base) return theirs;
+  if (isSnippet(mine) || isSnippet(theirs)) return mergeSnippet(base, mine, theirs);
   const [b, m, t] = [lines(base), lines(mine), lines(theirs)];
   const rows = mergeRows(b.rows, m.rows.filter((r) => r.text), t.rows);
   const title = m.title === b.title ? t.title : m.title;

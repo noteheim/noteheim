@@ -45,13 +45,17 @@ class Ui : ViewModel() {
     var list by mutableStateOf<ListEditor?>(null)
         private set
 
+    /** The snippet that is open. */
+    var snippet by mutableStateOf<SnippetEditor?>(null)
+        private set
+
     /** The new poll that is being written. */
     var poll by mutableStateOf<PollEditor?>(null)
 
     /** The id of the poll whose options can be deleted. */
     var pruning by mutableStateOf("")
 
-    /** The file, location, checklist or poll whose public link is open. */
+    /** The file, location, checklist, snippet or poll whose public link is open. */
     var sharing by mutableStateOf<Shareable?>(null)
     var settings by mutableStateOf(false)
 
@@ -96,7 +100,32 @@ class Ui : ViewModel() {
         list = null
     }
 
-    fun save(prefs: SharedPreferences) = prefs.also { list?.flush() }.edit()
+    /** Opens a snippet from the chat, or a new one with a [text]. */
+    fun openSnippet(m: Message? = null, text: String = "", write: Boolean = m == null) {
+        closeSnippet()
+        snippet = SnippetEditor(m, text, write)
+    }
+
+    fun dropSnippet() {
+        snippet = null
+    }
+
+    fun closeSnippet() {
+        snippet?.close()
+        snippet = null
+    }
+
+    /** What is in the text field gets more space and a title. */
+    fun expand() {
+        val body = text.text.toString()
+        text.setTextAndPlaceCursorAtEnd("")
+        openSnippet(text = body)
+    }
+
+    fun save(prefs: SharedPreferences) = prefs.also {
+        list?.flush()
+        snippet?.flush()
+    }.edit()
         .putString("draft", if (editing != null) aside else text.text.toString())
         .putString("staged", json.encodeToString(staged.toList()))
         .apply()
@@ -104,6 +133,7 @@ class Ui : ViewModel() {
     fun clear() {
         list = null
         poll = null
+        snippet = null
         edit(null)
         text.setTextAndPlaceCursorAtEnd("")
         staged.toList().forEach(::unstage)

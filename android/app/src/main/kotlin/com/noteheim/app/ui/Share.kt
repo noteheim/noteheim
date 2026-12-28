@@ -42,9 +42,11 @@ import com.noteheim.app.Repo
 import com.noteheim.app.Shareable
 import com.noteheim.app.createShare
 import com.noteheim.app.findShare
+import com.noteheim.app.fitsLink
 import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
 import com.noteheim.app.parsePoll
+import com.noteheim.app.parseSnippet
 import com.noteheim.app.revokeShare
 import com.noteheim.app.shareLink
 import kotlinx.coroutines.CoroutineScope
@@ -80,14 +82,15 @@ fun Failed(work: Work) {
     if (work.failed.isNotEmpty()) Text(work.failed, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, LocalPalette.current.danger, fontSize = 15.sp)
 }
 
-/** A checklist has a link to look at it and another one to change it, a [poll] one to vote and another one with the results. */
+/** A checklist has a link to look at it and another one to change it, a [poll] one to vote and another one with the results. A [snippet] has only the first one. */
 @Composable
-private fun TwoLinks(m: Message, title: String, poll: Poll?, plans: () -> Unit, close: () -> Unit) {
+private fun TwoLinks(m: Message, title: String, snippet: Boolean, poll: Poll?, plans: () -> Unit, close: () -> Unit) {
     val c = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val work = remember { Work(scope) }
     val me by Repo.me.collectAsState()
+    val long = snippet && !remember(m.body) { fitsLink(m.body) }
     var copied by remember { mutableStateOf<Links?>(null) }
     val links = if (poll == null) copied else if (poll.known) poll.state.run { Links(read = read, write = write) } else null
     var ask by remember { mutableStateOf<Question?>(null) }
@@ -118,7 +121,7 @@ private fun TwoLinks(m: Message, title: String, poll: Poll?, plans: () -> Unit, 
                     TextButton({ copy(context, link) }) { Text("Copy link", color = c.link) }
                 }
             } else Box(Modifier.padding(top = 8.dp)) {
-                Secondary("Create link", work.busy) {
+                Secondary("Create link", work.busy || long) {
                     // Both of a poll are free, because whoever votes gets to know Noteheim.
                     if (poll == null && kind == LinkKind.write && me?.plan == "free") plans() else work.run { if (poll != null) poll.link(kind) else copied = Lists.create(m.id, kind) }
                 }
@@ -127,18 +130,19 @@ private fun TwoLinks(m: Message, title: String, poll: Poll?, plans: () -> Unit, 
     }
     AlertDialog(
         close,
-        title = { Text("Public links", fontSize = 20.sp) },
+        title = { Text(if (snippet) "Public link" else "Public links", fontSize = 20.sp) },
         text = {
             Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
-                Text(title.ifEmpty { "Checklist" }, color = c.ink, fontSize = 16.sp)
+                Text(title.ifEmpty { if (snippet) "Snippet" else "Checklist" }, color = c.ink, fontSize = 16.sp)
                 if (links != null) {
                     if (poll != null) {
                         Section(LinkKind.write, "Link to vote", "Anyone with it can vote, without an account.")
                         Section(LinkKind.read, "Read-only link", "Anyone with it sees the results, and every vote right away.")
                     } else {
-                        Section(LinkKind.read, "Read-only link", "Anyone with it sees the checklist, and every change right away.")
+                        Section(LinkKind.read, "Read-only link", if (snippet) "Anyone with it can read the snippet without signing in. When you change it, they see the new text." else "Anyone with it sees the checklist, and every change right away.")
+                        if (long) Text("This snippet is too long for a link. ${if (links?.read == null) "About 380,000 characters fit into one." else "Whoever has it sees the last version that wasn't."}", color = c.danger, fontSize = 15.sp)
                         val ended = me?.plan == "free" && links?.write != null
-                        Section(LinkKind.write, "Link that can change it", if (ended) "Without Plus it only shows the checklist." else "Anyone with it can also tick, add, edit and delete items. The rest of your notes stays out of reach.")
+                        if (!snippet) Section(LinkKind.write, "Link that can change it", if (ended) "Without Plus it only shows the checklist." else "Anyone with it can also tick, add, edit and delete items. The rest of your notes stays out of reach.")
                     }
                     if (!Repo.api.session.cloud) Text("Links lead to ${Repo.api.session.url}, so people have to be able to reach that address.", color = c.quiet, fontSize = 15.sp)
                 } else if (work.failed.isEmpty()) Late(300) { Text("Loading…", color = c.quiet, fontSize = 15.sp) }
@@ -153,11 +157,12 @@ private fun TwoLinks(m: Message, title: String, poll: Poll?, plans: () -> Unit, 
     ask?.let { Ask(it) { ask = null } }
 }
 
-/** Makes, copies and revokes the public links of a file, a location, a checklist or a poll. */
+/** Makes, copies and revokes the public links of a file, a location, a checklist, a snippet or a poll. */
 @Composable
 fun ShareDialog(x: Shareable, plans: () -> Unit, close: () -> Unit) {
-    (x as? Message)?.let(::parseList)?.let { return TwoLinks(x, it.title, null, plans, close) }
-    (x as? Message)?.let(::parsePoll)?.let { note -> return TwoLinks(x, note.question, remember { Polls.of(x.id, note) }, plans, close) }
+    (x as? Message)?.let(::parseList)?.let { return TwoLinks(x, it.title, false, null, plans, close) }
+    (x as? Message)?.let(::parseSnippet)?.let { return TwoLinks(x, it.title, true, null, plans, close) }
+    (x as? Message)?.let(::parsePoll)?.let { note -> return TwoLinks(x, note.question, false, remember { Polls.of(x.id, note) }, plans, close) }
     val c = LocalPalette.current
     val place = (x as? Message)?.let { parsePlace(it.body) }
     val live = place?.live != null

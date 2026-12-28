@@ -5,6 +5,7 @@
   import { current, stopLive } from "../lib/live.svelte";
   import { formatList, parseList, tidy, type Row } from "../lib/list";
   import { parsePoll } from "../lib/poll";
+  import { formatSnippet, isLong, parseSnippet, toSnippet } from "../lib/snippet";
   import { speech, startTranscript, stopTranscript } from "../lib/speech.svelte";
   import type { Shareable } from "../lib/share";
   import { store } from "../lib/store.svelte";
@@ -25,13 +26,14 @@
     const place = current(m);
     const checks = m.files.length ? null : parseList(m.body);
     const poll = !m.files.length && !!parsePoll(m.body);
+    const snippet = m.files.length ? null : parseSnippet(m.body);
     const say = async (s: string) => (await copy(s), ui.say("Copied"));
     const share = (x: Shareable) => list.push(["link", "Public link", () => (store.me?.plan === "free" ? (ui.plans = "links") : (ui.sharing = x))]);
     if (place) {
       if (isLive(place)) list.push(["stop", "Stop sharing", () => stopLive(m.id, m.body)]);
       list.push(["copy", "Copy coordinates", () => say(coordinates(place))], ["pin", "Copy maps link", () => say(mapsLink(place))]);
     } else if (m.body) list.push(["copy", link === m.body ? "Copy link" : "Copy text", () => say(poll ? readable(m.body) : m.body)]);
-    if (link && link !== m.body) list.push(["copy", "Copy link", () => say(link)]);
+    if (link && link !== m.body && !snippet) list.push(["copy", "Copy link", () => say(link)]);
     const there = sent && target && !store.removed.has(target.id);
     if (there) {
       if (isVisual(target) && !isVideo(target) && navigator.clipboard && "ClipboardItem" in window)
@@ -48,8 +50,8 @@
     if (sent && m.files.length > 1) list.push(["download", `Save all ${m.files.length} files`, async () => {
       for (const f of m.files) (await save(f), await new Promise((r) => setTimeout(r, 300))); // browsers drop downloads started together
     }]);
-    // One of its links is free in the cloud, and both of a poll. Not `sent`, or the menu would change under the pointer after a tick.
-    if (m.seq && (checks || poll) && !store.local) list.push(["link", "Public link", () => (ui.sharing = m)]);
+    // The one to look is free in the cloud, and both of a poll. Not `sent`, or the menu would change under the pointer after a tick.
+    if (m.seq && (checks || snippet || poll) && !store.local) list.push(["link", "Public link", () => (ui.sharing = m)]);
     if (poll) {
       if (m.seq && !store.local) list.push(["close", "Delete options", () => (ui.pruning = m.id)]);
     } else if (checks) {
@@ -59,7 +61,12 @@
         ["square", "Untick all", () => change(checks.rows.map((r) => ({ ...r, done: r.done && false })))],
         ["checklist", "Delete ticked items", async () => (await ui.ask("Delete the ticked items?", "Delete")) && change(checks.rows.filter((r) => !r.done))],
       );
-    } else if (!place && (m.body || m.files.length)) list.push(["edit", m.body ? "Edit" : "Add a caption", () => (ui.editing = m)]);
+    } else if (snippet) list.push(["edit", "Edit", () => ui.openSnippet({ id: m.id, write: true })]);
+    else if (!place && (m.body || m.files.length)) list.push(["edit", m.body ? "Edit" : "Add a caption", () => (ui.editing = m)]);
+    if (!m.files.length && !place && !checks && !snippet && !poll && isLong(m.body)) list.push(["snippet", "Turn into a snippet", () => {
+      editList(m.id, m.body, formatSnippet(toSnippet(m.body)));
+      ui.openSnippet({ id: m.id, write: true });
+    }]);
     list.push(["bell", m.remind_at && m.remind_at > Date.now() ? "Change reminder" : "Remind me", () => (ui.reminding = m)]);
     list.push(["select", "Select", () => ui.toggle(m.id)]);
     list.push(["trash", "Delete", async () => (await ui.ask(`Delete this message${store.local ? "" : " on all your devices"}?`, "Delete")) && remove(m.id), true]);

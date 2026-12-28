@@ -6,6 +6,7 @@
   import { parseList } from "../lib/list";
   import { ownPoll } from "../lib/ownpoll";
   import { parsePoll } from "../lib/poll";
+  import { fitsLink, parseSnippet } from "../lib/snippet";
   import { createShare, idsOf, listShares, revokeShare, shareLink, type Shareable } from "../lib/share";
   import { store } from "../lib/store.svelte";
   import type { Message } from "../lib/types";
@@ -23,12 +24,17 @@
   // svelte-ignore state_referenced_locally
   const asked = "body" in f && !f.files.length ? parsePoll(f.body) : null;
   const poll = asked && ownPoll(ids.message_id, asked);
+  /** A snippet has only the first one. */
+  // svelte-ignore state_referenced_locally
+  const snippet = "body" in f && !f.files.length ? parseSnippet(f.body) : null;
+  // svelte-ignore state_referenced_locally
+  const long = !!snippet && !fitsLink((f as Message).body);
   let copied = $state.raw<Links>();
   const links = $derived<Pick<Links, Kind> | undefined>(poll ? (poll.known ? { read: poll.state.read!, write: poll.state.write as string | null } : undefined) : copied);
   const kinds: [Kind, string, string][] = poll ? [
     ["write", "Link to vote", "Anyone with it can vote, without an account."],
     ["read", "Read-only link", "Anyone with it sees the results, and every vote right away."],
-  ] : [
+  ] : snippet ? [["read", "Read-only link", "Anyone with it can read the snippet without signing in. When you change it, they see the new text."]] : [
     ["read", "Read-only link", "Anyone with it sees the checklist, and every change right away."],
     ["write", "Link that can change it", "Anyone with it can also tick, add, edit and delete items. The rest of your notes stays out of reach."],
   ];
@@ -56,7 +62,7 @@
       for (let i = 0; i < 100 && store.pending(ids.message_id); i++) await new Promise((r) => setTimeout(r, 100));
       if (store.pending(ids.message_id)) throw new TypeError("not sent yet");
       await poll.load();
-    } else if (list) copied = await getLinks(ids.message_id);
+    } else if (list || snippet) copied = await getLinks(ids.message_id);
     else token = (await listShares()).find((s) => (ids.file_id ? s.file_id === ids.file_id : !s.file_id && s.message_id === ids.message_id))?.token ?? null;
   });
   void load();
@@ -84,8 +90,8 @@
 <dialog aria-labelledby="share-title" {@attach show} onclose={() => (ui.sharing = null)} onpointerdown={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
   <form method="dialog">
     <h1 id="share-title">Public link{list || poll ? "s" : ""}</h1>
-    {#if list || poll}
-      <p class="name">{poll ? poll.state.question : list!.title || "Checklist"}</p>
+    {#if list || snippet || poll}
+      <p class="name">{poll ? poll.state.question : list ? list.title || "Checklist" : snippet!.title || "Snippet"}</p>
       {#each links ? kinds : [] as [kind, title, text] (kind)}
         {const link = $derived(links![kind])}
         <section aria-labelledby="share-{kind}">
@@ -99,10 +105,11 @@
               <button class="primary" type="button" onclick={() => copyLink(link)}>Copy link</button>
             </div>
           {:else}
-            <button class="secondary" type="button" onclick={() => create(kind)} disabled={busy}>Create link</button>
+            <button class="secondary" type="button" onclick={() => create(kind)} disabled={busy || long}>Create link</button>
           {/if}
         </section>
       {/each}
+      {#if long}<p class="danger" role="status">This snippet is too long for a link. {links?.read ? "Whoever has it sees the last version that wasn't." : "About 380,000 characters fit into one."}</p>{/if}
       {#if !links && !failed}<p class="late">Loading…</p>{/if}
       {#if links && !server.cloud}<p>Links lead to <span class="host">{host}</span>, so people have to be able to reach that address.</p>{/if}
     {:else}

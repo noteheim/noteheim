@@ -64,6 +64,8 @@ data class WireMessage(
     val edited_at: Long? = null,
     val deleted: Boolean = false,
     val seq: Long = 0,
+    /** The copy behind its public link, when it was changed together with the note. */
+    val linked: Linked? = null,
 ) {
     fun open(notes: Notes): Message {
         val content = if (data == null) Content() else notes.open(id, data) ?: Content(UNREADABLE)
@@ -87,7 +89,7 @@ data class Op(
     val moved: Boolean = false,
     /** An edit by the app and not by a person: the end of a live location. It never replaces what somebody wrote, and isn't marked as an edit. */
     val quiet: Boolean = false,
-    /** Of a checklist: what it said before this change, so that it can be merged with other changes. */
+    /** Of a checklist or a snippet: what it said before this change, so that it can be merged with other changes. */
     val base: String? = null,
     /** Set when the server refused it for good. The user decides what happens next. */
     val error: String? = null,
@@ -96,6 +98,9 @@ data class Op(
     /** A file is too large for the plan. */
     val big: Boolean = false,
 )
+
+/** What somebody has written in a snippet and what isn't in the outbox yet. It comes back if the app or the phone dies. [base] is null for a new one. */
+@Serializable data class Draft(val id: String, val base: String? = null, val body: String)
 
 @Serializable enum class Kind { Create, Edit, Remind, Delete }
 
@@ -139,7 +144,7 @@ val NOBODY = Me(0, "")
     /** About a live location, passed on from other devices and from visitors of a public link. The server keeps nothing of it. */
     val watch: Watch? = null,
     val live: Position? = null,
-    /** All checklists with a public link, when something about them has changed. */
+    /** All checklists and snippets with a public link, when something about them has changed. */
     val lists: List<Linked>? = null,
     /** Polls that have changed, with the votes that are new. */
     val polls: List<PollView>? = null,
@@ -219,7 +224,13 @@ fun movedOps(messages: List<Message>, now: Long, n: Long): List<Op> {
 private val marks = Regex("\\p{M}+")
 val word = Regex("[\\p{L}\\p{N}\\p{M}]+")
 fun fold(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(marks, "").lowercase()
-fun words(s: String) = word.findAll(s).map { fold(it.value) }.filter { it.isNotEmpty() }.toList()
+fun words(s: String) = word.each(s).map { fold(s.substring(it)) }.filter { it.isNotEmpty() }.toList()
+
+/** Like `findAll`, which on Android copies the whole text again for every match. */
+fun Regex.each(text: CharSequence) = sequence {
+    val m = toPattern().matcher(text)
+    while (m.find()) yield(m.start() until m.end())
+}
 
 /** The words of a note, each after a space. */
 fun searchable(m: Message) = searchable((m.files.map { it.name } + m.body + m.preview?.title.orEmpty() + m.preview?.description.orEmpty()).joinToString("\n"))

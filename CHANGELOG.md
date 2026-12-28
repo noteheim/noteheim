@@ -3,6 +3,9 @@
 ## [Unreleased]
 
 ### Added
+- snippets - longer texts in Markdown with a title. Press the plus and choose "Snippet", or the button that shows up next to a longer note in the text field. They have headings, lists, tasks you can tick, tables, quotes and code, open on a page of their own and save by themselves. While you write, the text already looks formatted, and the marks of Markdown show only where the cursor is. When more devices change one at the same time, or offline, it's merged line by line
+- "Turn into a snippet" in the menu of a longer note, and a "Snippets" button in the search that lists all of them
+- public links to snippets, only to read. Whoever has the link always sees the current text, and can copy it or save it as a file. In Noteheim Cloud they're free. Your own server has to be updated first
 - checklists - press the plus, choose "Checklist" and write. Enter makes another item, a pasted list becomes items, and you can drag them. Tick them right in the chat. When more people or devices change one at the same time, or offline, it's merged item by item
 - public links to checklists, one to look and one that lets anyone tick, add, edit and delete items without an account. Each can be revoked by itself. In Noteheim Cloud the read-only one is free. Your own server has to be updated first
 - polls - press the plus and choose "Poll". Anyone with the voting link can vote without an account, and a second link only shows the results, live. Names can be shown to everyone, only to you, or not asked at all. You can allow more answers, options added by voters and changing a vote, shuffle the options, set a correct answer and a time when the poll ends. You can delete options later, but not edit them. Free in Noteheim Cloud, and your own server has to be updated first
@@ -27,6 +30,7 @@
 - "Loading…" shows only when it takes a while, and a spinner is on the button while you sign in or change the password
 
 ### Fixed
+- very long notes don't slow down search and sync on Android anymore
 - plans in a small window of the macOS and Linux apps don't cover the window buttons anymore
 - the text field grows with a longer note also in older browsers, where it stayed one line high
 - a page in Settings opens at its top, and not where the previous one was scrolled to

@@ -133,6 +133,8 @@ pub struct Edit {
     edited: bool,
     /// When to wake browsers up for the reminder. Only sent if one of them asked for it, see push.rs.
     push_at: Option<i64>,
+    /// What is behind the public link has to say the same. It would be two more requests otherwise.
+    copy: Option<lists::Copy>,
 }
 
 pub async fn edit(
@@ -156,8 +158,12 @@ pub async fn edit(
                  WHERE id = ?5 AND deleted_at IS NULL AND (?2 IS NULL OR seq = ?2)",
                 params![e.data, e.seq, now(), seq, id, e.edited, e.push_at],
             )?;
-            let json = one(&tx, &id)?;
+            let mut json = one(&tx, &id)?;
             if changed == 1 {
+                if let Some(linked) = e.copy.map(|c| lists::update(&tx, &id, &c)).transpose()?.flatten() {
+                    json.pop();
+                    json += &format!(",\"linked\":{linked}}}");
+                }
                 tx.commit()?;
             }
             Ok(json)
@@ -203,7 +209,7 @@ pub async fn delete(State(app): State<Arc<App>>, user: User, Path(id): Path<Stri
             params![now(), seq, id],
         )?;
         tx.execute("DELETE FROM note_share WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
-        tx.execute("DELETE FROM list_share WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
+        tx.execute("DELETE FROM note_copy WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
         tx.execute("DELETE FROM poll WHERE message_n = (SELECT n FROM message WHERE id = ?)", [&id])?;
         tx.commit()?;
         files.iter().for_each(|f| unlink(&a, f));

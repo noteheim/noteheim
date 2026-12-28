@@ -232,7 +232,7 @@ fn local_file(app: AppHandle, request: tauri::ipc::Request) -> Result<()> {
 
 #[tauri::command(async)]
 fn open_link(app: AppHandle, url: String) -> Result<()> {
-    if !url.starts_with("https://") && !url.starts_with("http://") {
+    if !["https://", "http://", "mailto:"].iter().any(|known| url.starts_with(known)) {
         return Err("Unsupported address".into());
     }
     app.opener().open_url(url, None::<&str>).map_err(|e| e.to_string())

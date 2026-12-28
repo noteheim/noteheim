@@ -1,6 +1,7 @@
 import { api, ApiError } from "./api";
 import { Notes } from "./crypto";
 import { merge } from "./list";
+import { isSnippet } from "./snippet";
 
 /** What is in the copy. `note` is what the note said when they were last the same, so that changes can be merged. */
 export interface Content {
@@ -11,17 +12,18 @@ export interface Content {
 export const lock = (key: string) => {
   const notes = new Notes(key);
   return {
-    seal: (content: Content) => notes.seal("list", content),
+    /** A snippet can be long, so it's there once when both are the same. The apps before snippets need both in a checklist. */
+    seal: ({ body, note }: Content) => notes.seal("list", body === note && isSnippet(body) ? { body } : { body, note }),
     /** Throws when the key is wrong. */
     open(data: string): Content {
-      const { body, note } = notes.open("list", data);
-      if (typeof body !== "string" || typeof note !== "string") throw new Error("not a checklist");
+      const { body, note = body } = notes.open("list", data);
+      if (typeof body !== "string" || typeof note !== "string") throw new Error("not a text");
       return { body, note };
     },
   };
 };
 
-/** What the server says about a public link to a checklist. */
+/** What the server says about a public link to a checklist or a snippet. */
 export interface Shared {
   data: string;
   version: number;
@@ -29,7 +31,7 @@ export interface Shared {
   write: boolean;
 }
 
-/** A checklist behind a public link, for somebody without an account. Their changes are merged with everybody else's. */
+/** A checklist or a snippet behind a public link, for somebody without an account. Their changes are merged with everybody else's. */
 export class Guest {
   private copy = $state.raw<Content & Shared>()!;
   /** Not saved yet. */

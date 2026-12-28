@@ -5,6 +5,7 @@
   import { parsePlace } from "../lib/geo";
   import { parseList } from "../lib/list";
   import { parsePoll } from "../lib/poll";
+  import { formatSnippet, isLong, isSnippet, toSnippet } from "../lib/snippet";
   import { store } from "../lib/store.svelte";
   import { wrote } from "../lib/speech.svelte";
   import { edit, send } from "../lib/sync";
@@ -99,6 +100,12 @@
     input.focus();
   }
 
+  function expand() {
+    const body = formatSnippet(toSnippet(text));
+    text = "";
+    ui.openSnippet({ body });
+  }
+
   function onkeydown(e: KeyboardEvent) {
     if (e.isComposing) return;
     if (e.key === "Enter" && !e.shiftKey && (!isTouch || e.metaKey || e.ctrlKey)) {
@@ -112,6 +119,7 @@
       if (!last) return;
       e.preventDefault();
       if (!last.files.length && parseList(last.body)) ui.openList({ id: last.id, add: true });
+      else if (!last.files.length && isSnippet(last.body)) ui.openSnippet({ id: last.id, write: true });
       else ui.editing = last;
     }
   }
@@ -213,9 +221,10 @@
     {/if}
     <div class={["row", { recording }]}>
       <button class={["icon-button", "add", { adding }]} aria-label="Add" aria-haspopup="menu" aria-expanded={!!adding} onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); adding = { x: r.left, y: r.top - 6 }; }}><Icon name="plus" /></button>
-      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ...(store.local ? [] : [["poll", "Poll", () => (ui.poll = true)] as Item]), ["pin", "Location", () => (ui.locating = true)]]} />{/if}
+      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ["snippet", "Snippet", () => ui.openSnippet({})], ...(store.local ? [] : [["poll", "Poll", () => (ui.poll = true)] as Item]), ["pin", "Location", () => (ui.locating = true)]]} />{/if}
       <input bind:this={chooser} type="file" multiple hidden onchange={() => (add([...chooser.files!]), (chooser.value = ""))} />
       <textarea bind:this={input} bind:value={text} rows="1" placeholder={staged.length ? "Add a caption" : "Write a note"} aria-label="Note" enterkeyhint={isTouch ? "enter" : "send"} {onkeydown} onbeforeinput={(e) => recording && e.preventDefault()}></textarea>
+      {#if isLong(text) && !ui.editing && !staged.length && !preparing}<button class="icon-button" aria-label="Open as a snippet" title="Open as a snippet, with more space and a title" onclick={expand}><Icon name="expand" size={20} /></button>{/if}
       {#if !isTouch}
         <button class="icon-button" aria-label="Emoji" aria-expanded={picker} onclick={() => (picker = !picker)}><Icon name="emoji" /></button>
         {#if picker}<div class="picker" {@attach emoji}></div>{/if}

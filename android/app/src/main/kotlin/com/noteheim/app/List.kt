@@ -23,7 +23,7 @@ fun checklistOf(body: String): Checklist {
 
 /** Null when the text is something else, which may still have a few items in it. */
 fun parseList(body: String): Checklist? {
-    if ('[' !in body) return null // most notes
+    if ('[' !in body || parseSnippet(body) != null) return null // most notes
     val list = checklistOf(body)
     val items = list.rows.count { it.done != null }
     return list.takeIf { items > 0 && items * 2 >= it.rows.size }
@@ -123,10 +123,11 @@ fun mergeRows(base: List<Entry>, mine: List<Entry>, theirs: List<Entry>): List<M
     return result
 }
 
-/** The same for whole notes. Of two new titles, or two new texts of one item, [mine] wins. */
-fun mergeLists(base: String, mine: String, theirs: String): String {
+/** The same for whole notes, also for snippets. Of two new titles, or two new texts of one item, [mine] wins. */
+fun mergeNotes(base: String, mine: String, theirs: String): String {
     if (theirs == base || mine == theirs) return mine
     if (mine == base) return theirs
+    if (parseSnippet(mine) != null || parseSnippet(theirs) != null) return mergeSnippets(base, mine, theirs)
     val (b, m, t) = listOf(base, mine, theirs).map(::checklistOf)
     val rows = mergeRows(b.rows, m.rows.filter { it.text.isNotEmpty() }, t.rows).map { it.row }
     // An emptied checklist is still one.

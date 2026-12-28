@@ -3,7 +3,7 @@ package com.noteheim.app
 import com.noteheim.app.ui.isBigEmoji
 import com.noteheim.app.ui.matches
 import com.noteheim.app.ui.onlyLink
-import com.noteheim.app.ui.snippet
+import com.noteheim.app.ui.line
 import com.noteheim.app.ui.tiles
 import com.noteheim.app.ui.trimLink
 import com.noteheim.app.ui.zoom
@@ -195,15 +195,15 @@ class LogicTest {
 
     @Test
     fun matchesAreHighlighted() {
-        fun found(text: String, query: String) = matches(text, query).map(text::substring)
+        fun found(text: String, query: String) = matches(text, query).map(text::substring).toList()
         assertEquals(listOf("IBAN", "iban"), found("IBANs, liban a iban", "iban"))
         assertEquals(listOf("Môj", "kôň"), found("Môj žltý kôň", "kon MOJ"))
         assertEquals(listOf("Mo\u0302j"), found("Mo\u0302j", "moj"))
         assertEquals(emptyList<String>(), found("anything", " ()"))
         val long = message("a", 1, "filler ".repeat(30) + "the iban\nis here")
-        assertTrue(snippet(long, "iban").startsWith("…filler "))
-        assertTrue(snippet(long, "iban").endsWith("the iban is here"))
-        assertEquals("short iban", snippet(message("a", 1, "short iban"), "iban"))
+        assertTrue("${line(long, "iban")}".startsWith("…filler "))
+        assertTrue("${line(long, "iban")}".endsWith("the iban is here"))
+        assertEquals("short iban", "${line(message("a", 1, "short iban"), "iban")}")
     }
 
     @Test
@@ -404,12 +404,12 @@ class LogicTest {
         )
         for ((what, base, mine, theirs, result) in cases) {
             val r = list(result)
-            assertEquals(what, r, mergeLists(list(base), list(mine), list(theirs)))
+            assertEquals(what, r, mergeNotes(list(base), list(mine), list(theirs)))
             // The answer of the server got lost, and the same change is sent again.
-            assertEquals("$what, repeated", r, mergeLists(list(base), list(mine), r))
+            assertEquals("$what, repeated", r, mergeNotes(list(base), list(mine), r))
         }
         // A line from an app that doesn't know checklists.
-        assertEquals("- [x] a1\ncall mum", mergeLists("- [ ] a1", "- [x] a1", "- [ ] a1\ncall mum"))
+        assertEquals("- [x] a1\ncall mum", mergeNotes("- [ ] a1", "- [x] a1", "- [ ] a1\ncall mum"))
         val change = op(1, Kind.Edit, "a", list("*a1, b2")).copy(quiet = true, base = list("a1, b2"))
         assertEquals(list("*a1, *b2"), written(list("a1, *b2"), change))
         // Two changes that wait here don't mark it as edited.
@@ -440,9 +440,9 @@ class LogicTest {
             var copy = base
             repeat(random.nextInt(1, 5)) { note = change(note) }
             repeat(random.nextInt(1, 5)) { copy = change(copy) }
-            val both = mergeLists(base, note, copy)
+            val both = mergeNotes(base, note, copy)
             // The note is saved and then the app is closed, so another device does it again.
-            assertEquals(both.lines().sorted(), mergeLists(base, both, copy).lines().sorted())
+            assertEquals(both.lines().sorted(), mergeNotes(base, both, copy).lines().sorted())
             assertEquals(texts(both).distinct(), texts(both))
             for (t in texts(note) + texts(copy)) if (t.startsWith("new") || t.startsWith("last")) assertTrue(t, t in texts(both))
         }
@@ -521,5 +521,250 @@ class LogicTest {
         assertEquals(null, notes.openPart("name", notes.sealPart("vote", JsonPrimitive("Ann"))))
         val view = """{"poll":{"data":"q","names":"all","adding":false,"revote":true,"until":null,"over":false,"version":3,"removed":2,"votes":1,"options":[{"id":0,"data":"o"}],"results":true,"answer":null,"since":0,"ballots":[{"id":4,"data":"v","name":"n"}],"mine":null,"read":null,"write":"token"}}"""
         assertEquals(3L to "token", refusal(409, view, false).extra.poll!!.run { version to write })
+    }
+
+    /* ---------- Snippets. The same cases as in web/tests/snippets.spec.ts ---------- */
+
+    @Test
+    fun changesOfATextAreMergedByLines() {
+        /** Every letter is a line. */
+        fun text(letters: String) = letters.toList().joinToString("\n")
+        val cases = listOf(
+            listOf("two places", "abcde", "aXcde", "abcYe", "aXcYe"),
+            listOf("the start and the end", "abc", "Xabc", "abcY", "XabcY"),
+            listOf("two lines under each other", "abc", "Xbc", "aYc", "XYc"),
+            listOf("the same line", "abc", "aXc", "aYc", "aYXc"),
+            listOf("the same change", "abc", "aXc", "aXc", "aXc"),
+            listOf("the same change and another one", "abcd", "aXcd", "aXcY", "aXcY"),
+            listOf("both at the end", "ab", "abX", "abY", "abYX"),
+            listOf("a deletion and a change somewhere else", "abcde", "acde", "abcdY", "acdY"),
+            listOf("a deletion and a change of the same line", "abc", "ac", "aXc", "aXc"),
+            listOf("everything deleted", "abc", "", "abc", ""),
+            listOf("everything written again", "abc", "XYZ", "abcd", "abcdXYZ"),
+            listOf("lines that come again", "aabaa", "aabaaX", "Yaabaa", "YaabaaX"),
+        )
+        for ((what, base, mine, theirs, result) in cases) {
+            assertEquals(what, text(result), mergeText(text(base), text(mine), text(theirs)))
+            // The answer of the server got lost, and the same change is sent again.
+            assertEquals("$what, repeated", text(result), mergeText(text(base), text(mine), text(result)))
+        }
+    }
+
+    @Test
+    fun whateverIsWrittenAtOnceNothingGetsLost() {
+        val random = kotlin.random.Random(7)
+        var added = 0
+        fun change(text: String): String {
+            val lines = text.split("\n").toMutableList()
+            val at = random.nextInt(lines.size)
+            if (random.nextInt(3) > 0) {
+                if (random.nextBoolean()) lines.removeAt(at)
+                lines.add(at, "new ${++added}")
+            } else lines.removeAt(at)
+            return lines.joinToString("\n")
+        }
+        repeat(5000) {
+            val base = List(1 + random.nextInt(12)) { listOf("", "a", "b", "c", "d").random(random) }.joinToString("\n")
+            var mine = base
+            var theirs = base
+            repeat(1 + random.nextInt(4)) { mine = change(mine) }
+            repeat(1 + random.nextInt(4)) { theirs = change(theirs) }
+            val text = mergeText(base, mine, theirs)
+            val both = text.lines()
+            // An open field gets only what is different.
+            assertEquals(text, changes(mine, text).foldRight(mine) { c, now -> now.replaceRange(c.from, c.to, c.text) })
+            for (l in mine.lines() + theirs.lines()) if (l.startsWith("new")) assertEquals("$l of ${listOf(base, mine, theirs, both)}", 1, both.count { it == l })
+        }
+        val lines = List(20_000) { "line $it" }
+        fun with(vararg changes: Pair<Int, String>) = lines.toMutableList().apply { for ((i, l) in changes) this[i] = l }.joinToString("\n")
+        val start = System.nanoTime()
+        assertEquals(with(10 to "mine", 19_000 to "theirs"), mergeText(with(), with(10 to "mine"), with(19_000 to "theirs")))
+        mergeText(with(), lines.joinToString("\n") { "$it!" }, with(5 to "theirs"))
+        assertTrue(System.nanoTime() - start < 3e9)
+    }
+
+    @Test
+    fun aSnippetIsANoteThatOtherAppsCanRead() {
+        for (body in listOf("# Title\n\ntext", "#\n\ntext", "#\n\n", "# a # b\n\n\n\n- [ ] x\n")) assertEquals(body, formatSnippet(parseSnippet(body)!!))
+        assertEquals(Snippet("Title", "a\nb"), parseSnippet("# Title\n\na\nb"))
+        assertEquals("# two lines\n\n", formatSnippet(Snippet(" two\nlines ", "")))
+        for (other in listOf("", "text", "# Title", "# Title\ntext", "## Title\n\ntext", "#tag\n\ntext", "\n# Title\n\ntext")) assertEquals(other, null, parseSnippet(other))
+        // It isn't a checklist, no matter how many tasks are in it.
+        assertEquals(null, parseList("# Title\n\n- [ ] a\n- [x] b"))
+        assertEquals("Title\nSome bold text\na_b * c", readable("# Title\n\n## Some **bold** `text`\n- [ ] a_b * c"))
+        assertEquals("Title\nan old map, very nice", readable("# Title\n\nan *old* [map](https://a.b/c_d), _very_ **_nice_**"))
+        // Titles never end up in two lines, because then it wouldn't be a snippet anymore.
+        assertEquals("# b\n\nx\nz", mergeNotes("# a\n\nx\ny", "# b\n\nx\ny", "# c\n\nx\nz"))
+        assertEquals("# one\n\ntwo\n\n3", mergeNotes("one\n\ntwo\n\nthree", "# one\n\ntwo\n\nthree", "one\n\ntwo\n\n3"))
+        assertEquals("# a\n\nX\n\nY", written("# a\n\nx\n\nY", op(1, Kind.Edit, "a", "# a\n\nX\n\ny").copy(quiet = true, base = "# a\n\nx\n\ny")))
+        // What is behind a link has the text of a snippet once, and an older app gets both texts of a checklist.
+        assertEquals("""{"body":"a"}""", json.encodeToString(ListCopy("a")))
+        assertEquals("""{"body":"a","note":"b"}""", json.encodeToString(ListCopy("a", "b")))
+    }
+
+    @Test
+    fun aLongerNoteBecomesASnippet() {
+        val long = "${"long ".repeat(30)}\n\nend"
+        val cases = listOf(
+            "Plan\n\n1. a\n2. b" to Snippet("Plan", "1. a\n2. b"),
+            "## Plan\n1. a" to Snippet("Plan", "1. a"),
+            "one\ntwo\nthree\nfour" to Snippet("", "one\ntwo\nthree\nfour"),
+            "- a\n\n- b" to Snippet("", "- a\n\n- b"),
+            "" to Snippet("", ""),
+            long to Snippet("", long),
+        )
+        for ((body, snippet) in cases) assertEquals(body, snippet, toSnippet(body))
+        assertEquals("a b c.md", fileName(" a/b: c? "))
+        assertEquals("Snippet.md", fileName(""))
+        assertTrue(fitsLink("a".repeat(380_000)))
+        assertTrue(!fitsLink("č".repeat(200_000)))
+    }
+
+    /** "|" is the cursor, or both ends of the selection. */
+    @Test
+    fun keysAndButtonsChangeTheText() {
+        fun run(before: String, sign: String = "|", change: (String, Int, Int) -> Change?): String? {
+            val from = before.indexOf(sign)
+            val all = before.replace(sign, "")
+            val c = change(all, from, if (before.lastIndexOf(sign) > from) before.lastIndexOf(sign) - 1 else from) ?: return null
+            val now = all.replaceRange(c.from, c.to, c.text)
+            return now.take(c.start) + sign + (if (c.end > c.start) now.substring(c.start, c.end) + sign else "") + now.drop(c.end)
+        }
+        fun bold(s: String) = run(s) { a, f, t -> mark(a, f, t, "**") }
+        assertEquals("a **|bc|** d", bold("a |bc| d"))
+        assertEquals("a |bc| d", bold("a **|bc|** d"))
+        assertEquals("a |bc| d", bold("a |**bc**| d"))
+        assertEquals("a **|bc|** d", bold("a |bc |d"))
+        assertEquals("**|word|**", bold("wo|rd"))
+        assertEquals("**|**", bold("|"))
+        fun line(s: String, kind: Prefix) = run(s) { a, f, t -> prefix(a, f, t, kind) }
+        assertEquals("a\n- b|c\nd", line("a\nb|c\nd", Prefix.Bullet))
+        assertEquals("|- a\n\n- b|", line("|a\n\nb|", Prefix.Bullet))
+        assertEquals("|a\nb|", line("|- a\n- b|", Prefix.Bullet))
+        assertEquals("- |", line("|", Prefix.Bullet))
+        assertEquals("  - a|", line("  1. a|", Prefix.Bullet))
+        assertEquals("- [ ] a|", line("- a|", Prefix.Task))
+        assertEquals("a|", line("- [x] a|", Prefix.Task))
+        assertEquals("## a|", line("# a|", Prefix.Heading))
+        assertEquals("a|", line("## a|", Prefix.Heading))
+        fun enter(s: String) = run(s) { a, f, _ -> newline(a, f) }
+        assertEquals("- a\n- |", enter("- a|"))
+        assertEquals("- a\n- |b", enter("- a|b"))
+        assertEquals("  - [x] a\n  - [ ] |\nb", enter("  - [x] a|\nb"))
+        assertEquals("9. a\n10. |", enter("9. a|"))
+        assertEquals("- a\n|", enter("- a\n- |"))
+        assertEquals("> a\n> |", enter("> a|"))
+        assertEquals("|", enter("> |"))
+        assertEquals(null, enter("a|"))
+        assertEquals(null, enter("-a|"))
+        // In tables the cursor is "^".
+        fun tab(s: String, back: Boolean = false) = run(s, "^") { a, f, t -> indent(a, f, t, back) }
+        fun row(s: String) = run(s, "^") { a, f, _ -> newline(a, f) }
+        fun table(row: String, head: String = "| a | b |") = "$head\n|---|---|\n$row"
+        assertEquals("- a\n    - b^", tab("- a\n- b^"))
+        assertEquals("- a\n- b^", tab("- a\n    - b^", true))
+        assertEquals(null, tab("a^"))
+        assertEquals(table("| c | d |", "| a | ^b^ |"), tab(table("| c | d |", "| a^ | b |")))
+        assertEquals(table("| ^c^ | d |"), tab(table("| c | d |", "| a | b^ |")))
+        assertEquals(table("| c | d |\n| ^ |  |"), tab(table("| c | d^ |")))
+        assertEquals(table("| c | d |", "| a | ^b^ |"), tab(table("| c^ | d |"), true))
+        assertEquals(table("| ^c^ | d |"), tab(table("| c | d^ |"), true))
+        assertEquals(table("| c | ^\\|^ |"), tab(table("| c^ | \\| |")))
+        assertEquals(table("| c | d |\n| ^ |  |\n\nend"), row(table("| c^ | d |\n\nend")))
+        assertEquals(table("| ^ |  |\n| c | d |"), row(table("| c | d |", "| a^ | b |")))
+        assertEquals(table("^\n\nend"), row(table("| ^ |  |\n\nend")))
+        assertEquals(null, row("a | b^"))
+        fun erase(s: String) = run(s, "^") { a, f, _ -> eraseCell(a, f) }
+        val rule = "| --- | --- |"
+        assertEquals("| a | ^b |\n$rule\n| c | d |", erase("| a | ^b |\n$rule\n| c | d |"))
+        assertEquals(null, erase("| a | b^ |\n$rule\n| c | d |"))
+        assertEquals(null, erase("| a | b |\n$rule\n| c | \\|^ |"))
+        assertEquals("| a | b |\n$rule\n| c | d^ |\n\nend", erase("| a | b |\n$rule\n| c | d |\n|  | ^ |\n\nend"))
+        assertEquals("| a | b^ |\n$rule", erase("| a | b |\n$rule\n|  | ^ |"))
+        assertEquals("text\n\n^", erase("text\n\n| ^ |  |\n$rule\n|  |  |"))
+        assertEquals(null, erase("a | ^b"))
+        assertEquals(listOf(2, 2, 3, 6, 7), listOf(0, 1, 4, 5, 9).map { inText("| a | b |", it) })
+        assertEquals("text\n\n| ^A^ | B |\n| --- | --- |\n|  |  |\n|  |  |", run("text^", "^") { a, f, _ -> addTable(a, f) })
+        assertEquals("text\n\n| ^A^ | B |\n| --- | --- |\n|  |  |\n|  |  |\n\nmore", run("text\n\n^\nmore", "^") { a, f, _ -> addTable(a, f) })
+        fun link(s: String, url: String = "") = run(s) { a, f, t -> link(a, f, t, url) }
+        assertEquals("see [this](|) too", link("see |this| too"))
+        assertEquals("[|](https://a.b)", link("|https://a.b|"))
+        assertEquals("a[|]()", link("a|"))
+        assertEquals("see [this](https://a.b)|", link("see |this|", "https://a.b"))
+    }
+
+    /** What is left of a text when its marks are hidden. */
+    @Test
+    fun marksAreHiddenWhileTheTextIsWritten() {
+        fun shown(text: String, cursor: Int = -9): String {
+            val marks = Written().all(text).marks
+            val hidden = marks.filter { (it.kind == Draw.Hidden || it.kind == Draw.Empty) && cursor !in it.a..it.b }.flatMapTo(HashSet()) { it.from until it.to }
+            val signs = marks.filter { it.kind == Draw.Item && cursor !in it.a..it.b }.associate { it.from to it.info + " " }
+            return buildString { for (i in 0..text.length) { signs[i]?.let(::append); if (i < text.length && i !in hidden) append(text[i]) } }
+        }
+        val cases = listOf(
+            "a **b** _c_ ~~d~~ `e` ***f***" to "a b c d e f",
+            "## a *b*\n\n# c #" to "a b\n\nc",
+            "[a](https://b.c) ![d](e) <https://f.g> [h] [i][j]" to "a d https://f.g [h] [i][j]",
+            "- a\n- [ ] b\n    - [x] c\n1. d\n   e" to "• a\n[ ] b\n[x] c\n1. d\ne",
+            "  ## a\n\n   > b\n\n  - c" to "  a\n\n   b\n\n• c",
+            "> a\n> - b\nc" to "a\n• b\nc",
+            "```sh\n**a**\n```\n\n---" to "sh\n**a**\n\n\n",
+            "\\*a\\* \\\\ \\b" to "*a* \\ \\b",
+            "a\n-" to "a\n-",
+            "| a | *b* |\n|---|---|\n| c | d |" to "| a | b |\n\n| c | d |",
+        )
+        for ((text, result) in cases) assertEquals(text, result, shown(text))
+        // They are there where the cursor is.
+        assertEquals("a **b** c", shown("a **b** _c_", 3))
+        assertEquals("a b _c_", shown("a **b** _c_", 11))
+        assertEquals("• a\n- [ ] b", shown("- a\n- [ ] b", 9))
+        assertEquals("• a\n[ ] b", shown("- a\n- [ ] b", 10))
+    }
+
+    @Test
+    fun afterAChangeOnlyWhatIsAroundItIsLookedAt() {
+        val random = kotlin.random.Random(3)
+        val parts = listOf(
+            "\n", "\n\n", "- a\n", "  - [ ] b\n", "1. c\n", "# d\n", "```\n", "~~~\n", "> e\n", "    f\n", "| g | h |\n", "|---|---|\n", "**i** _j_\n",
+            "[k](https://l.m)\n", "---\n", "===\n", "<div>\n", "</div>\n", "<!--\n", "n", " ", "*", "`", "-", "#", ">",
+        )
+        fun some(n: Int) = List(random.nextInt(n)) { parts.random(random) }.joinToString("")
+        repeat(20_000) { round ->
+            var text = some(40)
+            val live = Written()
+            var marks = live.all(text).marks.toSet()
+            repeat(4) {
+                val at = random.nextInt(text.length + 1)
+                val removed = if (random.nextBoolean()) 0 else random.nextInt(minOf(12, text.length - at) + 1)
+                val added = some(3)
+                val before = text
+                text = text.replaceRange(at, at + removed, added)
+                val d = live.edit(text, at, removed, added.length)
+                // Everything else only moves.
+                val end = d.to - added.length + removed
+                marks = marks.filter { it.to <= d.from || it.from >= end }.mapTo(HashSet()) { if (it.from >= end) it + (added.length - removed) else it } + d.marks
+                assertEquals("$round: ${listOf(before, text)}", Written().all(text).marks.toSet(), marks)
+            }
+        }
+        // Not the whole of a long text.
+        val long = "## A\n\nSome *words*.\n\n- one\n- two\n\n".repeat(5000)
+        val live = Written().apply { all(long) }
+        assertTrue(live.edit(long.replaceRange(80_000, 80_000, "x"), 80_000, 0, 1).run { to - from } < 200)
+    }
+
+    @Test
+    fun tasksAreFoundInTheText() {
+        val text = "# a\n\n- [ ] one\n- [x] two\n    - [ ] deep\n\n> 1. [X] quoted\n\n- none"
+        fun tasks(n: org.commonmark.node.Node): List<Int> = n.children().flatMap { if (it is org.commonmark.ext.task.list.items.TaskListItemMarker) listOf(it.next!!.at + 1) else tasks(it) }
+        val found = parseMarkdown(text).flatMap(::tasks)
+        assertEquals(" x X", found.joinToString("") { text.substring(it, it + 1) })
+        assertEquals(4, found.count { text[it - 1] == '[' && text[it + 1] == ']' })
+        assertEquals("- [x] a", toggle("- [ ] a", 3))
+        assertEquals("abc", toggle("abc", 1))
+        for (bad in listOf("javascript:alert(1)", "intent://a#Intent;end", "file:///data", "//a.b", "")) assertEquals(bad, null, safeLink(bad))
+        // Nothing that somebody writes can be too deep to be drawn.
+        fun depth(n: org.commonmark.node.Node): Int = 1 + (n.children().maxOfOrNull(::depth) ?: 0)
+        for (deep in listOf("> ".repeat(5000) + "a", "- ".repeat(5000) + "a", "*a ".repeat(5000) + "b*".repeat(5000))) assertTrue(parseMarkdown(deep).maxOf(::depth) < 150)
     }
 }

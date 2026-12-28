@@ -85,6 +85,7 @@ import com.noteheim.app.fileSource
 import com.noteheim.app.folded
 import com.noteheim.app.formatSize
 import com.noteheim.app.parseList
+import com.noteheim.app.parseSnippet
 import com.noteheim.app.parsePlace
 import com.noteheim.app.parsePoll
 import com.noteheim.app.thumbSource
@@ -103,6 +104,7 @@ class BubbleActions(
     val plans: () -> Unit,
     /** Opens the checklist, with a new item if it's true. */
     val list: (Boolean) -> Unit,
+    val snippet: () -> Unit,
     /** The options of this poll can be deleted. */
     val pruning: Boolean,
     val pruned: () -> Unit,
@@ -117,8 +119,9 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
     // Transcripts can be very long. Unless the search has found something in it.
     var unfolded by rememberSaveable(m.id) { mutableStateOf(false) }
     val short = if (unfolded || LocalSearch.current.isNotEmpty() || others.none { it.isAudio }) null else folded(m.body)
+    val snippet = remember(m.body, m.files) { parseSnippet(m) }
     val parts = remember(m.body, short, c, selecting) {
-        val all = parse(short ?: m.body, c, links = !selecting)
+        val all = if (snippet != null) emptyList() else parse(short ?: m.body, c, links = !selecting)
         if (short == null) all else all + Part.Rich(buildAnnotatedString {
             withLink(LinkAnnotation.Clickable("all", TextLinkStyles(SpanStyle(c.link, fontWeight = FontWeight.SemiBold))) { if (!selecting) unfolded = true }) { append("Show all") }
         })
@@ -147,6 +150,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
             val width = when {
                 visuals.size > 1 -> Modifier.width(minOf(limit, 400.dp))
                 place -> Modifier.width(minOf(limit, 320.dp))
+                snippet != null -> Modifier.width(limit)
                 asked != null -> Modifier.width(minOf(limit, 360.dp))
                 visuals.size == 1 -> Modifier.width(pictureWidth(visuals[0], limit))
                 else -> Modifier.widthIn(max = limit)
@@ -161,7 +165,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                     if (place) PlaceCard(m, selecting, actions.tap) { actions.press(null) }
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
-                        Column((if (visuals.isEmpty() && !place && asked == null) Modifier.widthIn(min = if (list == null) 0.dp else minOf(limit, 260.dp)).width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
+                        Column((if (visuals.isEmpty() && !place && asked == null && snippet == null) Modifier.widthIn(min = if (list == null) 0.dp else minOf(limit, 260.dp)).width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
                             val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
                             val working = Speech.working[m.id]
                             // A sound with nothing under it has the time of the note on its own last line.
@@ -180,6 +184,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                             val link = remember(m) { if (m.preview?.title.isNullOrEmpty()) null else onlyLink(m.body) }
                             if (asked != null) PollCard(asked, m, op == null, selecting, actions, stamp)
                             else if (list != null) Checks(list, m, selecting, actions.tap, { actions.press(null) }, actions.list, stamp)
+                            else if (snippet != null) SnippetCard(snippet, m, selecting, actions.tap, { actions.press(null) }, actions.snippet, stamp)
                             else if (place) Box(Modifier.align(Alignment.End)) { stamp() }
                             else if (big) {
                                 Text(m.body.trim(), Modifier.align(Alignment.End), fontSize = 46.sp, lineHeight = 54.sp)

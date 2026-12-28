@@ -47,6 +47,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.toggleable
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
@@ -78,6 +80,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.FocusRequester
@@ -92,14 +95,19 @@ import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -115,12 +123,16 @@ import com.noteheim.app.Speech
 import com.noteheim.app.Updates
 import com.noteheim.app.coordinates
 import com.noteheim.app.formatList
+import com.noteheim.app.formatSnippet
 import com.noteheim.app.isLive
+import com.noteheim.app.isLong
 import com.noteheim.app.mapsLink
 import com.noteheim.app.openFile
 import com.noteheim.app.overlay
 import com.noteheim.app.parseList
+import com.noteheim.app.parsePlace
 import com.noteheim.app.parsePoll
+import com.noteheim.app.parseSnippet
 import com.noteheim.app.readable
 import com.noteheim.app.tidy
 import java.io.IOException
@@ -134,6 +146,8 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withTimeoutOrNull
+import com.noteheim.app.toSnippet
+import com.noteheim.app.unmarked
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -158,6 +172,9 @@ fun Main(ui: Ui) {
     var at by remember { mutableIntStateOf(0) }
     /** The list of matches is open. */
     var listing by remember { mutableStateOf(false) }
+    /** Only snippets, also all of them. There is a button for it when there are any. */
+    var only by remember { mutableStateOf(false) }
+    var any by remember { mutableStateOf(false) }
     var jumping by remember { mutableStateOf<Job?>(null) }
     val focus = LocalFocusManager.current
     var ask by remember { mutableStateOf<Question?>(null) }
@@ -172,6 +189,7 @@ fun Main(ui: Ui) {
 
     fun closeSearch() {
         searching = false
+        only = false
         query.edit { replace(0, length, "") }
         results = null
         jumping?.cancel()
@@ -231,6 +249,7 @@ fun Main(ui: Ui) {
         listing = false
         focus.clearFocus()
         go(i)
+        if (only) found.getOrNull(i)?.let { ui.openSnippet(it) }
     }
 
     fun goToDay() {
@@ -267,20 +286,21 @@ fun Main(ui: Ui) {
     }
     LaunchedEffect(searching) {
         if (!searching) return@LaunchedEffect
-        var shown = ""
+        any = Repo.search("", true).isNotEmpty()
+        var shown = "" to false
         // Searches again when the last of the older notes arrives.
-        snapshotFlow { query.text.trim().toString() to complete }.distinctUntilChanged().collect { (q, _) ->
+        snapshotFlow { Triple(query.text.trim().toString(), only, complete) }.distinctUntilChanged().collect { (q, some) ->
             // collect waits for each search to finish, so results can't arrive out of order.
-            if (q.isEmpty()) {
+            if (q.isEmpty() && !some) {
                 results = null
                 return@collect
             }
             delay(150)
             if (q != query.text.trim().toString()) return@collect
-            val newest = Repo.search(q)
-            val same = if (q == shown && results != null) newest.indexOfFirst { it.id == current } else -1
+            val newest = Repo.search(q, some)
+            val same = if (q to some == shown && results != null) newest.indexOfFirst { it.id == current } else -1
             results = newest
-            shown = q
+            shown = q to some
             if (same >= 0) {
                 at = same
                 return@collect
@@ -320,13 +340,13 @@ fun Main(ui: Ui) {
         rest
     }
 
-    Column(Modifier.fillMaxSize().background(c.bar).windowInsetsPadding(WindowInsets.safeDrawing).then(receive).then(if (ui.list == null && ui.poll == null) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().background(c.bar).windowInsetsPadding(WindowInsets.safeDrawing).then(receive).then(if (ui.list == null && ui.poll == null && ui.snippet == null) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 760.dp).fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ui.selected.isNotEmpty()) {
                 IconButton({ ui.selected = emptySet() }) { Icon(Icons.close.value, "Cancel selection") }
                 Title("${ui.selected.size} selected", Modifier.weight(1f))
                 IconButton({
-                    copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { if (parseList(it) == null) readable(it.body) else it.body })
+                    copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { if (parsePlace(it.body) == null) it.body else readable(it.body) })
                     ui.selected = emptySet()
                 }) { Icon(Icons.copy.value, "Copy text") }
                 IconButton({ delete(ui.selected) }) { Icon(Icons.trash.value, "Delete") }
@@ -363,7 +383,7 @@ fun Main(ui: Ui) {
         Box(Modifier.weight(1f).fillMaxWidth().background(c.canvas).staff(c.staff), Alignment.TopCenter) {
             if (messages.isEmpty()) Empty("Write something down, or share a file here." + if (Repo.local) "" else " It shows up on all your devices.")
             // With the list of matches open, there is room to bring even the oldest note out from under it.
-            val covered = searching && listing && results != null
+            val covered = searching && listing && (results != null || any && query.text.isBlank())
             Stream(ui, messages, list, if (covered) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, found.getOrNull(index)?.id, query.text.toString(), ::open, { ask = it }) { ids -> delete(ids) }
             FloatingDay(list, messages)
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 3 } }
@@ -375,7 +395,7 @@ fun Main(ui: Ui) {
                 }
             }
             Notice(Modifier.align(Alignment.BottomCenter))
-            if (covered) Matches(found, index, query.text.toString(), complete, ::pick)
+            if (covered) Matches(found.takeIf { results != null }, index, query.text.toString(), complete, only.takeIf { any }, { only = !only }, ::pick)
         }
         Composer(ui) { scope.launch { list.scrollToItem(0) } }
     }
@@ -401,6 +421,21 @@ fun Main(ui: Ui) {
             ui.sharing = it
             scope.launch { list.scrollToItem(0) }
         }
+    }
+    AnimatedContent(ui.snippet, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "snippet") { editor ->
+        if (editor == null) return@AnimatedContent
+        val note = messages.find { it.id == editor.id }
+        var known by remember { mutableStateOf(false) }
+        LaunchedEffect(note?.body) {
+            if (note != null) {
+                known = true
+                editor.absorb(note.body)
+            } else if (known && ui.snippet == editor) {
+                say(context, if (editor.gone()) "This snippet was deleted on another device. What you wrote is a new note." else "This snippet was deleted")
+                ui.dropSnippet()
+            }
+        }
+        SnippetScreen(editor, note, outbox.findLast { it.id == editor.id }, { ui.sharing = it }, ui::closeSnippet)
     }
     AnimatedContent(ui.viewing, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "viewer") { first ->
         if (first == null) return@AnimatedContent
@@ -449,11 +484,12 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
                     saveFile = { save(context, it) },
                     plans = { ui.plans = "" },
                     list = { add -> ui.openList(m, add) },
+                    snippet = { ui.openSnippet(m) },
                     pruning = ui.pruning == m.id,
                     pruned = { ui.pruning = "" },
                 )
                 CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "") {
-                    Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id || m.id == ui.list?.id, actions)
+                    Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id || m.id == ui.list?.id || m.id == ui.snippet?.id, actions)
                 }
                 if (ui.menu?.first?.id == m.id) {
                     Box(Modifier.align(Alignment.End).padding(end = 16.dp)) { Menu(ui, m, ui.menu?.second, op == null, open, ask, delete) }
@@ -477,6 +513,7 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
         val live = isLive(place)
         val list = parseList(m)
         val poll = parsePoll(m) != null
+        val text = parseSnippet(m)
         val share = { x: Shareable -> choose { if (Repo.me.value?.plan == "free") ui.plans = "links" else ui.sharing = x } }
         if (place != null) {
             if (live) Item(Icons.stop, "Stop sharing", choose { Live.stop(m.id) })
@@ -484,7 +521,7 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
             Item(Icons.pin, "Copy maps link", choose { copy(context, mapsLink(place)) })
             if (sent && (place.live == null || live) && !Repo.local) Item(Icons.link, "Public link", share(m))
         } else if (m.body.isNotEmpty()) Item(Icons.copy, if (link == m.body) "Copy link" else "Copy text", choose { copy(context, if (poll) readable(m.body) else m.body) })
-        if (link != null && link != m.body) Item(Icons.copy, "Copy link", choose { copy(context, link) })
+        if (link != null && link != m.body && text == null) Item(Icons.copy, "Copy link", choose { copy(context, link) })
         if (sent && target != null && target.id !in Repo.removed.value) {
             Item(Icons.file, "Open", choose { open(target) })
             Item(Icons.download, "Save file", choose { save(context, target) })
@@ -500,8 +537,8 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
             if (!Repo.local) Item(Icons.link, "Public link", share(target))
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })
-        // One of its links is free in the cloud, and both of a poll. Not `sent`, or the menu would change under the finger after a tick.
-        if ((list != null || poll) && m.seq > 0 && !Repo.local) Item(Icons.link, "Public link", choose { ui.sharing = m })
+        // The one to look is free in the cloud, and both of a poll. Not `sent`, or the menu would change under the finger after a tick.
+        if ((list != null || text != null || poll) && m.seq > 0 && !Repo.local) Item(Icons.link, "Public link", choose { ui.sharing = m })
         if (poll) {
             if (m.seq > 0 && !Repo.local) Item(Icons.close, "Delete options", choose { ui.pruning = m.id })
         } else if (list != null) {
@@ -511,7 +548,13 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
                 Item(Icons.square, "Untick all", choose { change(list.rows.map { it.copy(done = it.done?.let { false }) }) })
                 Item(Icons.checklist, "Delete ticked items", choose { ask(Question("Delete the ticked items?", "Delete") { change(list.rows.filter { it.done != true }) }) })
             }
-        } else if (place == null) Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
+        } else if (text != null) Item(Icons.edit, "Edit", choose { ui.openSnippet(m, write = true) })
+        else if (place == null) Item(Icons.edit, if (m.body.isEmpty()) "Add a caption" else "Edit", choose { ui.edit(m) })
+        if (m.files.isEmpty() && place == null && list == null && text == null && !poll && isLong(m.body)) Item(Icons.snippet, "Turn into a snippet", choose {
+            val body = formatSnippet(toSnippet(m.body))
+            Repo.editList(m.id, m.body, body)
+            ui.openSnippet(m.copy(body = body), write = true)
+        })
         Item(Icons.bell, if (planned(m) != null) "Change reminder" else "Remind me", choose { remind(context, m) })
         Item(Icons.select, "Select", choose { ui.toggle(m.id) })
         Item(Icons.trash, "Delete", choose { delete(listOf(m.id)) }, danger = true)
@@ -598,20 +641,33 @@ fun Late(wait: Long, content: @Composable () -> Unit) {
     if (show) content()
 }
 
-/** The matches over the top of the chat, one line each. */
+/** The matches over the top of the chat, one line each. Null before anything was searched. [only] snippets are shown, null if there are none. */
 @Composable
-private fun Matches(found: List<Message>, index: Int, query: String, complete: Boolean, pick: (Int) -> Unit) {
+private fun Matches(matches: List<Message>?, index: Int, query: String, complete: Boolean, only: Boolean?, filter: () -> Unit, pick: (Int) -> Unit) {
     val c = LocalPalette.current
     val context = LocalContext.current
     val rows = rememberLazyListState()
+    val found = matches.orEmpty()
     LaunchedEffect(index, found) {
         val shown = rows.layoutInfo.visibleItemsInfo
         if (index >= 0 && (index <= (shown.firstOrNull()?.index ?: 0) || index >= (shown.lastOrNull()?.index ?: 0))) rows.animateScrollToItem(maxOf(0, index - 1))
     }
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.TopCenter) {
         val shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
-        Box(Modifier.widthIn(max = 760.dp).fillMaxWidth().shadow(6.dp, shape).background(c.bar, shape)) {
-            if (found.isEmpty()) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().shadow(6.dp, shape).background(c.bar, shape)) {
+            if (only != null) {
+                val color = if (only) OnMarigold else c.ink
+                Row(
+                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp).clip(CircleShape).background(if (only) Marigold else c.field).toggleable(only, role = Role.Button) { filter() }
+                        .heightIn(min = 40.dp).padding(start = 12.dp, end = 16.dp),
+                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.snippet.value, null, Modifier.size(18.dp), color)
+                    Text("Snippets", color = color, fontSize = 15.sp)
+                }
+                if (matches != null) HorizontalDivider(color = c.staff)
+            }
+            if (matches?.isEmpty() == true) {
                 Text(if (complete) "Nothing found" else "Nothing found yet, older notes are still on their way to this phone.", Modifier.padding(16.dp, 14.dp), c.quiet)
             }
             LazyColumn(Modifier.heightIn(max = this@BoxWithConstraints.maxHeight * .45f), rows) {
@@ -622,7 +678,7 @@ private fun Matches(found: List<Message>, index: Int, query: String, complete: B
                             .semantics { selected = i == index }.clickable { pick(i) }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
                         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
                     ) {
-                        Text(remember(m, query) { snippet(m, query) }, Modifier.weight(1f), c.ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                        Text(remember(m, query, only) { line(m, query, only == true) }, Modifier.weight(1f), c.ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         Text(remember(m.created_at) { (if (DateUtils.isToday(m.created_at)) DateFormat.getTimeFormat(context) else DateFormat.getDateFormat(context)).format(Date(m.created_at)) }, color = c.quiet, fontSize = 13.sp, maxLines = 1)
                     }
                 }
@@ -632,8 +688,16 @@ private fun Matches(found: List<Message>, index: Int, query: String, complete: B
     }
 }
 
-/** One line that starts shortly before the match. */
-fun snippet(m: Message, query: String): String {
+/** One line that starts shortly before the match. With [titled] it's one of a snippet, whose title is always there. */
+fun line(m: Message, query: String, titled: Boolean = false): AnnotatedString = buildAnnotatedString {
+    val s = if (titled) parseSnippet(m) else null
+    if (s == null) return@buildAnnotatedString append(line(m, query))
+    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(s.title.ifEmpty { "Snippet" }) }
+    append("  ")
+    append(line(m.copy(body = unmarked(s.text)), query))
+}
+
+private fun line(m: Message, query: String): String {
     val all = listOfNotNull(m.preview?.title, m.preview?.description, readable(m.body)) + m.files.map { it.name }
     val s = all.filter { it.isNotEmpty() }.joinToString(" ").replace(Regex("\\s+"), " ")
     val from = (matches(s, query).firstOrNull()?.first ?: 0) - 24
