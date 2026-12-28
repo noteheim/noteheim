@@ -80,7 +80,8 @@
       const named = (s: Share) => {
         const body = bodies.get(s.message_id);
         if (s.file_id || body === undefined) return names.get(s.file_id);
-        return s.list ? parseList(body)?.title || "a checklist" : parsePlace(body)?.live ? "a live location" : "a location";
+        const list = parseList(body);
+        return s.list ? list?.title || list?.rows[0]?.text || "a checklist" : parsePlace(body)?.live ? "a live location" : "a location";
       };
       links = shares.map((s) => ({ ...s, name: named(s) ?? "something that isn't on this device yet" }));
     }

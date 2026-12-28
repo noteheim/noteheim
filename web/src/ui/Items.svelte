@@ -136,7 +136,10 @@
     let to = dragged;
     while (to + 1 < all.length && e.clientY > all[to + 1].top + all[to + 1].height / 2) to++;
     while (to > 0 && e.clientY < all[to - 1].top + all[to - 1].height / 2) to--;
-    if (move(dragged, to)) dragged = to;
+    if (!move(dragged, to)) return;
+    dragged = to;
+    // A long list scrolls along.
+    void tick().then(() => lines.children[to]?.scrollIntoView({ block: "nearest" }));
   }
   const drop = () => dragged >= 0 && ((dragged = -1), changed());
 
@@ -177,7 +180,7 @@
 <style>
   .title { width: 100%; height: 44px; padding: 0 12px 0 14px; border: 0; outline: 0; background: none; font-size: 20px; font-weight: 650; }
   .items { --left: 46px; --right: 40px; position: relative; padding-bottom: 8px; line-height: 30px; }
-  .line { position: relative; min-height: 30px; }
+  .line { position: relative; min-height: 30px; scroll-margin-block: 60px; }
   /* Otherwise the lines of a long item look like several. */
   .line + .line::before { content: ""; position: absolute; inset: 0 14px auto var(--left); height: 1px; background: var(--line); }
   .line, textarea { padding: 0 var(--right) 0 var(--left); }
