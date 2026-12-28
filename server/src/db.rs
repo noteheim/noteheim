@@ -54,6 +54,9 @@ pub fn open(dir: &Path) -> Result<Connection> {
     if version < 6 {
         db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 6; COMMIT;", include_str!("v6.sql")))?;
     }
+    if version < 7 {
+        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 7; COMMIT;", include_str!("v7.sql")))?;
+    }
     Ok(db)
 }
 

@@ -515,6 +515,120 @@ fn a_public_link_works_until_it_is_revoked() {
 }
 
 #[test]
+fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
+    let mut server = Server::start();
+    let me = server.client("/api/setup", "me");
+    me.call("POST", "/api/users", json!({ "name": "eve", "auth": auth("password1") }));
+    let eve = server.client("/api/login", "eve");
+    let (id, other) = (me.send("list"), me.send("another list"));
+    let list = format!("/api/messages/{id}/list");
+    let link = |c: &Client, method: &str, kind: &str| c.call(method, &format!("{list}/{kind}"), if method == "PUT" { json!({ "data": "one", "seq": 1 }) } else { Value::Null });
+    let text = |v: &Value| v.as_str().unwrap().to_string();
+    // Signed out.
+    let guest = |method: &str, token: &str, body: Value| {
+        let req = ureq::request(method, &format!("{}/api/shares/{token}", me.base));
+        match if body.is_null() { req.call() } else { req.send_json(body) } {
+            Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_json::<Value>().unwrap_or(Value::Null)),
+            Err(e) => panic!("{e}"),
+        }
+    };
+
+    let none = json!({ "data": null, "version": null, "seq": null, "read": null, "write": null });
+    assert_eq!(me.call("GET", &list, Value::Null), (200, none.clone()));
+    assert_eq!((link(&eve, "PUT", "read").0, link(&me, "PUT", "admin").0, me.call("PUT", &list, json!({ "data": "x" })).0), (404, 404, 409));
+    let read = text(&link(&me, "PUT", "read").1["read"]);
+    let both = link(&me, "PUT", "write").1;
+    let write = text(&both["write"]);
+    assert_eq!((&both["read"], &both["version"], &both["seq"]), (&json!(read), &json!(1), &json!(1)));
+    assert_eq!(link(&me, "PUT", "write").1, both, "asking again returns the same");
+    let shares = me.call("GET", "/api/shares", Value::Null).1;
+    let mut kinds: Vec<_> = shares.as_array().unwrap().iter().map(|s| (text(&s["list"]), text(&s["token"]), text(&s["message_id"]))).collect();
+    kinds.sort();
+    assert_eq!(kinds, [("read".into(), read.clone(), id.clone()), ("write".into(), write.clone(), id.clone())]);
+
+    // Everything else of the account stays out of reach.
+    for (what, body) in [("GET", Value::Null), ("PUT", json!({ "data": "x", "version": 1 })), ("DELETE", Value::Null)] {
+        assert_eq!(eve.call(what, &list, body).0, if what == "DELETE" { 405 } else { 404 });
+    }
+    assert_eq!((link(&eve, "DELETE", "read").0, eve.call("GET", "/api/shares", Value::Null).1), (404, json!([])));
+    assert_eq!(ureq::put(&format!("{}{list}", me.base)).set("Authorization", &format!("Bearer {write}")).send_json(json!({ "data": "x", "version": 1 })).unwrap_err().into_response().unwrap().status(), 401);
+
+    // One can only look, and doesn't find out about the other one.
+    assert_eq!(guest("GET", &read, Value::Null), (200, json!({ "data": "one", "version": 1, "write": false })));
+    assert_eq!(guest("PUT", &read, json!({ "data": "forged", "version": 1 })).0, 403);
+    assert_eq!(guest("GET", &write, Value::Null), (200, json!({ "data": "one", "version": 1, "write": true })));
+    assert_eq!(guest("PUT", "x", json!({ "data": "forged", "version": 1 })).0, 404);
+
+    // The devices hear about a change, and so does whoever looks. The note itself is only changed by a device.
+    let cursor = me.list("")[0]["seq"].as_i64().unwrap();
+    let mut device = me.events(cursor).unwrap();
+    let mut on_eve = eve.events(0).unwrap();
+    assert_eq!(device.next().unwrap()["lists"], json!([{ "id": id, "version": 1, "seq": 1 }]));
+    assert!(on_eve.next().unwrap().get("lists").is_none());
+    let visit = |token: &str| {
+        let r = ureq::get(&format!("{}/api/shares/{token}/live", me.base)).call().unwrap();
+        BufReader::new(r.into_reader()).lines().map_while(Result::ok).filter_map(|l| l.strip_prefix("data: ").map(|d| serde_json::from_str::<Value>(d).unwrap()))
+    };
+    let (mut looks, mut writes) = (visit(&read), visit(&write));
+    assert_eq!((&looks.next().unwrap()["list"]["data"], &writes.next().unwrap()["list"]["write"]), (&json!("one"), &json!(true)));
+    assert_eq!(guest("PUT", &write, json!({ "data": "two", "version": 1 })), (200, json!({ "data": "two", "version": 2, "write": true })));
+    assert_eq!(looks.next().unwrap(), json!({ "list": { "data": "two", "version": 2, "write": false } }));
+    assert_eq!(writes.next().unwrap()["list"]["data"], "two");
+    let e = device.next().unwrap();
+    assert_eq!((&e["lists"], &e["messages"], &e["cursor"]), (&json!([{ "id": id, "version": 2, "seq": 0 }]), &json!([]), &json!(cursor)));
+    assert_eq!(me.list("").iter().map(|m| text(&m["data"])).collect::<Vec<_>>(), ["another list", "list"]);
+
+    // Whoever has seen an older version gets the current one instead, guests and devices.
+    assert_eq!(guest("PUT", &write, json!({ "data": "late", "version": 1 })), (409, json!({ "data": "two", "version": 2, "write": true })));
+    let (status, now) = me.call("PUT", &list, json!({ "data": "late", "version": 1, "seq": 9 }));
+    assert_eq!((status, &now["data"], &now["version"], &now["seq"]), (409, &json!("two"), &json!(2), &json!(0)));
+    let (status, now) = me.call("PUT", &list, json!({ "data": "three", "version": 2, "seq": 9 }));
+    assert_eq!((status, &now["data"], &now["version"], &now["seq"]), (200, &json!("three"), &json!(3), &json!(9)));
+    assert_eq!(looks.next().unwrap()["list"]["data"], "three");
+
+    // Too much, for one request and for a minute.
+    let long = |n: usize| json!({ "data": "x".repeat(n), "version": 0 });
+    assert_eq!((guest("PUT", &write, long(49153)).0, guest("PUT", &write, long(70000)).0, guest("PUT", &write, long(0)).0), (413, 413, 400));
+    assert_eq!((guest("PUT", &write, long(49152)).0, me.call("PUT", &list, long(49153)).0), (409, 413));
+    let refused = (0..130).filter(|_| guest("PUT", &write, json!({ "data": "again", "version": 0 })).0 == 429).count();
+    assert_eq!(refused, 130 - (120 - 3), "three were counted before");
+    assert_eq!(guest("GET", &write, Value::Null).1["data"], "three");
+
+    // Each one is revoked by itself, at once. The copy as it was comes back.
+    server.crash_and_restart();
+    let mut looks = BufReader::new(ureq::get(&format!("{}/api/shares/{read}/live", me.base)).call().unwrap().into_reader()).lines().map_while(Result::ok).filter(|l| l.starts_with("data"));
+    looks.next();
+    assert_eq!(guest("PUT", &write, json!({ "data": "four", "version": 3 })).0, 200);
+    assert!(looks.next().unwrap().contains("four"));
+    let last = link(&me, "DELETE", "write").1;
+    assert_eq!((&last["data"], &last["seq"]), (&json!("four"), &json!(0)));
+    assert_eq!((guest("GET", &write, Value::Null).0, guest("PUT", &write, json!({ "data": "five", "version": 4 })).0, guest("GET", &read, Value::Null).0), (404, 404, 200));
+    let again = text(&link(&me, "PUT", "write").1["write"]);
+    assert_ne!(again, write);
+    assert_eq!(guest("GET", &again, Value::Null).1["data"], "four", "a new link doesn't put an old copy there");
+    assert_eq!(link(&me, "DELETE", "read").0, 200);
+    assert_eq!((looks.next().unwrap().as_str(), looks.next()), ("data: {\"over\":true}", None));
+    assert_eq!((guest("GET", &read, Value::Null).0, guest("GET", &again, Value::Null).0), (404, 200));
+
+    // An older app revokes both at once. Deleting the note does it too, and leaves nothing behind.
+    link(&me, "PUT", "read");
+    assert_eq!(me.call("DELETE", &format!("/api/messages/{id}/share"), Value::Null).0, 204);
+    assert_eq!((me.call("GET", &list, Value::Null).1, guest("GET", &again, Value::Null).0), (none, 404));
+    let last = text(&link(&me, "PUT", "write").1["write"]);
+    assert_eq!(me.call("DELETE", &format!("/api/messages/{id}"), Value::Null).0, 204);
+    assert_eq!((guest("GET", &last, Value::Null).0, link(&me, "PUT", "read").0, me.call("GET", &list, Value::Null).0), (404, 404, 404));
+    assert_eq!(me.call("GET", "/api/shares", Value::Null).1, json!([]));
+    assert_eq!(me.list("")[0]["id"], json!(other));
+
+    // The database of version 0.2.0 gets the new table.
+    server.child.kill().unwrap();
+    server.child.wait().unwrap();
+    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch("DROP TABLE list_share; PRAGMA user_version = 6").unwrap();
+    server.child = Server::spawn(&server.dir, server.port, &server.env);
+    assert_eq!(me.call("PUT", &format!("/api/messages/{other}/list/read"), json!({ "data": "x", "seq": 2 })).0, 200);
+}
+
+#[test]
 fn live_locations_pass_through_and_are_never_stored() {
     let server = Server::start();
     let me = server.client("/api/setup", "me");
