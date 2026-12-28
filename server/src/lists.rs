@@ -209,9 +209,10 @@ pub fn follow(app: Arc<App>, token: String) -> Response {
 /// For the devices of an account: which of its notes have a copy, and whether it says the same as the note.
 // ponytail: reads all rows of the server, which are few and short without the copies. An index by account if that changes.
 pub fn of(db: &Connection, user: i64) -> Result<String> {
+    // CROSS makes SQLite start with the few links. Otherwise it goes through all notes of the user.
     Ok(db.prepare_cached(
         "SELECT coalesce(json_group_array(json_object('id', m.id, 'version', version, 'seq', l.seq)), '[]')
-         FROM list_share l JOIN message m ON n = message_n WHERE user_id = ?",
+         FROM list_share l CROSS JOIN message m ON n = message_n WHERE user_id = ?",
     )?
     .query_row([user], |r| r.get(0))?)
 }
