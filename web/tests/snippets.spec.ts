@@ -225,7 +225,8 @@ test("a snippet is written, read and changed @phone", async ({ server, browser }
   await hasText(a, "## Keys\n\n- [ ] landlord\n- [ ] neighbour\n- [ ] ");
   await a.keyboard.press("Enter");
   await a.keyboard.type("Some words");
-  await a.keyboard.press("ControlOrMeta+b");
+  // The editor takes an iPhone for a Mac, also when the test runs on Linux.
+  await a.keyboard.press(test.info().project.name === "iphone" ? "Meta+b" : "ControlOrMeta+b");
   await hasText(a, "## Keys\n\n- [ ] landlord\n- [ ] neighbour\nSome **words**");
   // It saves by itself.
   await expect(status(a)).toHaveText("Saved", { timeout: 10_000 });
@@ -337,6 +338,8 @@ test("two devices write at once, also offline", async ({ server, browser }) => {
   await hasText(b, "The first\n\nsecond\n\nthird");
   await b.keyboard.type(" one");
   await hasText(b, "The first\n\nsecond\n\nthird one");
+  // Otherwise both change the same line below, and both lines stay.
+  await expect(card(a).locator(".markdown")).toHaveText(/third one\s*$/, { timeout: 10_000 });
   await b.context().setOffline(true);
   await b.keyboard.type("!");
   await close(b);
@@ -346,7 +349,7 @@ test("two devices write at once, also offline", async ({ server, browser }) => {
   await close(a);
   await expect(a.getByTitle("Saved", { exact: true })).toBeVisible();
   await b.context().setOffline(false);
-  for (const p of [a, b]) await expect(card(p).locator(".markdown")).toHaveText(/The first\s*2nd\s*third one!/, { timeout: 15_000 });
+  for (const p of [a, b]) await expect(card(p).locator(".markdown")).toHaveText(/The first\s*2nd\s*third one!\s*$/, { timeout: 15_000 });
 });
 
 test("what was written before a crash comes back", async ({ server, browser }) => {
