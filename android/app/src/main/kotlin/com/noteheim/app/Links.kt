@@ -33,7 +33,10 @@ fun targetOf(x: Shareable) = if (x !is Message) Target.file else if (parsePlace(
 }
 
 /** One of all the links. */
-@Serializable data class Link(val token: String, val kind: Target, val message_id: String, val file_id: String? = null, val write: Boolean = false, val created_at: Long)
+@Serializable data class Link(val token: String, val kind: String, val message_id: String, val file_id: String? = null, val write: Boolean = false, val created_at: Long) {
+    /** Null when a newer app has made it. Then it can only be revoked here. */
+    val target get() = Target.entries.find { it.name == kind }
+}
 
 /**
  * What is encrypted in [Links.data] for a checklist or a snippet. [note] is what the note said when both were last the same, null if that
@@ -42,8 +45,11 @@ fun targetOf(x: Shareable) = if (x !is Message) Target.file else if (parsePlace(
 @OptIn(ExperimentalSerializationApi::class)
 @Serializable data class ListCopy(val body: String = "", @EncodeDefault(EncodeDefault.Mode.NEVER) val note: String? = null)
 
-/** A checklist or a snippet with a public link, as the server announces it. */
+/** A note with a copy behind a public link, as the server announces it. Version 0 means that the copy is gone. */
 @Serializable data class Linked(val id: String, val version: Long = 0, val seq: Long = 0)
+
+/** After the server has said what is new about some of them. */
+fun List<Linked>.with(news: List<Linked>) = filter { l -> news.none { it.id == l.id } } + news.filter { it.version > 0 }
 
 private fun path(target: String) = "/api/links/$target"
 
@@ -72,7 +78,7 @@ suspend fun createLink(x: Shareable, kind: LinkKind): Links {
 }
 
 /** Without losing what was changed with it. */
-suspend fun revokeLink(id: String, target: Target, kind: LinkKind): Links {
+suspend fun revokeLink(id: String, target: Target?, kind: LinkKind): Links {
     if (target == Target.note && kind == LinkKind.write) Lists.bring(id)
     val last = Repo.api.call<Links>("DELETE", "${path(id)}/$kind")
     if (target == Target.note && last.seq == 0L && last.data != null) Lists.take(id, last.data) // while it was being revoked

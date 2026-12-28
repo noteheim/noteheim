@@ -162,7 +162,7 @@ val NOBODY = Me(0, "")
     /** About a live location, passed on from other devices and from visitors of a public link. The server keeps nothing of it. */
     val watch: Watch? = null,
     val live: Position? = null,
-    /** All checklists and snippets with a public link, when something about them has changed. */
+    /** The notes with a copy behind a public link: at first all of them, then only what has changed. */
     val lists: List<Linked>? = null,
     /** Polls that have changed, with the votes that are new. */
     val polls: List<PollView>? = null,

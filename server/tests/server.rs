@@ -826,6 +826,7 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     assert_eq!(device.next().unwrap(), json!({ "lists": [{ "id": id, "version": 2, "seq": 0 }] }));
     // Somebody with another link of the account hears nothing.
     let another = text(&me.link("PUT", &other, "read", json!({ "kind": "note", "data": "x", "seq": 2 })).1["read"]);
+    assert_eq!(device.next().unwrap(), json!({ "lists": [{ "id": other, "version": 1, "seq": 2 }] }), "only what has changed");
     let mut on_another = visit(&me, &another);
     on_another.next();
     assert_eq!(me.list("").iter().map(|m| text(&m["data"])).collect::<Vec<_>>(), ["another list", "list"]);
@@ -868,7 +869,11 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     assert!(me.call("PATCH", &format!("/api/messages/{id}"), json!({ "data": "list", "unlink": true })).1["seq"].is_i64());
     assert_eq!((me.call("GET", &list, Value::Null).1, guest("GET", &again, Value::Null).0), (none, 404));
     let last = text(&link(&me, "PUT", "write").1["write"]);
+    let mut device = me.events(me.cursor()).unwrap();
+    assert_eq!(device.next().unwrap()["lists"].as_array().unwrap().len(), 2);
     assert_eq!(me.call("DELETE", &format!("/api/messages/{id}"), Value::Null).0, 204);
+    let gone = [device.next().unwrap(), device.next().unwrap()].into_iter().find(|m| m.get("lists").is_some());
+    assert_eq!(gone, Some(json!({ "lists": [{ "id": id, "version": 0, "seq": 0 }] })));
     assert_eq!((guest("GET", &last, Value::Null).0, link(&me, "PUT", "read").0, me.call("GET", &list, Value::Null).0), (404, 404, 404));
     let left = me.call("GET", "/api/links", Value::Null).1;
     assert_eq!((left.as_array().unwrap().len(), &left[0]["message_id"]), (1, &json!(other)));

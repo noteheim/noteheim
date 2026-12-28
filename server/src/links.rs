@@ -218,23 +218,29 @@ pub fn end(op: &Op, target: &str, write: Option<bool>) -> Result<()> {
     op.after(move |app, db| {
         ended.iter().for_each(|write| app.hub.over(user, &target, *write));
         if unlisted {
-            tell_lists(app, db, user);
+            tell_list(app, db, user, &target);
         }
     });
     Ok(())
 }
 
-/// For the devices of an account: which of its notes have a copy, and whether it says the same as the note.
+/// For a device that connects: which notes of its account have a copy, and whether it says the same as the note. After
+/// that it hears only about those that change.
 pub fn lists(db: &Connection, user: i64) -> Result<Value> {
     let mut q = db.prepare_cached("SELECT target, version, seq FROM shared WHERE user_id = ? AND kind = 'note'")?;
     let rows = q.query_map([user], |r| Ok(json!({ "id": r.get::<_, String>(0)?, "version": r.get::<_, i64>(1)?, "seq": r.get::<_, i64>(2)? })))?;
     Ok(rows.collect::<rusqlite::Result<_>>()?)
 }
 
-fn tell_lists(app: &App, db: &Connection, user: i64) {
+/// Version 0 means that there is no copy anymore.
+fn tell_list(app: &App, db: &Connection, user: i64, target: &str) {
     if app.hub.anybody(user, "") {
-        if let Ok(lists) = lists(db, user) {
-            app.hub.tell(user, "", &socket::text(&json!({ "lists": lists })));
+        let now = db
+            .prepare_cached("SELECT version, seq FROM shared WHERE user_id = ? AND target = ? AND kind = 'note'")
+            .and_then(|mut q| q.query_row(params![user, target], |r| Ok((r.get::<_, i64>(0)?, r.get::<_, i64>(1)?))).optional());
+        if let Ok(now) = now {
+            let (version, seq) = now.unwrap_or_default();
+            app.hub.tell(user, "", &socket::text(&json!({ "lists": [{ "id": target, "version": version, "seq": seq }] })));
         }
     }
 }
@@ -243,7 +249,7 @@ fn tell_lists(app: &App, db: &Connection, user: i64) {
 fn listed(op: &Op, target: &str) {
     let (user, target) = (op.user.id, target.to_string());
     op.after(move |app, db| {
-        tell_lists(app, db, user);
+        tell_list(app, db, user, &target);
         if !app.hub.anybody(user, &target) {
             return;
         }

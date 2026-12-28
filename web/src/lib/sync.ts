@@ -88,7 +88,7 @@ interface Update extends Signals {
   me?: Me;
   /** Some browser of the account wants to be woken up for reminders. */
   push?: boolean;
-  /** All checklists and snippets with a public link, when something about them has changed. */
+  /** The notes with a copy behind a public link: at first all of them, then only what has changed. Version 0 means that the copy is gone. */
   lists?: typeof store.lists;
   polls?: PollChange[];
   /** Only from the cloud, like the next one: something will soon be too much. */
@@ -179,7 +179,8 @@ async function connect(signal: AbortSignal, ready: () => void) {
 
 function got(u: Update) {
   if (u.push !== undefined) localStorage.setItem("wakes", u.push ? "1" : "");
-  if (u.lists) store.lists = u.lists;
+  // Only the first message of a connection has both.
+  if (u.lists) store.lists = u.me ? u.lists : [...store.lists.filter((l) => !u.lists!.some((n) => n.id === l.id)), ...u.lists.filter((l) => l.version)];
   if (u.messages) receive(u.messages, u.cursor!, u.reset);
   if (u.messages || u.lists) void listed();
   if (u.watch || u.live) heard(u);

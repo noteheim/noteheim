@@ -22,7 +22,8 @@ addEventListener("fetch", (e) => {
   const { request } = e;
   const url = new URL(request.url);
   const at = (prefix) => url.pathname.startsWith(prefix);
-  if (url.origin !== location.origin || at("/api/")) return;
+  // A public link needs the server anyway, and its page has to be as new as what the server says about it.
+  if (url.origin !== location.origin || at("/api/") || at("/s/")) return;
   if (request.method === "POST" && url.pathname === "/share") return e.respondWith(receiveShare(request));
   if (request.method !== "GET") return;
   // Players and new tabs can't decrypt by themselves. The app can, and asks with fetch().
