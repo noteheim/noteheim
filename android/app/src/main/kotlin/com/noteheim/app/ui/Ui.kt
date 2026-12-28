@@ -45,7 +45,13 @@ class Ui : ViewModel() {
     var list by mutableStateOf<ListEditor?>(null)
         private set
 
-    /** The file, location or checklist whose public link is open. */
+    /** The new poll that is being written. */
+    var poll by mutableStateOf<PollEditor?>(null)
+
+    /** The id of the poll whose options can be deleted. */
+    var pruning by mutableStateOf("")
+
+    /** The file, location, checklist or poll whose public link is open. */
     var sharing by mutableStateOf<Shareable?>(null)
     var settings by mutableStateOf(false)
 
@@ -97,6 +103,7 @@ class Ui : ViewModel() {
 
     fun clear() {
         list = null
+        poll = null
         edit(null)
         text.setTextAndPlaceCursorAtEnd("")
         staged.toList().forEach(::unstage)

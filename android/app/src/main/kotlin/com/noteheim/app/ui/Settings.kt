@@ -97,6 +97,7 @@ import com.noteheim.app.getPlans
 import com.noteheim.app.listShares
 import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
+import com.noteheim.app.parsePoll
 import com.noteheim.app.manage
 import com.noteheim.app.revokeShare
 import com.noteheim.app.setFull
@@ -159,7 +160,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
         if (page == Page.Links) links = listShares().map { s ->
             val name = if (s.file_id.isNotEmpty()) Repo.file(s.message_id, s.file_id)?.name else Repo.find(s.message_id)?.let {
-                if (s.list != null) parseList(it)?.run { title.ifEmpty { rows.first().text } } ?: "a checklist" else if (parsePlace(it.body)?.live != null) "a live location" else "a location"
+                if (s.poll != null) parsePoll(it)?.question ?: "a poll" else if (s.list != null) parseList(it)?.run { title.ifEmpty { rows.first().text } } ?: "a checklist" else if (parsePlace(it.body)?.live != null) "a live location" else "a location"
             }
             s to (name ?: "something that isn't on this phone yet")
         }
@@ -341,13 +342,13 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                     }
 
                     Page.Links -> Section {
-                        Quiet("Anyone with one of these links can open its file, location or checklist without signing in. To make one, hold a note and choose \"Public link\".")
+                        Quiet("Anyone with one of these links can open its file, location, checklist or poll without signing in. To make one, hold a note and choose \"Public link\".")
                         Problem()
                         val all = links
                         if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)
                         for ((share, name) in all.orEmpty()) {
-                            Entry(if (share.file_id.isEmpty()) name.replaceFirstChar(Char::uppercase) else name, "${share.list?.let { if (it == LinkKind.write) "Can change it. " else "Read-only. " }.orEmpty()}Created ${seen(share.created_at)}", "Revoke", busy) {
-                                ask = Question("Revoke the link to $name? It stops working for everyone who has it.", "Revoke") {
+                            Entry(if (share.file_id.isEmpty()) name.replaceFirstChar(Char::uppercase) else name, "${if (share.list == LinkKind.write) "Can change it. " else if (share.poll == LinkKind.write) "Can vote. " else if (share.list != null || share.poll != null) "Read-only. " else ""}Created ${seen(share.created_at)}", "Revoke", busy) {
+                                ask = Question("Revoke the link to ${name.removeSuffix("?")}? It stops working for everyone who has it.", "Revoke") {
                                     run {
                                         if (share.list != null) Lists.revoke(share.message_id, share.list) else revokeShare(share)
                                         load()
@@ -522,16 +523,16 @@ private fun MapSwitch() {
 }
 
 @Composable
-private fun Toggle(title: String, detail: String, on: Boolean, change: (Boolean) -> Unit) {
+fun Toggle(title: String, detail: String?, on: Boolean, enabled: Boolean = true, change: (Boolean) -> Unit) {
     val c = LocalPalette.current
     HorizontalDivider(color = c.staff)
-    Row(Modifier.fillMaxWidth().toggleable(on, role = Role.Switch, onValueChange = change).heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
+    Row(Modifier.fillMaxWidth().toggleable(on, enabled, Role.Switch, onValueChange = change).heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
-            Text(title, color = c.ink)
-            Text(detail, color = c.quiet, fontSize = 13.sp)
+            Text(title, color = if (enabled) c.ink else c.quiet)
+            if (detail != null) Text(detail, color = c.quiet, fontSize = 13.sp)
         }
         // The whole row is what gets pressed.
-        Switch(on, null, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Marigold))
+        Switch(on, null, enabled = enabled, colors = SwitchDefaults.colors(checkedThumbColor = Color.White, checkedTrackColor = Marigold))
     }
 }
 

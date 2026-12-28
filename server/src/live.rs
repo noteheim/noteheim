@@ -5,11 +5,11 @@ use crate::{
     auth::{random_hex, User},
     db::now,
     files::{check_id, MAX_SHARE},
-    lists, App, Error, Result,
+    lists, polls, App, Error, Result,
 };
 use axum::{
     body::Body,
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::{header, StatusCode},
     response::{IntoResponse, Response},
     Json,
@@ -115,6 +115,12 @@ pub async fn unshare(State(app): State<Arc<App>>, user: User, Path(id): Path<Str
         )?;
         // For apps that don't know links to checklists. They show them all as links to notes.
         db.execute("DELETE FROM list_share WHERE message_n = (SELECT n FROM message WHERE id = ? AND user_id = ?)", params![id, user.id])?;
+        // The same for polls. The votes stay.
+        db.execute(
+            "UPDATE poll SET read_token = NULL, read_at = NULL, write_token = NULL, write_at = NULL
+             WHERE message_n = (SELECT n FROM message WHERE id = ? AND user_id = ?)",
+            params![id, user.id],
+        )?;
         Ok(())
     })
     .await?;
@@ -137,8 +143,11 @@ async fn behind(app: &Arc<App>, token: &str) -> Result<Option<(i64, String)>> {
     .await
 }
 
-/// Public. The changes of a checklist, or positions as they come. An open one means that somebody looks.
-pub async fn follow(State(app): State<Arc<App>>, Path(token): Path<String>) -> Result<Response> {
+/// Public. The changes of a checklist or a poll, or positions as they come. An open one means that somebody looks.
+pub async fn follow(State(app): State<Arc<App>>, Path(token): Path<String>, Query(visitor): Query<polls::Visitor>) -> Result<Response> {
+    if let Some(poll) = polls::follow(&app, &token, visitor).await? {
+        return Ok(poll);
+    }
     let link = token.clone();
     if app.run(move |db| lists::behind(db, &link)).await?.is_some() {
         return Ok(lists::follow(app, token));

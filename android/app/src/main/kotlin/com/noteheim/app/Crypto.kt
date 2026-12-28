@@ -2,6 +2,7 @@ package com.noteheim.app
 
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.json.JsonElement
 import okhttp3.Interceptor
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Protocol
@@ -103,6 +104,11 @@ class Notes(key: String) {
     fun sealCopy(c: ListCopy) = seal(key, json.encodeToString(c).toByteArray(), "list")
     fun openCopy(data: String): ListCopy? =
         unseal(key, data, "list")?.let { runCatching { json.decodeFromString<ListCopy>(it.decodeToString()) }.getOrNull() }
+
+    /** One vote, name or option of a poll. [about] says which. */
+    fun sealPart(about: String, content: JsonElement) = seal(key, "$content".toByteArray(), about)
+    fun openPart(about: String, data: String?): JsonElement? =
+        data?.let { unseal(key, it, about) }?.let { runCatching { json.parseToJsonElement(it.decodeToString()) }.getOrNull() }
 
     /** Null for anything that isn't newer, so a server can't show an old place again. */
     fun openPosition(data: String, before: Place?): Place? =

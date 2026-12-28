@@ -8,7 +8,11 @@ class Ui {
   viewing = $state.raw<FileInfo | null>(null);
   /** The checklist that is being edited. Without an id it's a new one, and `add` starts a new item in it. */
   list = $state.raw<{ id?: string; add?: boolean } | null>(null);
-  /** The file, location or checklist whose public link is open. */
+  /** The question for a new poll is open. */
+  poll = $state(false);
+  /** The id of the poll whose options can be deleted. */
+  pruning = $state("");
+  /** The file, location, checklist or poll whose public link is open. */
   sharing = $state.raw<FileInfo | Message | null>(null);
   /** The table of plans is open, "links" when somebody wanted a public link, "live" a long live location, "lists" a link to change a checklist. */
   plans = $state.raw<"" | "links" | "live" | "lists" | null>(null);

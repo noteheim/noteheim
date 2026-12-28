@@ -10,6 +10,8 @@
   import { canPush, setPush } from "../lib/reminders";
   import { revokeLink } from "../lib/linked";
   import { parseList } from "../lib/list";
+  import { unlinkPoll } from "../lib/ownpoll";
+  import { parsePoll } from "../lib/poll";
   import { listShares, revokeShare, type Share } from "../lib/share";
   import { addLanguage, languages, removeLanguage, sizeOf, speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
@@ -81,6 +83,7 @@
         const body = bodies.get(s.message_id);
         if (s.file_id || body === undefined) return names.get(s.file_id);
         const list = parseList(body);
+        if (s.poll) return parsePoll(body)?.question ?? "a poll";
         return s.list ? list?.title || list?.rows[0]?.text || "a checklist" : parsePlace(body)?.live ? "a live location" : "a location";
       };
       links = shares.map((s) => ({ ...s, name: named(s) ?? "something that isn't on this device yet" }));
@@ -135,8 +138,8 @@
     await run(async () => (await api("DELETE", `/api/sessions/${s.id}`), await load()));
   }
   async function revoke(s: Share & { name: string }) {
-    if (!(await ui.ask(`Revoke the link to ${s.name}? It stops working for everyone who has it.`, "Revoke"))) return;
-    await run(async () => (await (s.list ? revokeLink(s.message_id, s.list) : revokeShare(s)), await load()));
+    if (!(await ui.ask(`Revoke the link to ${s.name.replace(/\?$/, "")}? It stops working for everyone who has it.`, "Revoke"))) return;
+    await run(async () => (await (s.poll ? unlinkPoll(s.message_id, s.poll) : s.list ? revokeLink(s.message_id, s.list) : revokeShare(s)), await load()));
   }
   async function removeUser(u: User) {
     if (!(await ui.ask(`Remove ${u.name} and delete all their notes and files?`, "Remove"))) return;
@@ -283,12 +286,12 @@
       </section>
     {:else if page === "links"}
       <section>
-        <p>Anyone with one of these links can open its file, location or checklist without signing in. To make one, choose "Public link" in the menu of a note.</p>
+        <p>Anyone with one of these links can open its file, location, checklist or poll without signing in. To make one, choose "Public link" in the menu of a note.</p>
         {@render problem()}
         {#if links}
           <ul>
             {#each links as s (s.token)}
-              <li><span class="shared">{s.name}<small>{s.list === "write" ? "Can change it. " : s.list ? "Read-only. " : ""}Created {ago(s.created_at)}</small></span>
+              <li><span class="shared">{s.name}<small>{s.list === "write" ? "Can change it. " : s.poll === "write" ? "Can vote. " : s.list || s.poll ? "Read-only. " : ""}Created {ago(s.created_at)}</small></span>
                 <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
             {:else}
               <li>There are no public links.</li>
@@ -444,11 +447,6 @@
   nav { margin: 8px -20px 0; }
   .row { width: 100%; min-height: 60px; padding: 8px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border-top: 1px solid var(--line); }
   .row :global(svg) { flex: none; color: var(--quiet); }
-  .switch { flex: none; width: 40px; height: 24px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--quiet) 45%, transparent); transition: background 0.15s; }
-  .switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); transition: translate 0.15s; }
-  [aria-checked="true"] .switch { background: var(--marigold); }
-  [aria-checked="true"] .switch::before { translate: 16px 0; }
-  .row:disabled .switch { opacity: 0.5; }
   .row:active:enabled { background: var(--field); }
   .row:focus-visible { outline-offset: -2px; }
   select { font: inherit; color: inherit; }

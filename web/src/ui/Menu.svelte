@@ -1,9 +1,10 @@
 <script lang="ts">
   import { isVideo, isVisual } from "../lib/media";
   import { canOpen, copy, copyImage, open, save } from "../lib/platform";
-  import { coordinates, isLive, mapsLink } from "../lib/geo";
+  import { coordinates, isLive, mapsLink, readable } from "../lib/geo";
   import { current, stopLive } from "../lib/live.svelte";
   import { formatList, parseList, tidy, type Row } from "../lib/list";
+  import { parsePoll } from "../lib/poll";
   import { speech, startTranscript, stopTranscript } from "../lib/speech.svelte";
   import type { Shareable } from "../lib/share";
   import { store } from "../lib/store.svelte";
@@ -23,12 +24,13 @@
     const list: Item[] = [];
     const place = current(m);
     const checks = m.files.length ? null : parseList(m.body);
+    const poll = !m.files.length && !!parsePoll(m.body);
     const say = async (s: string) => (await copy(s), ui.say("Copied"));
     const share = (x: Shareable) => list.push(["link", "Public link", () => (store.me?.plan === "free" ? (ui.plans = "links") : (ui.sharing = x))]);
     if (place) {
       if (isLive(place)) list.push(["stop", "Stop sharing", () => stopLive(m.id, m.body)]);
       list.push(["copy", "Copy coordinates", () => say(coordinates(place))], ["pin", "Copy maps link", () => say(mapsLink(place))]);
-    } else if (m.body) list.push(["copy", link === m.body ? "Copy link" : "Copy text", () => say(m.body)]);
+    } else if (m.body) list.push(["copy", link === m.body ? "Copy link" : "Copy text", () => say(poll ? readable(m.body) : m.body)]);
     if (link && link !== m.body) list.push(["copy", "Copy link", () => say(link)]);
     const there = sent && target && !store.removed.has(target.id);
     if (there) {
@@ -46,9 +48,11 @@
     if (sent && m.files.length > 1) list.push(["download", `Save all ${m.files.length} files`, async () => {
       for (const f of m.files) (await save(f), await new Promise((r) => setTimeout(r, 300))); // browsers drop downloads started together
     }]);
-    // One of its links is free in the cloud. Not `sent`, or the menu would change under the pointer after a tick.
-    if (m.seq && checks && !store.local) list.push(["link", "Public link", () => (ui.sharing = m)]);
-    if (checks) {
+    // One of its links is free in the cloud, and both of a poll. Not `sent`, or the menu would change under the pointer after a tick.
+    if (m.seq && (checks || poll) && !store.local) list.push(["link", "Public link", () => (ui.sharing = m)]);
+    if (poll) {
+      if (m.seq && !store.local) list.push(["close", "Delete options", () => (ui.pruning = m.id)]);
+    } else if (checks) {
       const change = (rows: Row[]) => editList(m.id, m.body, formatList(tidy({ ...checks, rows })));
       list.push(["edit", "Edit", () => ui.openList({ id: m.id })]);
       if (checks.rows.some((r) => r.done)) list.push(

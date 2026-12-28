@@ -4,6 +4,8 @@
   import { isLive } from "../lib/geo";
   import { current, isHere, look, stopLive, whileSeen } from "../lib/live.svelte";
   import { formatList, parseList } from "../lib/list";
+  import { ownPoll } from "../lib/ownpoll";
+  import { parsePoll } from "../lib/poll";
   import { speech } from "../lib/speech.svelte";
   import { store } from "../lib/store.svelte";
   import { addWaveform, editList, retry } from "../lib/sync";
@@ -16,6 +18,7 @@
   import Icon from "./Icon.svelte";
   import Picture from "./Picture.svelte";
   import Place from "./Place.svelte";
+  import Poll from "./Poll.svelte";
   import Rich from "./Rich.svelte";
 
   /** `search` is set on the match that the search is showing. */
@@ -30,6 +33,18 @@
   const working = $derived(speech.working[m.id]);
   const shown = $derived(folded ? `${m.body.slice(0, FOLD).replace(/\s+\S*$/, "")}… ` : m.body);
   const list = $derived(m.files.length ? null : parseList(m.body));
+  const asked = $derived(m.files.length ? null : parsePoll(m.body));
+  const poll = $derived(asked && ownPoll(m.id, asked));
+  let onScreen = $state(false);
+  function notice(el: Element) {
+    const screen = new IntersectionObserver((e) => (onScreen = e.at(-1)!.isIntersecting));
+    screen.observe(el);
+    return () => screen.disconnect();
+  }
+  $effect(() => {
+    void store.connection;
+    if (poll && onScreen && !store.pending(m.id)) poll.seen();
+  });
   const check = (i: number) => editList(m.id, m.body, formatList({ ...list!, rows: list!.rows.with(i, { ...list!.rows[i], done: !list!.rows[i].done }) }));
   const link = $derived(m.preview?.title ? onlyLink(m.body) : null);
   const big = $derived(!m.files.length && isBigEmoji(m.body));
@@ -121,7 +136,7 @@
   <button class="more" aria-label="Message options" onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); menu({ clientX: r.left, clientY: r.bottom, target: e.currentTarget }); }}>
     <Icon name="more" size={20} />
   </button>
-  <div class={["bubble", { big, place, list, media: visuals.length, many: visuals.length > 1, bare: visuals.length && !m.body && !others.length }]}>
+  <div class={["bubble", { big, place, list, asked, media: visuals.length, many: visuals.length > 1, bare: visuals.length && !m.body && !others.length }]}>
     {#if visuals.length}
       <div class={["album", { single: visuals.length === 1 }]}>
         {#each visuals as f, i (f.id)}
@@ -148,7 +163,9 @@
       {/if}
     {/each}
     {#if place}<div class="card" {@attach looking && watch}><Place {place} waiting={looking} stop={() => stopLive(m.id, m.body)} /></div>{/if}
-    {#if list}
+    {#if poll}
+      <div {@attach notice}><Poll {poll} owner votes={!store.local} {search} pruning={ui.pruning === m.id} end={stamp} /></div>
+    {:else if list}
       <Checks {list} {search} limit={search ? Infinity : 10} tick={check} more={() => ui.openList({ id: m.id })} />
       <div class="last"><button class="add" onclick={() => ui.openList({ id: m.id, add: true })}><Icon name="plus" size={18} />Add item</button>{@render stamp()}</div>
     {:else if !ending}<div class="text">
@@ -183,6 +200,7 @@
   .place { width: min(320px, 86%); overflow: hidden; }
   .card :global(.map) { margin: -7px -11px 8px; }
   .list { min-width: min(260px, 86%); }
+  .asked { width: min(360px, 86%); }
   .last { display: flex; align-items: flex-end; justify-content: space-between; }
   .add { display: flex; align-items: center; gap: 11px; min-height: 32px; color: var(--quiet-on-note); }
   .add:hover { color: var(--ink); }

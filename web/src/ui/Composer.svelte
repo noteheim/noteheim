@@ -4,13 +4,14 @@
   import { isTouch, nativeClipboardImage, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
   import { parsePlace } from "../lib/geo";
   import { parseList } from "../lib/list";
+  import { parsePoll } from "../lib/poll";
   import { store } from "../lib/store.svelte";
   import { wrote } from "../lib/speech.svelte";
   import { edit, send } from "../lib/sync";
   import { ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
   import Memo from "./Memo.svelte";
-  import Popup from "./Popup.svelte";
+  import Popup, { type Item } from "./Popup.svelte";
 
   let text = $state(localStorage.getItem("draft") ?? "");
   let staged = $state.raw<{ p: Prepared; url: string }[]>([]);
@@ -107,7 +108,7 @@
       e.stopPropagation();
       ui.editing = null;
     } else if (e.key === "ArrowUp" && !text && !staged.length) {
-      const last = store.visible.findLast((m) => m.body && !parsePlace(m.body));
+      const last = store.visible.findLast((m) => m.body && !parsePlace(m.body) && !parsePoll(m.body));
       if (!last) return;
       e.preventDefault();
       if (!last.files.length && parseList(last.body)) ui.openList({ id: last.id, add: true });
@@ -212,7 +213,7 @@
     {/if}
     <div class={["row", { recording }]}>
       <button class={["icon-button", "add", { adding }]} aria-label="Add" aria-haspopup="menu" aria-expanded={!!adding} onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); adding = { x: r.left, y: r.top - 6 }; }}><Icon name="plus" /></button>
-      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ["pin", "Location", () => (ui.locating = true)]]} />{/if}
+      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ...(store.local ? [] : [["poll", "Poll", () => (ui.poll = true)] as Item]), ["pin", "Location", () => (ui.locating = true)]]} />{/if}
       <input bind:this={chooser} type="file" multiple hidden onchange={() => (add([...chooser.files!]), (chooser.value = ""))} />
       <textarea bind:this={input} bind:value={text} rows="1" placeholder={staged.length ? "Add a caption" : "Write a note"} aria-label="Note" enterkeyhint={isTouch ? "enter" : "send"} {onkeydown} onbeforeinput={(e) => recording && e.preventDefault()}></textarea>
       {#if !isTouch}

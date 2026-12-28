@@ -45,9 +45,9 @@ fun mapsLink(p: Place) = "https://www.google.com/maps/search/?api=1&query=${digi
 /** For the maps app on this phone, whichever it is. */
 fun geoLink(p: Place) = "${digits(p.lat)},${digits(p.lon)}".let { "geo:$it?q=$it" }
 
-/** What a note says where there is no map and no checkbox: in the search, in reminders and when several are copied. */
+/** What a note says where there is no map, no checkbox and no poll: in the search, in reminders and when several are copied. */
 fun readable(body: String): String =
-    parsePlace(body)?.let { "${if (it.live != null) "Live location" else "Location"} ${coordinates(it)}" } ?: parseList(body)?.let(::plain) ?: body
+    parsePlace(body)?.let { "${if (it.live != null) "Live location" else "Location"} ${coordinates(it)}" } ?: parsePoll(body)?.let { body.substringBeforeLast('\n') } ?: parseList(body)?.let(::plain) ?: body
 
 /** In metres. Good enough for the distances somebody moves in half a minute. */
 fun distance(a: Place, b: Place): Double {

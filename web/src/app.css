@@ -33,8 +33,14 @@ input, textarea { caret-color: var(--link); }
 .secondary { background: var(--field); min-height: 40px; padding: 0 14px; border-radius: 10px; }
 .danger { color: var(--danger); }
 .tick { appearance: none; flex: none; width: 20px; height: 20px; margin: 0; border: 2px solid var(--quiet-on-note); border-radius: 6px; background: none; cursor: pointer; transition: background-color 0.12s, border-color 0.12s; }
+.tick[type="radio"] { border-radius: 50%; }
 .tick:checked { border-color: var(--marigold); background: var(--marigold) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16' fill='none' stroke='%231c2326' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='m3 8.500 3.300 3.300L13 4.800'/%3E%3C/svg%3E") center / 16px; }
 .tick:disabled { cursor: default; }
+.switch { flex: none; width: 40px; height: 24px; padding: 3px; border-radius: 12px; background: color-mix(in srgb, var(--quiet) 45%, transparent); transition: background 0.15s; }
+.switch::before { content: ""; display: block; width: 18px; height: 18px; border-radius: 50%; background: #fff; box-shadow: 0 1px 2px rgb(0 0 0 / 0.3); transition: translate 0.15s; }
+[aria-checked="true"] .switch { background: var(--marigold); }
+[aria-checked="true"] .switch::before { translate: 16px 0; }
+button:disabled .switch { opacity: 0.5; }
 .icon-button, .primary, .secondary { transition: background-color 0.12s, opacity 0.12s, scale 0.12s; }
 /* The desktop apps on macOS and Linux have their own way of showing it, see shell.css. */
 :root:not(.macos, .linux) :is(.icon-button, .primary, .secondary):active:not(:disabled) { scale: 0.95; }

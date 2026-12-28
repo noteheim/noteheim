@@ -14,6 +14,7 @@
   import Composer from "./Composer.svelte";
   import Icon from "./Icon.svelte";
   import List from "./List.svelte";
+  import NewPoll from "./NewPoll.svelte";
   import Menu from "./Menu.svelte";
   import WindowControls from "./WindowControls.svelte";
   import Remind from "./Remind.svelte";
@@ -422,6 +423,7 @@
 {#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}
 {#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share of={ui.sharing} />{/await}{/if}
 {#if ui.locating}{#await import("./Locate.svelte") then { default: Locate }}<Locate />{/await}{/if}
+{#if ui.poll}<NewPoll />{/if}
 {#key ui.list}{#if ui.list}<List {...ui.list} />{/if}{/key}
 {#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}
 {#if ui.full}{#await import("./Full.svelte") then { default: Full }}<Full />{/await}{/if}

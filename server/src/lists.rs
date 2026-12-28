@@ -144,7 +144,7 @@ pub fn behind(db: &Connection, token: &str) -> Result<Option<(i64, Value)>> {
 }
 
 /// Public. Changes the copy and nothing else, and only with the link that may.
-pub async fn change(State(app): State<Arc<App>>, Path(token): Path<String>, Json(c): Json<Copy>) -> Result<Response> {
+pub async fn change(app: Arc<App>, token: String, c: Copy) -> Result<Response> {
     check(&c.data)?;
     let a = app.clone();
     let (changed, now) = app

@@ -120,6 +120,7 @@ import com.noteheim.app.mapsLink
 import com.noteheim.app.openFile
 import com.noteheim.app.overlay
 import com.noteheim.app.parseList
+import com.noteheim.app.parsePoll
 import com.noteheim.app.readable
 import com.noteheim.app.tidy
 import java.io.IOException
@@ -319,7 +320,7 @@ fun Main(ui: Ui) {
         rest
     }
 
-    Column(Modifier.fillMaxSize().background(c.bar).windowInsetsPadding(WindowInsets.safeDrawing).then(receive).then(if (ui.list == null) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = Alignment.CenterHorizontally) {
+    Column(Modifier.fillMaxSize().background(c.bar).windowInsetsPadding(WindowInsets.safeDrawing).then(receive).then(if (ui.list == null && ui.poll == null) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(Modifier.widthIn(max = 760.dp).fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
             if (ui.selected.isNotEmpty()) {
                 IconButton({ ui.selected = emptySet() }) { Icon(Icons.close.value, "Cancel selection") }
@@ -395,6 +396,12 @@ fun Main(ui: Ui) {
         }
         ListScreen(editor, ui::closeList)
     }
+    AnimatedContent(ui.poll, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "poll") { editor ->
+        if (editor != null) PollScreen(editor, { ui.poll = null }) {
+            ui.sharing = it
+            scope.launch { list.scrollToItem(0) }
+        }
+    }
     AnimatedContent(ui.viewing, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "viewer") { first ->
         if (first == null) return@AnimatedContent
         val waiting = outbox.mapTo(HashSet()) { it.id }
@@ -442,6 +449,8 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
                     saveFile = { save(context, it) },
                     plans = { ui.plans = "" },
                     list = { add -> ui.openList(m, add) },
+                    pruning = ui.pruning == m.id,
+                    pruned = { ui.pruning = "" },
                 )
                 CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "") {
                     Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id || m.id == ui.list?.id, actions)
@@ -467,13 +476,14 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
         val place = if (m.files.isEmpty()) Live.current(m) else null
         val live = isLive(place)
         val list = parseList(m)
+        val poll = parsePoll(m) != null
         val share = { x: Shareable -> choose { if (Repo.me.value?.plan == "free") ui.plans = "links" else ui.sharing = x } }
         if (place != null) {
             if (live) Item(Icons.stop, "Stop sharing", choose { Live.stop(m.id) })
             Item(Icons.copy, "Copy coordinates", choose { copy(context, coordinates(place)) })
             Item(Icons.pin, "Copy maps link", choose { copy(context, mapsLink(place)) })
             if (sent && (place.live == null || live) && !Repo.local) Item(Icons.link, "Public link", share(m))
-        } else if (m.body.isNotEmpty()) Item(Icons.copy, if (link == m.body) "Copy link" else "Copy text", choose { copy(context, m.body) })
+        } else if (m.body.isNotEmpty()) Item(Icons.copy, if (link == m.body) "Copy link" else "Copy text", choose { copy(context, if (poll) readable(m.body) else m.body) })
         if (link != null && link != m.body) Item(Icons.copy, "Copy link", choose { copy(context, link) })
         if (sent && target != null && target.id !in Repo.removed.value) {
             Item(Icons.file, "Open", choose { open(target) })
@@ -490,9 +500,11 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
             if (!Repo.local) Item(Icons.link, "Public link", share(target))
         }
         if (sent && m.files.size > 1) Item(Icons.download, "Save all ${m.files.size} files", choose { m.files.forEach { save(context, it) } })
-        // One of its links is free in the cloud. Not `sent`, or the menu would change under the finger after a tick.
-        if (list != null && m.seq > 0 && !Repo.local) Item(Icons.link, "Public link", choose { ui.sharing = m })
-        if (list != null) {
+        // One of its links is free in the cloud, and both of a poll. Not `sent`, or the menu would change under the finger after a tick.
+        if ((list != null || poll) && m.seq > 0 && !Repo.local) Item(Icons.link, "Public link", choose { ui.sharing = m })
+        if (poll) {
+            if (m.seq > 0 && !Repo.local) Item(Icons.close, "Delete options", choose { ui.pruning = m.id })
+        } else if (list != null) {
             fun change(rows: List<Entry>) = Repo.editList(m.id, m.body, formatList(tidy(list.copy(rows = rows))))
             Item(Icons.edit, "Edit", choose { ui.openList(m) })
             if (list.rows.any { it.done == true }) {
@@ -508,20 +520,24 @@ private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (File
 
 private fun planned(m: Message) = m.remind_at?.takeIf { it > System.currentTimeMillis() }
 
-/** Asks for the day, then for the time. */
 private fun remind(context: Context, m: Message) {
-    val c = Calendar.getInstance()
-    planned(m)?.let { c.timeInMillis = it } ?: c.run {
+    val now = Calendar.getInstance().apply {
         add(Calendar.MINUTE, 90) // the next full hour that is at least half an hour away
         set(Calendar.MINUTE, 0)
     }
+    pickTime(context, planned(m) ?: now.timeInMillis, if (planned(m) == null) null else { -> Repo.remind(m.id, null) }) { Repo.remind(m.id, it) }
+}
+
+/** Asks for the day, then for the time. */
+fun pickTime(context: Context, at: Long, remove: (() -> Unit)? = null, done: (Long) -> Unit) {
+    val c = Calendar.getInstance().apply { timeInMillis = at }
     c.set(Calendar.SECOND, 0)
     c.set(Calendar.MILLISECOND, 0)
     val time = {
         TimePickerDialog(context, { _, hour, minute ->
             c.set(Calendar.HOUR_OF_DAY, hour)
             c.set(Calendar.MINUTE, minute)
-            if (c.timeInMillis > System.currentTimeMillis()) Repo.remind(m.id, c.timeInMillis) else say(context, "That time has already passed")
+            if (c.timeInMillis > System.currentTimeMillis()) done(c.timeInMillis) else say(context, "That time has already passed")
         }, c.get(Calendar.HOUR_OF_DAY), c.get(Calendar.MINUTE), DateFormat.is24HourFormat(context)).show()
     }
     DatePickerDialog(context, { _, year, month, day ->
@@ -529,7 +545,7 @@ private fun remind(context: Context, m: Message) {
         time()
     }, c.get(Calendar.YEAR), c.get(Calendar.MONTH), c.get(Calendar.DAY_OF_MONTH)).apply {
         datePicker.minDate = System.currentTimeMillis()
-        if (planned(m) != null) setButton(DatePickerDialog.BUTTON_NEUTRAL, "Remove") { _, _ -> Repo.remind(m.id, null) }
+        if (remove != null) setButton(DatePickerDialog.BUTTON_NEUTRAL, "Remove") { _, _ -> remove() }
     }.show()
 }
 

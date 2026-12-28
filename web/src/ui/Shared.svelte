@@ -6,6 +6,7 @@
   import { Notes } from "../lib/crypto";
   import type { Guest } from "../lib/guest.svelte";
   import { lines, parseList } from "../lib/list";
+  import type { VisitedPoll } from "../lib/polls.svelte";
   import { followShare, openPosition, openShare } from "../lib/share";
   import type { FileInfo } from "../lib/types";
   import { measure } from "../lib/wave";
@@ -14,6 +15,7 @@
   import Icon from "./Icon.svelte";
   import Items from "./Items.svelte";
   import Place from "./Place.svelte";
+  import Poll from "./Poll.svelte";
 
   /** The page behind a public link. Whoever opens it has no account and nothing of theirs is stored. */
   let { token }: { token: string } = $props();
@@ -33,10 +35,11 @@
   let f = $state.raw<FileInfo | null>(null);
   let place = $state.raw<At | null>(null);
   let guest = $state.raw<Guest | null>(null);
+  let poll = $state.raw<VisitedPoll | null>(null);
   let items = $state<Items>();
   /** Read-only. An older app may have made something else of it. */
   const list = $derived(guest && lines(guest.body));
-  const what = $derived(place ? "location" : guest ? "checklist" : "file");
+  const what = $derived(place ? "location" : guest ? "checklist" : poll ? "poll" : "file");
   /** What the server has instead of the name. */
   let sealed = $state("");
   let report = $state("");
@@ -64,7 +67,8 @@
       f = shared.file ?? null;
       place = parsePlace(shared.body);
       guest = shared.guest ?? null;
-      if (!f && !place && !guest) throw new Error("not a file and not a place");
+      poll = shared.poll ?? null;
+      if (!f && !place && !guest && !poll) throw new Error("not a file and not a place");
       sealed = shared.data;
       report = shared.report ?? "";
     } catch (e) {
@@ -77,6 +81,11 @@
     if (guest) {
       document.title = parseList(guest.body)?.title || "Checklist";
       return visible(() => followShare(token, ({ list }) => list && guest!.got(list), () => (guest!.over = true)));
+    }
+    if (poll) {
+      const p = poll;
+      document.title = p.state.question;
+      return visible(() => followShare(token, ({ poll }) => poll && p.got(poll), () => (p.gone = true), p.voter));
     }
     document.title = f?.name ?? (place!.live ? "Live location" : "Location");
     if (place?.live) follow(new Notes(key));
@@ -149,7 +158,7 @@
     <header><a class="logo" href={SITE}><img src="/mark.svg" alt="" width="34" height="34" />Noteheim</a><a href="/">Create free account</a></header>
   {/if}
   <section class="stage">
-    <div class={["note", { media: preview && kind !== "audio", sheet: guest }]}>
+    <div class={["note", { media: preview && kind !== "audio", sheet: guest, poll }]}>
       {#if f}
         {#if preview && kind === "image"}
           {@render frame(picture)}
@@ -180,6 +189,8 @@
           {#if guest.waiting}<p class="danger" role="alert">{guest.over ? "This link was revoked" : "This link can't change the checklist anymore"}, so your last changes weren't saved. Copy what you need.</p>{/if}
           <div class="list"><Checks {list} /></div>
         {/if}
+      {:else if poll}
+        {#if poll.gone}<p class="error" role="alert">{gone}</p>{:else}<div class="asked"><Poll {poll} votes={poll.state.write === true} /></div>{/if}
       {:else if error}
         <p class="error" role="alert">{error}</p>
         {#if retry}<button class="primary" onclick={open}>Try again</button>{/if}
@@ -195,7 +206,7 @@
       <div class="about">
         <div>
           <p>Whoever sent you this link uses Noteheim, a chat with yourself that nobody else can read. Send a photo, a link or a PDF from your laptop and open it on your phone.</p>
-          <p class="small">{#if guest}Sharing a checklist to look at is free. Links that can change it are in the <a href="{SITE}/#plans">paid plans</a>.{:else}Links for other people, like this one, are in the <a href="{SITE}/#plans">paid plans</a>.{/if}</p>
+          <p class="small">{#if poll}Polls are free, for you and for everybody who votes.{:else if guest}Sharing a checklist to look at is free. Links that can change it are in the <a href="{SITE}/#plans">paid plans</a>.{:else}Links for other people, like this one, are in the <a href="{SITE}/#plans">paid plans</a>.{/if}</p>
         </div>
         <div class="start"><a class="button" href="/">Create free account</a><a href="{SITE}/download">Android, Windows, macOS and Linux apps</a></div>
       </div>
@@ -252,6 +263,8 @@
   .sheet p.danger { padding-top: 6px; }
   .sheet .state { padding: 6px 14px 10px; font-size: 13px; }
   .list { padding: 4px 16px 10px; user-select: text; }
+  .asked { padding: 16px 18px; }
+  .asked :global(.question) { font-size: 19px; }
   .badge { flex: none; width: 54px; height: 54px; display: grid; place-items: center; border-radius: 12px; background: var(--marigold); color: var(--on-marigold); font-size: 15px; font-weight: 650; }
   .media .file { width: 0; min-width: 100%; }
   .meta { flex: 1 1 150px; min-width: 0; }

@@ -62,7 +62,7 @@ addEventListener("notificationclick", (e) => {
 async function remind({ id, data }) {
   const note = (await unseal(id, data).catch(() => null)) ?? (await stored("messages", id));
   // The same rule is in src/lib/reminders.ts.
-  const text = note && (note.preview?.title || (/^geo:/.test(note.body) ? "Location" : note.body.replace(/^- \[[ x]\] /gm, "")) || note.files.map((f) => f.name).join(", ")).slice(0, 300);
+  const text = note && (note.preview?.title || (/^geo:/.test(note.body) ? "Location" : note.body.replace(/^- \[[ x]\] /gm, "").replace(/\n#poll names=.*$/, "")) || note.files.map((f) => f.name).join(", ")).slice(0, 300);
   // Browsers take the permission away when a push shows nothing.
   await registration.showNotification("Reminder", { body: text || "Open Noteheim to see the note", tag: id, icon: "/icon-192.png" });
 }
