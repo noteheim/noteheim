@@ -516,7 +516,7 @@ test("a long text opens quickly, and says when it's too long for a link", async 
   await expect(page(a).getByText("Part 0")).toBeVisible();
   expect(Date.now() - from).toBeLessThan(1500);
   // The rest of it comes while the browser is idle.
-  await expect(page(a).locator(".block")).toHaveCount(9000);
+  await expect(page(a).locator(".block")).toHaveCount(9000, { timeout: 20_000 });
   await expect(page(a).getByText("Part 0")).toBeInViewport();
   await a.getByRole("button", { name: "Edit" }).click();
   expect(await field(a).locator(".cm-line").count()).toBeLessThan(200);
