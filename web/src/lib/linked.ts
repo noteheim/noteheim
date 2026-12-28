@@ -84,10 +84,11 @@ function later(id: string, ms: number) {
   clearTimeout(before?.timer);
   const timer = window.setTimeout(async () => {
     timers.set(id, { at: 0, timer });
-    const wait = await bring(id).then(() => 0, (e) => (e instanceof ApiError && [404, 413].includes(e.status) ? 0 : 30_000));
+    const failed = await bring(id).then(() => 0, (e) => (e instanceof ApiError && e.status) || 1);
     timers.delete(id);
-    if (wait) later(id, wait);
-    else void check(); // there may be more by now
+    if (!failed) void check(); // there may be more by now
+    // Too large stays too large until the next change. The note may also be one that this device hasn't loaded yet.
+    else if (failed !== 413 && store.lists.some((l) => l.id === id)) later(id, 30_000);
   }, ms);
   timers.set(id, { at, timer });
 }

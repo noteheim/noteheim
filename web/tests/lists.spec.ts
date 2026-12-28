@@ -366,3 +366,26 @@ test("a server from before says that it doesn't know links to checklists", async
   await menu(a, "Public link");
   await expect(a.getByRole("alert")).toHaveText("Your server is too old for links to checklists. Update it first.");
 });
+
+test("the free plan has links to look, the other ones need Plus", async ({ server, browser }) => {
+  test.skip(!CLOUD, "only the cloud has plans");
+  const a = await server.device(browser);
+  await create(a, "Party", "cake");
+  const reader = await visit(browser, await link(a, LOOK));
+  await shown(reader, reader.locator(".list")).toBe("cake");
+  await menu(a, "Public link");
+  await a.getByRole("region", { name: CHANGE }).getByRole("button", { name: "Create link" }).click();
+  await expect(a.getByRole("dialog")).toContainText("nobody buys the milk twice");
+  await a.keyboard.press("Escape");
+
+  await server.pay();
+  await expect.poll(() => a.evaluate(() => fetch("/api/me").then((r) => r.json()).then((m) => m.plan))).toBe("plus");
+  const guest = await visit(browser, await link(a, CHANGE));
+  await guest.getByRole("checkbox", { name: "cake" }).click();
+  await shown(a).toBe("*cake");
+  // When the plan ends, the link still shows it.
+  await server.pay("free");
+  await expect(field(guest)).toHaveCount(0);
+  await card(a).getByText("cake").click();
+  await expect(guest.getByRole("checkbox", { name: "cake" })).not.toBeChecked();
+});

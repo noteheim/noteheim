@@ -46,8 +46,8 @@
     if (sent && m.files.length > 1) list.push(["download", `Save all ${m.files.length} files`, async () => {
       for (const f of m.files) (await save(f), await new Promise((r) => setTimeout(r, 300))); // browsers drop downloads started together
     }]);
-    // One of its links is free in the cloud.
-    if (sent && checks && !store.local) list.push(["link", "Public link", () => (ui.sharing = m)]);
+    // One of its links is free in the cloud. Not `sent`, or the menu would change under the pointer after a tick.
+    if (m.seq && checks && !store.local) list.push(["link", "Public link", () => (ui.sharing = m)]);
     if (checks) {
       const change = (rows: Row[]) => editList(m.id, m.body, formatList(tidy({ ...checks, rows })));
       list.push(["edit", "Edit", () => ui.openList({ id: m.id })]);
