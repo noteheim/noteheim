@@ -11,6 +11,9 @@
   /** Where this device is, and whether to send it once or for a while. */
   let dialog: HTMLDialogElement;
   let place = $state.raw<Place | null>(null);
+  /** Where the pin was put instead. */
+  let chosen = $state.raw<Place | null>(null);
+  let zoom = $state<number>();
   let failed = $state("");
   let again = $state(0);
 
@@ -22,7 +25,7 @@
   });
 
   function pin() {
-    send(formatPlace(place!));
+    send(formatPlace(chosen ?? place!));
     dialog.close();
   }
   function live(minutes: number) {
@@ -37,9 +40,10 @@
 <dialog aria-labelledby="locate-title" {@attach open} onclose={() => (ui.locating = false)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
   <form method="dialog">
     <h1 id="locate-title">Location</h1>
-    <div class="map">{#if place}<Map {place} />{:else if !failed}<p class="late" role="status">Finding your location…</p>{/if}
+    <div class="map">{#if place}<Map place={chosen ?? place} move={(p) => (chosen = p)} bind:picked={zoom} />{:else if !failed}<p class="late" role="status">Finding your location…</p>{/if}
       {#if failed}<p role="alert">{failed}</p>{/if}</div>
-    {#if place?.acc}<p>Accurate to about {metres(place.acc)}</p>{/if}
+    {#if chosen}<p class="pin">You moved the pin <button type="button" onclick={() => ((chosen = null), (zoom = undefined))}>Put it back</button></p>
+    {:else if place}<p class="pin">{#if place.acc}<span>Accurate to about {metres(place.acc)}</span>{/if}<span>Drag to adjust</span></p>{/if}
     {#if failed}<button class="primary" type="button" onclick={() => again++}>Try again</button>
     {:else}<button class="primary" type="button" onclick={pin} disabled={!place}>Send this location</button>{/if}
     <fieldset disabled={!place}>
@@ -47,7 +51,7 @@
       <button class="secondary" type="button" onclick={() => live(15)}>15 min</button>
       <button class="secondary" type="button" onclick={() => live(60)}>1 hour</button>
       <button class="secondary" type="button" onclick={() => live(480)}>8 hours</button>
-      <p>{store.local ? "It is updated as you move" : "Your other devices see where you are, and so does anyone you give a public link to"}. It only works while Noteheim stays open {isDesktop ? "on this computer" : "here"}.</p>
+      <p>{store.local ? "It is updated as you move" : "Your other devices see where you are, and so does anyone you give a public link to"}. It only works while Noteheim stays open {isDesktop ? "on this computer" : "here"}. It shares where you really are, not the pin.</p>
     </fieldset>
     <button class="secondary">Cancel</button>
   </form>
@@ -59,10 +63,12 @@
   form { display: grid; gap: 12px; padding: 20px; }
   h1 { margin: 0; font-size: 20px; font-weight: 650; }
   p { margin: 0; font-size: 15px; color: var(--quiet); }
-  .map { display: grid; min-height: 180px; align-items: center; margin: 0 -20px; background: var(--field); }
+  .map { display: grid; min-height: 240px; align-items: center; margin: 0 -20px; background: var(--field); }
   .map > p { padding: 0 20px; text-align: center; text-wrap: balance; }
+  .pin { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0 12px; min-height: 24px; }
+  .pin button { min-height: 24px; color: var(--link); font-weight: 550; }
   fieldset { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; min-width: 0; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--line); }
   legend { float: left; grid-column: 1 / -1; padding: 0; font-weight: 600; }
   fieldset p { grid-column: 1 / -1; font-size: 13px; }
-  button { min-height: 44px; }
+  .primary, .secondary { min-height: 44px; }
 </style>

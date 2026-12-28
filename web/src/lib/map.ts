@@ -9,6 +9,17 @@ export const tileUrl = (z: number, x: number, y: number) => `https://tiles.openf
 /** A tile covers this many pixels. That's twice as much as usual, and it still has every street in a third of the download. */
 export const TILE = 1024;
 
+/** Where a place is on the map of the whole world (Web Mercator), from 0 to 1. It ends at 85 degrees. */
+export const project = (lat: number, lon: number) => [(lon + 180) / 360, (1 - Math.asinh(Math.tan((Math.max(-85, Math.min(85, lat)) * Math.PI) / 180)) / Math.PI) / 2];
+
+/** The place that many pixels to the right and down. */
+export function shift(p: { lat: number; lon: number }, right: number, down: number, zoom: number) {
+  const [x, y] = project(p.lat, p.lon);
+  const size = TILE * 2 ** zoom;
+  const lat = (Math.atan(Math.sinh(Math.PI * (1 - 2 * (y + down / size)))) * 180) / Math.PI;
+  return { lat: Math.max(-85, Math.min(85, lat)), lon: ((((x + right / size) % 1) + 1) % 1) * 360 - 180, acc: null };
+}
+
 type Shape = { tags: Record<string, unknown>; type: number; lines: number[][] };
 export type Layers = Record<string, Shape[]>;
 /** Where a tile starts from the top left corner of the picture. */

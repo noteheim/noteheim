@@ -69,6 +69,7 @@ fun Theme(content: @Composable () -> Unit) {
 object Icons {
     val send = icon("M2.5 13 18.5 5l-5 16-3.5-6.5zM10 14.5 18.5 5")
     val plus = icon("M12 5v14M5 12h14")
+    val minus = icon("M5 12h14")
     val pin = icon("M12 21c-4-4.500-6.500-7.500-6.500-11a6.500 6.500 0 0 1 13 0c0 3.500-2.500 6.500-6.500 11M12 12.500a2.500 2.500 0 1 0 0-5 2.500 2.500 0 0 0 0 5")
     val stop = icon("M7 7h10v10H7z")
     val search = icon("M10.5 17a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13M20 20l-4.8-4.8")
