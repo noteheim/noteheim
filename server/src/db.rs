@@ -1,16 +1,31 @@
-use crate::{App, Error, Result};
-use rusqlite::{params, Connection, Transaction};
+use crate::{auth::User, socket, Error, Result};
+use rusqlite::{config::DbConfig, params, Connection, Transaction};
+use serde_json::Value;
 use std::{
+    cell::{Cell, RefCell},
     os::unix::fs::DirBuilderExt,
     path::Path,
     sync::{Arc, PoisonError},
     time::{SystemTime, UNIX_EPOCH},
 };
 
+use crate::App;
+
+/// Of the schema. There is only this one, scripts/convert.sql brings the data of 0.2 along.
+const VERSION: i64 = 11;
+
 pub fn open(dir: &Path) -> Result<Connection> {
     // Other users of the same computer have no business in there.
     std::fs::DirBuilder::new().recursive(true).mode(0o700).create(dir.join("files"))?;
     let db = Connection::open(dir.join("noteheim.db"))?;
+    // Nothing is written before the version is known, not even what SQLite tidies up when it closes. The server that
+    // has installed this one by itself goes on with its data if this one can't.
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, true)?;
+    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
+    if version != 0 && version != VERSION {
+        return Err(Error::bad("This data is from another version of Noteheim. See github.com/noteheim/noteheim/releases"));
+    }
+    db.set_db_config(DbConfig::SQLITE_DBCONFIG_NO_CKPT_ON_CLOSE, false)?;
     // synchronous=FULL: once a client is told "saved" it drops its own copy from the outbox,
     // so the write has to survive a power cut. cache_size and mmap keep memory small.
     db.execute_batch(
@@ -23,48 +38,8 @@ pub fn open(dir: &Path) -> Result<Connection> {
          PRAGMA secure_delete = ON;
          PRAGMA journal_size_limit = 4194304;",
     )?;
-    let version: i64 = db.query_row("PRAGMA user_version", [], |r| r.get(0))?;
     if version == 0 {
-        db.execute_batch(&format!(
-            "BEGIN; {} PRAGMA user_version = 1; COMMIT;",
-            include_str!("schema.sql")
-        ))?;
-    }
-    if version < 3 {
-        // Version 2 was never released. The server stored readable link previews in it.
-        let previews = if version == 2 { "ALTER TABLE message DROP COLUMN preview;" } else { "" };
-        db.execute_batch(&format!("BEGIN; {previews} {}", include_str!("v3.sql")))?;
-        // Unfinished uploads start again, encrypted.
-        let unfinished = db
-            .prepare("DELETE FROM file WHERE id NOT IN (SELECT file_id FROM message_file) RETURNING id")?
-            .query_map([], |r| r.get::<_, String>(0))?
-            .collect::<rusqlite::Result<Vec<_>>>()?;
-        for id in unfinished {
-            let _ = std::fs::remove_file(dir.join("files").join(&id));
-            let _ = std::fs::remove_file(dir.join("files").join(format!("{id}.thumb")));
-        }
-        db.execute_batch("PRAGMA user_version = 3; COMMIT;")?;
-    }
-    if version < 4 {
-        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 4; COMMIT;", include_str!("v4.sql")))?;
-    }
-    if version < 5 {
-        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 5; COMMIT;", include_str!("v5.sql")))?;
-    }
-    if version < 6 {
-        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 6; COMMIT;", include_str!("v6.sql")))?;
-    }
-    if version < 7 {
-        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 7; COMMIT;", include_str!("v7.sql")))?;
-    }
-    if version < 8 {
-        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 8; COMMIT;", include_str!("v8.sql")))?;
-    }
-    if version < 9 {
-        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 9; COMMIT;", include_str!("v9.sql")))?;
-    }
-    if version < 10 {
-        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = 10; COMMIT;", include_str!("v10.sql")))?;
+        db.execute_batch(&format!("BEGIN; {} PRAGMA user_version = {VERSION}; COMMIT;", include_str!("schema.sql")))?;
     }
     Ok(db)
 }
@@ -73,15 +48,6 @@ pub fn now() -> i64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
         .map_or(0, |d| d.as_millis() as i64)
-}
-
-/// Takes the account's next change number. Must be in the same transaction as the change it numbers.
-pub fn next_seq(tx: &Transaction, user: i64) -> Result<i64> {
-    Ok(tx.query_row(
-        "UPDATE user SET last_seq = last_seq + 1 WHERE id = ? RETURNING last_seq",
-        [user],
-        |r| r.get(0),
-    )?)
 }
 
 pub fn create_user(tx: &Transaction, name: &str, hash: &str, admin: bool) -> Result<i64> {
@@ -93,9 +59,54 @@ pub fn create_user(tx: &Transaction, name: &str, hash: &str, admin: bool) -> Res
         "INSERT INTO user (name, password_hash, is_admin) VALUES (?, ?, ?)",
         params![name, hash, admin],
     )?;
-    let id = tx.last_insert_rowid();
-    tx.execute("INSERT INTO thread (user_id, is_default) VALUES (?, 1)", [id])?;
-    Ok(id)
+    Ok(tx.last_insert_rowid())
+}
+
+type After = Box<dyn FnOnce(&Arc<App>, &Connection)>;
+
+/// Something an account does, or somebody with one of its links. It has the database for itself. When it's done
+/// everything is saved at once, and then the others hear about it.
+pub struct Op<'a> {
+    pub app: &'a Arc<App>,
+    pub db: Transaction<'a>,
+    pub user: User,
+    seq: Cell<i64>,
+    /// The socket that knows these changes already, see [`crate::socket::Event::Notes`].
+    pub from: Cell<Option<String>>,
+    after: RefCell<Vec<After>>,
+}
+
+impl Op<'_> {
+    fn save(self, before: i64) -> Result<(i64, Option<String>, Vec<After>)> {
+        let seq = self.seq();
+        if seq != before {
+            self.db.prepare_cached("UPDATE user SET last_seq = ? WHERE id = ?")?.execute([seq, self.user.id])?;
+        }
+        self.db.commit()?;
+        Ok((seq, self.from.take(), self.after.take()))
+    }
+
+    /// The account's last change.
+    pub fn seq(&self) -> i64 {
+        self.seq.get()
+    }
+
+    /// Takes the account's next change number.
+    pub fn next_seq(&self) -> i64 {
+        self.seq.set(self.seq.get() + 1);
+        self.seq.get()
+    }
+
+    /// For what can't be undone, or needs to know that it's saved.
+    pub fn after(&self, f: impl FnOnce(&Arc<App>, &Connection) + 'static) {
+        self.after.borrow_mut().push(Box::new(f));
+    }
+
+    /// Tells the account's devices.
+    pub fn tell(&self, message: Value) {
+        let user = self.user.id;
+        self.after(move |app, _| app.hub.tell(user, "", &socket::text(&message)));
+    }
 }
 
 impl App {
@@ -109,5 +120,29 @@ impl App {
         tokio::task::spawn_blocking(move || f(&mut app.db.lock().unwrap_or_else(PoisonError::into_inner)))
             .await
             .map_err(|e| Error::internal(e.to_string()))?
+    }
+
+    /// One trip to the database for everything: who it is (with the account's last change), what they do, and telling
+    /// the others.
+    pub async fn act<W, T: Send + 'static>(
+        self: &Arc<Self>,
+        who: impl FnOnce(&Connection) -> Result<(User, i64, W)> + Send + 'static,
+        f: impl FnOnce(&Op, W) -> Result<T> + Send + 'static,
+    ) -> Result<T> {
+        let app = self.clone();
+        self.run(move |db| {
+            let tx = db.transaction()?;
+            let (user, before, w) = who(&tx)?;
+            let op = Op { app: &app, db: tx, user, seq: Cell::new(before), from: Cell::default(), after: RefCell::default() };
+            let done = f(&op, w)?;
+            let (seq, from, after) = op.save(before)?;
+            after.into_iter().for_each(|f| f(&app, db));
+            if seq != before {
+                // The last one, so that no device thinks a copy behind a link is older than its note.
+                app.hub.notes(user.id, before, seq, from);
+            }
+            Ok(done)
+        })
+        .await
     }
 }

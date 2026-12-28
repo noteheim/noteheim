@@ -1,24 +1,24 @@
 mod auth;
 mod db;
 mod files;
-mod lists;
-mod live;
+mod hub;
+mod links;
 mod polls;
 mod push;
-mod seal;
+mod socket;
 mod sync;
 mod update;
 
 use axum::{
     extract::DefaultBodyLimit,
-    http::{header, HeaderMap, HeaderValue, Method, StatusCode, Uri},
+    http::{header, HeaderMap, HeaderValue, Method, Request, StatusCode, Uri},
     response::{IntoResponse, Response},
     routing::{delete, get, patch, post, put},
     Json, Router,
 };
+use hyper::{body::Incoming, server::conn::http1};
 use hyper_util::{
-    rt::{TokioExecutor, TokioIo, TokioTimer},
-    server::conn::auto,
+    rt::{TokioIo, TokioTimer},
     service::TowerToHyperService,
 };
 use rusqlite::Connection;
@@ -27,17 +27,19 @@ use std::{
     net::TcpStream,
     os::fd::AsFd,
     path::PathBuf,
-    sync::{Arc, Mutex},
+    sync::{
+        atomic::{AtomicBool, Ordering},
+        Arc, Mutex,
+    },
     time::Duration,
 };
-use tokio::{
-    io::AsyncWriteExt,
-    sync::{broadcast, watch},
-};
+use tokio::{io::AsyncWriteExt, sync::Notify};
+use tower::ServiceExt;
 use tower_http::{cors::CorsLayer, timeout::RequestBodyTimeoutLayer};
 
 /// How long a connection may wait for the next request, or for the rest of one. Longer than proxies keep theirs open
-/// (Caddy 2 minutes, Cloudflare Tunnel 90 seconds), so that they never send a request into a closed one.
+/// (Caddy 2 minutes, Cloudflare Tunnel 90 seconds), so that they never send a request into a closed one. A WebSocket may
+/// be silent for as long.
 const IDLE: Duration = Duration::from_secs(150);
 /// How long a client may go on sending a request that was refused before all of it was here.
 const REFUSED: Duration = Duration::from_secs(60);
@@ -45,12 +47,10 @@ const REFUSED: Duration = Duration::from_secs(60);
 pub struct App {
     db: Mutex<Connection>,
     dir: PathBuf,
-    /// Fires on every write. Event streams then look into the database themselves.
-    // ponytail: one signal for all accounts; each wake-up costs one indexed lookup per open stream.
-    changed: watch::Sender<()>,
-    /// Whatever isn't kept: live locations, and that somebody looks at them.
-    live: broadcast::Sender<live::Signal>,
-    sealing: tokio::sync::Mutex<()>,
+    hub: hub::Hub,
+    /// Fires when the time of a reminder could be earlier than the one that push.rs waits for.
+    reminders: Notify,
+    tasks: tokio::runtime::Handle,
     limits: auth::Limits,
 }
 
@@ -77,6 +77,9 @@ impl Error {
 }
 impl From<rusqlite::Error> for Error {
     fn from(e: rusqlite::Error) -> Self {
+        if e.sqlite_error_code() == Some(rusqlite::ErrorCode::DiskFull) {
+            return std::io::Error::from(std::io::ErrorKind::StorageFull).into();
+        }
         Self::internal(format!("database: {e}"))
     }
 }
@@ -173,28 +176,23 @@ fn router(app: Arc<App>) -> Router {
         .route("/api/users", get(auth::users).post(auth::add_user))
         .route("/api/users/{id}", delete(auth::remove_user))
         .route("/api/events", get(sync::events))
-        .route("/api/messages", get(sync::list))
-        .route("/api/messages/{id}", put(sync::put).patch(sync::edit).delete(sync::delete).layer(DefaultBodyLimit::max(4 << 20)))
-        .route("/api/messages/{id}/watch", post(live::watch))
-        .route("/api/messages/{id}/live", post(live::position))
-        .route("/api/messages/{id}/share", put(live::share).delete(live::unshare))
-        .route("/api/messages/{id}/list", get(lists::get).put(lists::put).layer(DefaultBodyLimit::max(1 << 20)))
-        .route("/api/messages/{id}/list/{kind}", put(lists::create).delete(lists::revoke).layer(DefaultBodyLimit::max(1 << 20)))
+        .route("/api/messages", get(sync::list).put(sync::put).layer(DefaultBodyLimit::max(1_900_000)))
+        .route("/api/messages/{id}", patch(sync::edit).delete(sync::delete).layer(DefaultBodyLimit::max(4 << 20)))
         .route("/api/messages/{id}/poll", get(polls::get).put(polls::start))
         .route("/api/messages/{id}/poll/vote", put(polls::vote))
         .route("/api/messages/{id}/poll/options", post(polls::add_option))
         // The ids of up to 10,000 votes
         .route("/api/messages/{id}/poll/options/{n}", delete(polls::remove_option).layer(DefaultBodyLimit::max(1 << 20)))
-        .route("/api/messages/{id}/poll/{kind}", put(polls::link).delete(polls::unlink))
         .route("/api/push", get(push::status).put(push::subscribe).delete(push::unsubscribe).layer(DefaultBodyLimit::max(2 << 20)))
         .route("/api/files", post(files::create))
         .route("/api/files/{id}", patch(files::upload).layer(DefaultBodyLimit::disable()))
         .route("/api/files/{id}/thumb", put(files::put_thumb).layer(DefaultBodyLimit::max(1 << 20)))
-        .route("/api/files/{id}/share", put(files::share).delete(files::unshare))
-        .route("/api/shares", get(files::shares))
-        .route("/api/shares/{token}", get(files::shared).put(polls::put_shared).post(polls::post_shared)) // this one and the next two are public
-        .route("/api/shares/{token}/file", get(files::shared_file))
-        .route("/api/shares/{token}/live", get(live::follow))
+        .route("/api/links", get(links::all))
+        .route("/api/links/{target}", get(links::get).put(links::put).layer(DefaultBodyLimit::max(1 << 20)))
+        .route("/api/links/{target}/{which}", put(links::create).delete(links::revoke).layer(DefaultBodyLimit::max(1 << 20)))
+        .route("/api/shared/{token}", get(links::shared).put(links::put_shared).post(links::post_shared)) // this one and the next two are public
+        .route("/api/shared/{token}/file", get(files::shared))
+        .route("/api/shared/{token}/live", get(links::live))
         .route("/files/{id}", get(files::get_file))
         .route("/thumbs/{id}", get(files::get_thumb))
         .fallback(web)
@@ -247,16 +245,16 @@ async fn serve(dir: PathBuf, port: &str) -> Result<()> {
     let app = Arc::new(App {
         db: Mutex::new(db),
         dir,
-        changed: watch::Sender::new(()),
-        live: broadcast::Sender::new(64),
-        sealing: tokio::sync::Mutex::new(()),
+        hub: hub::Hub::default(),
+        reminders: Notify::new(),
+        tasks: tokio::runtime::Handle::current(),
         limits: auth::Limits::default(),
     });
     let gc = app.clone();
     tokio::spawn(async move {
+        let _ = gc.collect_strays().await;
         loop {
-            let _ = gc.collect_garbage().await;
-            let _ = gc.seal_old_notes().await;
+            let _ = gc.collect_abandoned().await;
             tokio::time::sleep(Duration::from_secs(3600)).await;
         }
     });
@@ -275,34 +273,47 @@ async fn serve(dir: PathBuf, port: &str) -> Result<()> {
         _ = term.recv() => {}
         _ = tokio::signal::ctrl_c() => {}
     }
-    // Event streams never end by themselves, so stop at once. Committed data is already on disk.
+    // WebSockets never end by themselves, so stop at once. Committed data is already on disk.
     let _db = app.db.lock();
     std::process::exit(0)
 }
 
 /// Like axum::serve, which has no timeouts. Connections that never send anything would stay open forever.
 async fn accept(listener: tokio::net::TcpListener, router: Router) {
-    let service = TowerToHyperService::new(router);
-    let mut http = auto::Builder::new(TokioExecutor::new());
-    http.http1().timer(TokioTimer::new()).header_read_timeout(IDLE).max_buf_size(64 * 1024);
+    let mut http = http1::Builder::new();
+    http.timer(TokioTimer::new()).header_read_timeout(IDLE).max_buf_size(64 * 1024);
     loop {
         let Ok((tcp, _)) = listener.accept().await else {
             tokio::time::sleep(Duration::from_millis(100)).await; // too many open files, for example
             continue;
         };
         let _ = tcp.set_nodelay(true); // small events must leave immediately
-        let (http, service) = (http.clone(), service.clone());
+        let (http, router) = (http.clone(), router.clone());
         tokio::spawn(async move {
             let rest = tcp.as_fd().try_clone_to_owned();
-            let _ = http.serve_connection(TokioIo::new(tcp), service).await; // an error is only a lost connection
-            // Closed with something unread, the connection breaks while the client is still sending. It would never see
-            // that its request is too large, and send it again and again.
-            if let Ok(mut rest) = rest.and_then(|fd| tokio::net::TcpStream::from_std(fd.into())) {
-                let _ = rest.shutdown().await;
-                let _ = tokio::time::timeout(REFUSED, tokio::io::copy(&mut rest, &mut tokio::io::sink())).await;
+            let upgraded = Arc::new(AtomicBool::new(false));
+            let u = upgraded.clone();
+            let service = ServiceExt::<Request<Incoming>>::map_response(router, move |res: Response| {
+                u.fetch_or(res.status() == StatusCode::SWITCHING_PROTOCOLS, Ordering::Relaxed);
+                res
+            });
+            // An error is only a lost connection.
+            let _ = http.serve_connection(TokioIo::new(tcp), TowerToHyperService::new(service)).with_upgrades().await;
+            if upgraded.load(Ordering::Relaxed) {
+                return; // a WebSocket goes on with it, see socket.rs
+            }
+            if let Ok(rest) = rest.and_then(|fd| tokio::net::TcpStream::from_std(fd.into())) {
+                hang_up(rest).await;
             }
         });
     }
+}
+
+/// Closed with something unread, a connection breaks while the client is still sending. It would never see that its
+/// request is too large, and send it again and again.
+async fn hang_up(mut tcp: tokio::net::TcpStream) {
+    let _ = tcp.shutdown().await;
+    let _ = tokio::time::timeout(REFUSED, tokio::io::copy(&mut tcp, &mut tokio::io::sink())).await;
 }
 
 /// Docker health check: the image has no shell or curl.
@@ -345,11 +356,13 @@ fn erase(dir: PathBuf, name: &str) -> Result<()> {
     let user: i64 = tx
         .query_row("SELECT id FROM user WHERE name = ?", [name], |r| r.get(0))
         .map_err(|_| Error::bad("There is no account with that name"))?;
-    for table in ["message", "file", "session"] {
-        tx.execute(&format!("DELETE FROM {table} WHERE user_id = ?"), [user])?; // the server removes the files from the disk
+    let files = files::ids(&tx, "DELETE FROM file WHERE user_id = ? RETURNING id", user)?;
+    for table in ["message", "session", "link", "shared"] {
+        tx.execute(&format!("DELETE FROM {table} WHERE user_id = ?"), [user])?;
     }
-    tx.execute("UPDATE user SET key = NULL, old_key = NULL, last_seq = 0 WHERE id = ?", [user])?;
+    tx.execute("UPDATE user SET key = NULL, last_seq = 0 WHERE id = ?", [user])?;
     tx.commit()?;
+    files.iter().for_each(|f| files::unlink(&dir, f));
     println!("Deleted. The account can sign in again and starts empty.");
     Ok(())
 }

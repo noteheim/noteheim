@@ -2,20 +2,23 @@
 //! times are here while somebody has turned that on. Our app gets every change right away and rings by itself. The push
 //! carries the note the way the server has it, encrypted with a key only the devices know, and is encrypted once
 //! more for the browser, as RFC 8291 requires.
-use crate::{auth::User, db::now, App, Error, Result};
-use aes_gcm::{aead::Aead, Aes128Gcm, KeyInit, Nonce};
+use crate::{
+    auth::{Auth, User},
+    db::{now, Op},
+    App, Error, Result,
+};
 use axum::{extract::State, http::StatusCode, Json};
 use base64ct::{Base64UrlUnpadded as Base64Url, Encoding};
-use hmac::{Hmac, Mac};
 use ring::{
+    aead::{Aad, LessSafeKey, Nonce, UnboundKey, AES_128_GCM},
     agreement::{agree_ephemeral, EphemeralPrivateKey, UnparsedPublicKey, ECDH_P256},
+    hmac::{Context, Key, HMAC_SHA256},
     rand::SystemRandom,
     signature::{EcdsaKeyPair, KeyPair, ECDSA_P256_SHA256_FIXED_SIGNING},
 };
-use rusqlite::{params, Connection, OptionalExtension, Transaction};
+use rusqlite::{params, Connection, OptionalExtension};
 use serde::Deserialize;
 use serde_json::{json, Value};
-use sha2::Sha256;
 use std::{sync::Arc, time::Duration};
 
 /// Every push has the same size, so it says nothing about the note. Longer ones don't arrive in every browser.
@@ -39,17 +42,26 @@ fn signing_key(db: &Connection) -> Result<EcdsaKeyPair> {
     EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &key, &rng).map_err(|e| Error::internal(e.to_string()))
 }
 
-/// `on` tells the devices whether to send the times of reminders.
-pub async fn status(State(app): State<Arc<App>>, user: User) -> Result<Json<Value>> {
-    app.run(move |db| {
-        let on: bool = db.query_row(
-            "SELECT EXISTS(SELECT 1 FROM session WHERE user_id = ? AND push_endpoint IS NOT NULL AND push_app IS NULL)",
-            [user.id],
-            |r| r.get(0),
-        )?;
-        Ok(Json(json!({ "on": on, "apps": true, "key": Base64Url::encode_string(signing_key(db)?.public_key().as_ref()) })))
-    })
-    .await
+pub async fn status(State(app): State<Arc<App>>, auth: Auth) -> Result<Json<Value>> {
+    app.signed_in(auth, |op| Ok(Json(json!({ "key": Base64Url::encode_string(signing_key(&op.db)?.public_key().as_ref()) })))).await
+}
+
+/// Some browser of the account wants to be woken up, so its devices send the times of reminders.
+pub fn wanted(db: &Connection, user: i64) -> Result<bool> {
+    let mut q = db.prepare_cached("SELECT EXISTS(SELECT 1 FROM session WHERE user_id = ? AND push_endpoint IS NOT NULL AND push_app IS NULL)")?;
+    Ok(q.query_row([user], |r| r.get(0))?)
+}
+
+/// For everything that changes sessions. The devices hear about it if [`wanted`] is different afterwards.
+pub fn changes(op: &Op, f: impl FnOnce() -> Result<usize>) -> Result<()> {
+    let before = wanted(&op.db, op.user.id)?;
+    f()?;
+    let after = wanted(&op.db, op.user.id)?;
+    if before != after {
+        op.tell(json!({ "push": after }));
+        op.after(|app, _| app.reminders.notify_one()); // the times are deleted in due()
+    }
+    Ok(())
 }
 
 #[derive(Deserialize)]
@@ -84,41 +96,46 @@ fn allowed(endpoint: &str) -> bool {
             || [".push.apple.com", ".notify.windows.com"].iter().any(|h| host.ends_with(h)))
 }
 
-pub async fn subscribe(State(app): State<Arc<App>>, user: User, Json(s): Json<Subscription>) -> Result<StatusCode> {
+pub async fn subscribe(State(app): State<Arc<App>>, auth: Auth, Json(s): Json<Subscription>) -> Result<StatusCode> {
     if !allowed(&s.endpoint) {
         return Err(Error::bad("This browser's notifications are not supported"));
     }
     if Base64Url::decode_vec(&s.p256dh).map_or(0, |k| k.len()) != 65 || Base64Url::decode_vec(&s.auth).map_or(0, |a| a.len()) != 16 {
         return Err(Error::bad("Invalid subscription"));
     }
-    app.run(move |db| {
-        let tx = db.transaction()?;
-        // The same browser may have been signed in before.
-        tx.execute("UPDATE session SET push_endpoint = NULL WHERE push_endpoint = ? AND id <> ?", params![s.endpoint, user.session])?;
-        tx.execute(
-            "UPDATE session SET push_endpoint = ?, push_p256dh = ?, push_auth = ?, push_app = ? WHERE id = ?",
-            params![s.endpoint, s.p256dh, s.auth, s.app.then_some(1), user.session],
-        )?;
+    app.signed_in(auth, move |op| {
+        let user = op.user;
+        changes(op, || {
+            // The same browser may have been signed in before.
+            op.db.execute("UPDATE session SET push_endpoint = NULL WHERE push_endpoint = ? AND id <> ?", params![s.endpoint, user.session])?;
+            Ok(op.db.execute(
+                "UPDATE session SET push_endpoint = ?, push_p256dh = ?, push_auth = ?, push_app = ? WHERE id = ?",
+                params![s.endpoint, s.p256dh, s.auth, s.app.then_some(1), user.session],
+            )?)
+        })?;
         for r in &s.reminders {
-            tx.execute(
+            op.db.execute(
                 "UPDATE message SET push_at = ?1 WHERE id = ?2 AND user_id = ?3 AND seq = ?4 AND ?1 > ?5 AND deleted_at IS NULL",
                 params![r.at, r.id, user.id, r.seq, now()],
             )?;
         }
-        Ok(tx.commit()?)
+        op.after(|app, _| app.reminders.notify_one());
+        Ok(StatusCode::NO_CONTENT)
     })
-    .await?;
-    app.changed.send_replace(());
-    Ok(StatusCode::NO_CONTENT)
+    .await
 }
 
-pub async fn unsubscribe(State(app): State<Arc<App>>, user: User) -> Result<StatusCode> {
-    app.run(move |db| Ok(db.execute("UPDATE session SET push_endpoint = NULL WHERE id = ?", [user.session])?)).await?;
-    app.changed.send_replace(()); // the times are deleted in due()
+fn forget(op: &Op, session: i64) -> Result<()> {
+    changes(op, || Ok(op.db.execute("UPDATE session SET push_endpoint = NULL WHERE id = ?", [session])?))
+}
+
+pub async fn unsubscribe(State(app): State<Arc<App>>, auth: Auth) -> Result<StatusCode> {
+    app.signed_in(auth, |op| forget(op, op.user.session)).await?;
     Ok(StatusCode::NO_CONTENT)
 }
 
 pub struct Push {
+    user: i64,
     session: i64,
     endpoint: String,
     p256dh: String,
@@ -129,23 +146,27 @@ pub struct Push {
 }
 
 /// Tells the account's other phones about a changed reminder. `note` is the way the app gets it from everywhere else.
-pub fn for_apps(tx: &Transaction, user: &User, id: &str, note: &str) -> Result<Vec<Push>> {
+pub fn tell_apps(op: &Op, id: &str, note: Vec<u8>) -> Result<()> {
     // The app asks for a note that is too long.
-    let text = if note.len() > SIZE { json!({ "id": id }).to_string() } else { note.to_string() };
-    let apps = tx
+    let text = String::from_utf8(note).ok().filter(|n| n.len() <= SIZE).unwrap_or_else(|| json!({ "id": id }).to_string());
+    let user = op.user;
+    let apps = op
+        .db
         .prepare_cached(
             "SELECT id, push_endpoint, push_p256dh, push_auth FROM session
              WHERE user_id = ? AND push_endpoint IS NOT NULL AND push_app = 1 AND id <> ?",
         )?
         .query_map([user.id, user.session], |r| {
-            Ok(Push { session: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, text: text.clone(), ttl: 28 * 86_400 })
+            let text = text.clone();
+            Ok(Push { user: user.id, session: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, text, ttl: 28 * 86_400 })
         })?
         .collect::<rusqlite::Result<_>>()?;
-    Ok(apps)
+    op.after(|app, _| app.send_pushes(apps));
+    Ok(())
 }
 
-/// What has to be sent now, and when to look again.
-fn due(db: &mut Connection) -> Result<(Vec<Push>, Option<i64>)> {
+/// What has to be sent now, when to look again, and a number that changes when another process writes to the database.
+fn due(db: &mut Connection) -> Result<(Vec<Push>, Option<i64>, i64)> {
     let tx = db.transaction()?;
     let now = now();
     // Nobody wants them anymore: turned off, signed out or expired. Then the server shouldn't know the times either.
@@ -156,7 +177,7 @@ fn due(db: &mut Connection) -> Result<(Vec<Push>, Option<i64>)> {
     )?;
     let pushes = tx
         .prepare_cached(
-            "SELECT s.id, s.push_endpoint, s.push_p256dh, s.push_auth, m.id, m.data FROM message m
+            "SELECT s.id, s.push_endpoint, s.push_p256dh, s.push_auth, m.id, m.data, m.user_id FROM message m
              JOIN session s ON s.user_id = m.user_id AND s.push_endpoint IS NOT NULL AND s.push_app IS NULL
              WHERE m.push_at <= ?",
         )?
@@ -166,32 +187,36 @@ fn due(db: &mut Connection) -> Result<(Vec<Push>, Option<i64>)> {
             if text.len() > SIZE {
                 text = json!({ "id": id }).to_string(); // the browser may have the note already
             }
-            Ok(Push { session: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, text, ttl: 86_400 })
+            Ok(Push { user: r.get(6)?, session: r.get(0)?, endpoint: r.get(1)?, p256dh: r.get(2)?, auth: r.get(3)?, text, ttl: 86_400 })
         })?
         .collect::<rusqlite::Result<_>>()?;
     tx.execute("UPDATE message SET push_at = NULL WHERE push_at <= ?", [now])?;
     let next = tx.query_row("SELECT min(push_at) FROM message WHERE push_at IS NOT NULL", [], |r| r.get(0)).optional()?.flatten();
+    let version = tx.query_row("PRAGMA data_version", [], |r| r.get(0))?;
     tx.commit()?;
-    Ok((pushes, next))
+    Ok((pushes, next, version))
 }
 
 impl App {
-    pub fn send_pushes(self: &Arc<Self>, pushes: Vec<Push>) {
+    fn send_pushes(self: &Arc<Self>, pushes: Vec<Push>) {
         for p in pushes {
-            tokio::spawn(self.clone().deliver(p));
+            self.tasks.spawn(self.clone().deliver(p));
         }
     }
 
     pub async fn push_reminders(self: Arc<Self>) {
-        let mut changed = self.changed.subscribe();
+        let mut version: Option<i64> = None;
         loop {
-            changed.borrow_and_update();
-            let (pushes, next) = self.run(due).await.unwrap_or_default();
+            let (pushes, next, now_at) = self.run(due).await.unwrap_or_default();
             self.send_pushes(pushes);
+            // `passwd` or `erase` have signed somebody out, and their connections are still open.
+            if version.replace(now_at).is_some_and(|v| v != now_at) {
+                self.hub.restart();
+            }
             // At least once a minute, because the clock may be changed or the computer may have slept.
             let wait = next.map_or(60_000, |t| (t - now()).clamp(0, 60_000));
             tokio::select! {
-                _ = changed.changed() => {}
+                _ = self.reminders.notified() => {}
                 _ = tokio::time::sleep(Duration::from_millis(wait as u64)) => {}
             }
         }
@@ -208,16 +233,12 @@ impl App {
                 Some(200..=299) => return,
                 Some(404 | 410) => {
                     // The browser has dropped the subscription.
-                    let gone = p.clone();
-                    let _ = self
-                        .run(move |db| {
-                            Ok(db.execute(
-                                "UPDATE session SET push_endpoint = NULL WHERE id = ? AND push_endpoint = ?",
-                                params![gone.session, gone.endpoint],
-                            )?)
-                        })
-                        .await;
-                    self.changed.send_replace(());
+                    let who = p.clone();
+                    let who = move |db: &Connection| {
+                        let mut q = db.prepare("SELECT last_seq FROM session JOIN user u ON u.id = user_id WHERE session.id = ? AND push_endpoint = ?")?;
+                        Ok((User::visitor(who.user), q.query_row(params![who.session, who.endpoint], |r| r.get(0))?, who.session))
+                    };
+                    let _ = self.act(who, forget).await;
                     return;
                 }
                 Some(s @ (400..=428 | 430..=499)) => return eprintln!("error: a reminder was refused with status {s}"),
@@ -267,9 +288,9 @@ fn encrypt(p: &Push) -> Option<Vec<u8>> {
 }
 
 fn hmac(key: &[u8], parts: &[&[u8]]) -> [u8; 32] {
-    let mut mac = <Hmac<Sha256> as Mac>::new_from_slice(key).expect("any length works");
+    let mut mac = Context::with_key(&Key::new(HMAC_SHA256, key));
     parts.iter().for_each(|p| mac.update(p));
-    mac.finalize().into_bytes().into()
+    mac.sign().as_ref().try_into().expect("32 bytes")
 }
 
 /// RFC 8291. HKDF for up to 32 bytes is two rounds of HMAC.
@@ -277,12 +298,16 @@ fn seal(secret: &[u8], theirs: &[u8], mine: &[u8], auth: &[u8], salt: &[u8; 16],
     let shared = hmac(&hmac(auth, &[secret]), &[b"WebPush: info\0", theirs, mine, &[1]]);
     let root = hmac(salt, &[&shared]);
     let key = hmac(&root, &[b"Content-Encoding: aes128gcm\0\x01"]);
-    let nonce: [u8; 12] = hmac(&root, &[b"Content-Encoding: nonce\0\x01"])[..12].try_into().ok()?;
+    let nonce = hmac(&root, &[b"Content-Encoding: nonce\0\x01"])[..12].try_into().ok()?;
     let mut out = salt.to_vec();
     out.extend(4096u32.to_be_bytes());
     out.push(mine.len() as u8);
     out.extend(mine);
-    out.extend(Aes128Gcm::new_from_slice(&key[..16]).ok()?.encrypt(&Nonce::from(nonce), text).ok()?);
+    let start = out.len();
+    out.extend(text);
+    let key = LessSafeKey::new(UnboundKey::new(&AES_128_GCM, &key[..16]).ok()?);
+    let tag = key.seal_in_place_separate_tag(Nonce::assume_unique_for_key(nonce), Aad::empty(), &mut out[start..]).ok()?;
+    out.extend(tag.as_ref());
     Some(out)
 }
 

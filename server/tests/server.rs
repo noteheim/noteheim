@@ -109,27 +109,120 @@ impl Client {
             Err(_) => (0, Value::Null),
         }
     }
+    /// The answers for these notes.
+    fn put(&self, notes: Value) -> Vec<Value> {
+        let (status, v) = self.call("PUT", "/api/messages", json!({ "messages": notes }));
+        assert_eq!(status, 200, "{v}");
+        v["messages"].as_array().unwrap().clone()
+    }
     fn send(&self, body: &str) -> String {
         let id = uuid();
-        assert_eq!(self.call("PUT", &format!("/api/messages/{id}"), json!({ "data": body })).0, 200);
+        assert!(self.put(json!([{ "id": id, "data": body }]))[0]["seq"].is_i64());
         id
+    }
+    /// The number of the last change.
+    fn cursor(&self) -> i64 {
+        self.call("GET", "/api/messages", Value::Null).1["cursor"].as_i64().unwrap()
     }
     fn list(&self, query: &str) -> Vec<Value> {
         let (status, v) = self.call("GET", &format!("/api/messages{query}"), Value::Null);
         assert_eq!(status, 200);
         v["messages"].as_array().unwrap().clone()
     }
-    fn events(&self, since: i64) -> Option<impl Iterator<Item = Value>> {
-        let r = self.req("GET", &format!("/api/events?since={since}")).call().ok()?;
-        let lines = BufReader::new(r.into_reader()).lines().map_while(Result::ok);
-        Some(lines.filter_map(|l| l.strip_prefix("data: ").map(|d| serde_json::from_str(d).unwrap())))
+    /// One of its links, with the state of the file or note.
+    fn link(&self, method: &str, target: &str, which: &str, body: Value) -> (u16, Value) {
+        self.call(method, &format!("/api/links/{target}/{which}"), body)
+    }
+    fn socket(&self, path: &str) -> Option<Socket> {
+        Socket::open(&self.base, path, &format!("Authorization: Bearer {}\r\n", self.token))
+    }
+    fn events(&self, since: i64) -> Option<Socket> {
+        self.socket(&format!("/api/events?since={since}"))
     }
     fn upload(&self, data: &[u8]) -> String {
         let id = uuid();
-        let meta = json!({ "id": id, "size": data.len() });
-        assert_eq!(self.call("POST", "/api/files", meta).0, 200);
-        self.req("PATCH", &format!("/api/files/{id}?offset=0")).send_bytes(data).unwrap();
+        self.req("PATCH", &format!("/api/files/{id}?offset=0&size={}", data.len())).send_bytes(data).unwrap();
         id
+    }
+}
+
+/// A WebSocket the way browsers have it. Reading it gives the messages until it's closed.
+struct Socket {
+    tcp: BufReader<TcpStream>,
+    head: String,
+    closed: Option<(u16, String)>,
+}
+
+impl Socket {
+    fn open(base: &str, path: &str, headers: &str) -> Option<Self> {
+        let mut tcp = TcpStream::connect(base.strip_prefix("http://").unwrap()).ok()?;
+        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        // The key and its answer are from the RFC.
+        let upgrade = "Upgrade: websocket\r\nConnection: Upgrade\r\nSec-WebSocket-Version: 13\r\nSec-WebSocket-Key: dGhlIHNhbXBsZSBub25jZQ==\r\n";
+        write!(tcp, "GET {path} HTTP/1.1\r\nHost: noteheim.test\r\n{upgrade}{headers}\r\n").ok()?;
+        let (mut tcp, mut head) = (BufReader::new(tcp), String::new());
+        while !head.ends_with("\r\n\r\n") {
+            if tcp.read_line(&mut head).ok()? == 0 {
+                return None;
+            }
+        }
+        assert!(head.starts_with("HTTP/1.1 101 ") && head.contains("s3pPLMBiTxaQ9kYGzzhZRbK+xOo="), "{head}");
+        Some(Self { tcp, head, closed: None })
+    }
+    fn frame(&mut self, kind: u8, text: &[u8]) {
+        let len = text.len() as u16;
+        let mut frame = vec![0x80 | kind, 0x80 | len.min(126) as u8];
+        if len >= 126 {
+            frame.extend(len.to_be_bytes());
+        }
+        frame.extend([1, 2, 3, 4]);
+        frame.extend(text.iter().zip([1u8, 2, 3, 4].iter().cycle()).map(|(b, m)| b ^ m));
+        let _ = self.tcp.get_mut().write_all(&frame);
+    }
+    fn say(&mut self, message: impl ToString) {
+        self.frame(1, message.to_string().as_bytes());
+    }
+    /// Why the server has closed it. Whatever comes before that is skipped.
+    fn end(mut self) -> (u16, String) {
+        while self.next().is_some() {}
+        self.closed.unwrap_or_default()
+    }
+    /// Nothing has come, and nothing comes for a moment.
+    fn quiet(&mut self) -> bool {
+        let tcp = self.tcp.get_ref();
+        tcp.set_read_timeout(Some(Duration::from_millis(200))).unwrap();
+        let quiet = self.tcp.buffer().is_empty() && tcp.peek(&mut [0]).is_err();
+        tcp.set_read_timeout(Some(Duration::from_secs(10))).unwrap();
+        quiet
+    }
+    fn read(&mut self) -> std::io::Result<Option<Value>> {
+        let mut head = [0; 2];
+        self.tcp.read_exact(&mut head)?;
+        let mut len = [0; 8];
+        match head[1] {
+            126 => self.tcp.read_exact(&mut len[6..])?,
+            127 => self.tcp.read_exact(&mut len)?,
+            n => len[7] = n,
+        }
+        let mut data = vec![0; u64::from_be_bytes(len) as usize];
+        self.tcp.read_exact(&mut data)?;
+        if head[0] == 0x88 {
+            self.closed = Some((u16::from_be_bytes([data[0], data[1]]), String::from_utf8(data[2..].to_vec()).unwrap()));
+            return Ok(None);
+        }
+        assert!(matches!(head[0], 0x81 | 0x8a));
+        Ok(Some(serde_json::from_slice(&data).unwrap_or_else(|_| String::from_utf8(data).unwrap().into())))
+    }
+}
+
+impl Iterator for Socket {
+    type Item = Value;
+    fn next(&mut self) -> Option<Value> {
+        match self.read() {
+            Ok(message) => message,
+            Err(e) if e.kind() == std::io::ErrorKind::WouldBlock => panic!("nothing has come"),
+            Err(_) => None,
+        }
     }
 }
 
@@ -147,8 +240,9 @@ fn sync_survives_crashes_disconnects_and_retries() {
                 let (mut cursor, mut state, mut round) = (0, BTreeMap::new(), 0);
                 loop {
                     round += 1;
-                    if let Some(events) = me.events(cursor) {
-                        for (i, e) in events.enumerate() {
+                    if let Some(mut events) = me.events(cursor) {
+                        for i in 0.. {
+                            let Some(e) = events.next() else { break };
                             assert_eq!(e["reset"], false);
                             for m in e["messages"].as_array().unwrap() {
                                 assert!(m["seq"].as_i64().unwrap() > cursor, "went backwards");
@@ -161,6 +255,9 @@ fn sync_survives_crashes_disconnects_and_retries() {
                             if i >= (round + n) % 7 {
                                 break;
                             }
+                            if e["more"] == true {
+                                events.say("more");
+                            }
                         }
                     }
                     sleep(Duration::from_millis(5));
@@ -169,7 +266,7 @@ fn sync_survives_crashes_disconnects_and_retries() {
         })
         .collect();
 
-    // Two devices write. Every request is retried until it is acknowledged, and some are sent twice.
+    // Two devices write one or two notes at once. Every request is retried until it is acknowledged, and some are sent twice.
     let writers: Vec<_> = (0..2)
         .map(|w| {
             let me = me.clone();
@@ -180,11 +277,16 @@ fn sync_survives_crashes_disconnects_and_retries() {
                     }
                 };
                 for i in 0..150 {
-                    let path = format!("/api/messages/{}", uuid());
-                    let body = json!({ "data": format!("w{w} m{i}") });
-                    retry("PUT", &path, body.clone());
+                    let (id, other) = (uuid(), uuid());
+                    let path = format!("/api/messages/{id}");
+                    let mut notes = json!([{ "id": id, "data": format!("w{w} m{i}") }]);
+                    if i % 5 == 0 {
+                        notes.as_array_mut().unwrap().push(json!({ "id": other, "data": "together" }));
+                    }
+                    let body = json!({ "messages": notes });
+                    retry("PUT", "/api/messages", body.clone());
                     match i % 5 {
-                        0 => retry("PUT", &path, body),
+                        0 => retry("PUT", "/api/messages", body),
                         1 => retry("PATCH", &path, json!({ "data": format!("w{w} m{i} edited") })),
                         2 => retry("DELETE", &path, Value::Null),
                         _ => {}
@@ -198,19 +300,19 @@ fn sync_survives_crashes_disconnects_and_retries() {
         server.lock().unwrap().crash_and_restart();
     }
     writers.into_iter().for_each(|w| w.join().unwrap());
-    let last = me.call("GET", "/api/messages", Value::Null).1["cursor"].as_i64().unwrap();
+    let last = me.cursor();
     *stop.lock().unwrap() = Some(last);
     let last_id = me.send("the end"); // wakes the readers
     let states: Vec<_> = readers.into_iter().map(|r| r.join().unwrap()).collect();
 
     for mut state in states {
         state.remove(&last_id);
-        assert_eq!(state.len(), 300, "lost or duplicated messages");
-        let live = state.values().filter(|m| m["deleted"] == false).count();
-        assert_eq!(live, 240);
+        assert_eq!(state.len(), 360, "lost or duplicated messages");
+        let live = state.values().filter(|m| m["data"].is_string()).count();
+        assert_eq!((live, state.values().filter(|m| m["deleted"] == true).count()), (300, 60));
         assert_eq!(state.values().filter(|m| m["data"].as_str().is_some_and(|d| d.ends_with("edited"))).count(), 60);
         let times: std::collections::BTreeSet<_> = state.values().map(|m| m["created_at"].as_i64()).collect();
-        assert_eq!(times.len(), 300, "the order must be unambiguous");
+        assert_eq!(times.len(), 360, "the order must be unambiguous");
     }
 }
 
@@ -240,37 +342,41 @@ fn another_device_gets_a_message_quickly() {
 fn messages_edit_delete_and_page() {
     let server = Server::start();
     let me = server.client("/api/setup", "me");
+    let edit = |id: &str, body: Value| me.call("PATCH", &format!("/api/messages/{id}"), body).1;
     let a = me.send("a");
     let file = me.upload(b"%PDF");
     let b = uuid();
-    let (status, m) = me.call("PUT", &format!("/api/messages/{b}"), json!({ "data": "b", "files": [file] }));
-    assert_eq!((status, &m["data"], &m["deleted"]), (200, &json!("b"), &json!(false)));
-    assert_eq!(me.call("PATCH", &format!("/api/messages/{a}"), json!({ "data": "changed" })).1["data"], "changed");
-    assert_eq!(me.call("PUT", &format!("/api/messages/{}", uuid()), json!({ "data": "" })).0, 400);
+    let new = json!([{ "id": b, "data": "b", "files": [file] }]);
+    let stored = me.put(new.clone()).remove(0);
+    assert_eq!(stored, json!({ "id": b, "created_at": stored["created_at"], "seq": 2 }), "the device has the rest");
+    assert_eq!(me.put(new), [json!({ "id": b, "data": "b", "created_at": stored["created_at"], "seq": 2 })], "and gets all of it if it asks again");
+    let m = edit(&a, json!({ "data": "changed" }));
+    assert_eq!(m, json!({ "id": a, "created_at": m["created_at"], "edited_at": m["edited_at"], "seq": 3 }));
+    assert!(m["edited_at"].is_i64());
+    assert_eq!(me.list("")[1]["data"], "changed");
 
     // A link preview changes only the version it was made for, and isn't an edit.
     let c = uuid();
-    let (path, seq) = (format!("/api/messages/{c}"), |m: &Value| m["seq"].as_i64().unwrap());
-    let first = me.call("PUT", &path, json!({ "data": "c" })).1;
-    let second = me.call("PATCH", &path, json!({ "data": "with preview", "seq": seq(&first) })).1;
-    assert_eq!((&second["data"], &second["edited_at"]), (&json!("with preview"), &Value::Null));
-    assert!(seq(&second) > seq(&first));
-    assert_eq!(me.call("PATCH", &path, json!({ "data": "late", "seq": seq(&first) })).1, second);
-    assert_eq!(me.call("DELETE", &path, Value::Null).0, 204);
-    assert_eq!(me.call("PATCH", &path, json!({ "data": "late", "seq": seq(&second) })).1["data"], Value::Null);
+    let first = me.put(json!([{ "id": c, "data": "c" }])).remove(0);
+    let second = edit(&c, json!({ "data": "with preview", "seq": first["seq"] }));
+    assert_eq!(second, json!({ "id": c, "created_at": first["created_at"], "seq": 5 }));
+    let late = edit(&c, json!({ "data": "late", "seq": first["seq"] }));
+    assert_eq!(late, json!({ "id": c, "data": "with preview", "created_at": first["created_at"], "seq": 5 }));
+    assert_eq!(me.call("DELETE", &format!("/api/messages/{c}"), Value::Null).0, 204);
+    let gone = json!({ "id": c, "deleted": true, "created_at": first["created_at"], "seq": 6 });
+    assert_eq!(edit(&c, json!({ "data": "late", "seq": second["seq"] })), gone);
 
     // Deleting removes the bytes, and wins over a late edit or create.
     assert!(server.dir.join("files").join(&file).exists());
     assert_eq!(me.call("DELETE", &format!("/api/messages/{b}"), Value::Null).0, 204);
     assert!(!server.dir.join("files").join(&file).exists());
-    assert_eq!(me.call("PATCH", &format!("/api/messages/{b}"), json!({ "data": "x" })).1["data"], Value::Null);
+    assert_eq!(edit(&b, json!({ "data": "x" }))["deleted"], true);
     let never_arrived = uuid();
     assert_eq!(me.call("DELETE", &format!("/api/messages/{never_arrived}"), Value::Null).0, 204);
-    assert_eq!(me.call("PUT", &format!("/api/messages/{never_arrived}"), json!({ "data": "x" })).1["deleted"], true);
+    assert_eq!(me.put(json!([{ "id": never_arrived, "data": "x" }]))[0]["deleted"], true);
 
-    for i in 0..120 {
-        me.send(&format!("m{i}"));
-    }
+    let notes = |from: usize| (from..from + 60).map(|i| json!({ "id": uuid(), "data": format!("m{i}") })).collect::<Value>();
+    (me.put(notes(0)), me.put(notes(60)));
     let first = me.list("");
     let second = me.list(&format!("?before={}", first[99]["created_at"]));
     assert_eq!((first.len(), &first[0]["data"], second.len()), (100, &json!("m119"), 21));
@@ -282,7 +388,79 @@ fn messages_edit_delete_and_page() {
     assert_eq!((page["messages"].as_array().unwrap().len(), &page["more"]), (2, &json!(true)));
 
     // A client that is ahead of the server (restored backup) is told to start over.
-    assert_eq!(me.events(9999).unwrap().next().unwrap()["reset"], true);
+    let mut events = me.events(9999).unwrap();
+    assert_eq!((&events.next().unwrap()["reset"], events.end().0), (&json!(true), 1000));
+}
+
+#[test]
+fn many_notes_in_one_request() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let known = me.send("known");
+    let new = |data: &str| json!({ "id": uuid(), "data": data });
+    let notes = json!([new("one"), { "id": known, "data": "again" }, new(""), { "id": "x", "data": "x" }, { "id": uuid(), "data": "x", "files": [uuid()] }, new("two")]);
+    let answers = me.put(notes.clone());
+    // One that is refused doesn't stop the others.
+    let refused = |i: usize, status: u16, error: &str| assert_eq!(answers[i], json!({ "id": notes[i]["id"], "status": status, "error": error }));
+    refused(2, 400, "The message is empty");
+    refused(3, 400, "Invalid id");
+    refused(4, 409, "files_missing");
+    assert_eq!((answers.len(), &answers[0]["seq"], &answers[1]["data"], &answers[5]["seq"]), (6, &json!(2), &json!("known"), &json!(3)));
+    assert_eq!(answers[5]["id"], notes[5]["id"]);
+    assert_eq!(me.list("").iter().map(|m| m["data"].as_str().unwrap()).collect::<Vec<_>>(), ["two", "one", "known"]);
+
+    let many = |n: usize, data: &str| me.call("PUT", "/api/messages", json!({ "messages": (0..n).map(|_| new(data)).collect::<Value>() })).0;
+    assert_eq!((many(201, "x"), many(2, &"x".repeat(950_000))), (400, 413));
+    assert_eq!((many(0, ""), many(200, "x"), me.cursor()), (200, 200, 203), "nothing of the others was saved");
+
+    // A device gets them in parts, and the next one only when it asks for it.
+    let mut events = me.events(0).unwrap();
+    let first = events.next().unwrap();
+    assert_eq!((first["messages"].as_array().unwrap().len(), &first["cursor"], &first["more"]), (200, &json!(200), &json!(true)));
+    me.send("last");
+    assert!(events.quiet());
+    events.say("more");
+    let rest = events.next().unwrap();
+    assert_eq!((rest["messages"].as_array().unwrap().len(), &rest["cursor"], &rest["more"]), (4, &json!(204), &json!(false)));
+    assert!(events.quiet());
+}
+
+#[test]
+fn a_socket_does_not_get_its_own_notes_back() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let open = |name: &str| me.socket(&format!("/api/events?since={}&as={name}", me.cursor())).unwrap();
+    let put = |from: &str, data: &str| {
+        let id = uuid();
+        assert_eq!(me.call("PUT", "/api/messages", json!({ "messages": [{ "id": id, "data": data }], "from": from })).0, 200);
+        id
+    };
+    let (mut mine, mut other) = (open("tab00001"), open("tab00002"));
+    (mine.next(), other.next());
+
+    let id = put("tab00001", "one");
+    assert_eq!(mine.next().unwrap(), json!({ "messages": [], "cursor": 1, "reset": false, "more": false }));
+    assert_eq!(other.next().unwrap()["messages"][0]["data"], "one");
+    me.call("PATCH", &format!("/api/messages/{id}"), json!({ "data": "two", "from": "tab00001" }));
+    assert_eq!((&mine.next().unwrap()["cursor"], &other.next().unwrap()["messages"][0]["data"]), (&json!(2), &json!("two")));
+    // From somebody else, and from nobody in particular
+    put("tab00002", "three");
+    assert_eq!((&mine.next().unwrap()["messages"][0]["data"], &other.next().unwrap()["messages"]), (&json!("three"), &json!([])));
+    put("x", "four");
+    assert_eq!((&mine.next().unwrap()["messages"][0]["data"], &other.next().unwrap()["messages"][0]["data"]), (&json!("four"), &json!("four")));
+
+    // A socket that has missed something gets everything.
+    let mut late = me.socket("/api/events?since=0&as=tab00003").unwrap();
+    assert_eq!(late.next().unwrap()["messages"].as_array().unwrap().len(), 3);
+    for _ in 0..2 {
+        me.put((0..150).map(|_| json!({ "id": uuid(), "data": "x" })).collect());
+    }
+    let mut late = me.socket("/api/events?since=0&as=tab00004").unwrap();
+    assert_eq!(late.next().unwrap()["more"], true);
+    put("tab00004", "mine");
+    late.say("more");
+    let rest = late.next().unwrap();
+    assert_eq!((rest["messages"].as_array().unwrap().last().unwrap()["data"].as_str(), &rest["cursor"]), (Some("mine"), &json!(305)));
 }
 
 #[test]
@@ -290,9 +468,7 @@ fn notes_from_before_there_was_a_server_keep_their_time() {
     let server = Server::start();
     let me = server.client("/api/setup", "me");
     let put = |client: &Client, data: &str, at: i64| {
-        let (status, m) = client.call("PUT", &format!("/api/messages/{}", uuid()), json!({ "data": data, "created_at": at }));
-        assert_eq!(status, 200);
-        m["created_at"].as_i64().unwrap()
+        client.put(json!([{ "id": uuid(), "data": data, "created_at": at }]))[0]["created_at"].as_i64().unwrap()
     };
     me.send("now");
     let now = me.list("")[0]["created_at"].as_i64().unwrap();
@@ -318,17 +494,18 @@ fn accounts_are_isolated() {
     let eve = server.client("/api/login", "eve");
     let file = me.upload(b"secret");
     let id = uuid();
-    me.call("PUT", &format!("/api/messages/{id}"), json!({ "data": "secret", "files": [file] }));
+    me.put(json!([{ "id": id, "data": "secret", "files": [file] }]));
     let path = format!("/api/messages/{id}");
 
     assert_eq!(eve.list("").len(), 0);
     assert_eq!(eve.events(0).unwrap().next().unwrap()["messages"], json!([]));
     assert_eq!(eve.call("PATCH", &path, json!({ "data": "x" })).0, 404);
     assert_eq!(eve.call("DELETE", &path, Value::Null).0, 404);
-    assert_eq!(eve.call("PUT", &path, json!({ "data": "x" })).0, 409);
-    assert_eq!(eve.call("PUT", &format!("/api/messages/{}", uuid()), json!({ "data": "x", "files": [file] })).0, 409);
+    for m in eve.put(json!([{ "id": id, "data": "x" }, { "id": uuid(), "data": "x", "files": [file] }])) {
+        assert_eq!((&m["status"], &m["data"]), (&json!(409), &Value::Null));
+    }
     assert_eq!(eve.call("GET", &format!("/files/{file}"), Value::Null).0, 404);
-    assert_eq!(eve.call("PATCH", &format!("/api/files/{file}?offset=0"), json!("x")).0, 404);
+    assert_eq!(["offset=0", "offset=0&size=3"].map(|q| eve.call("PATCH", &format!("/api/files/{file}?{q}"), json!("x")).0), [404, 404]);
     assert_eq!(eve.call("GET", "/api/users", Value::Null).0, 403);
 
     let get = |k: &str| ureq::get(&format!("{}/files/{file}?k={k}", me.base)).call();
@@ -339,12 +516,69 @@ fn accounts_are_isolated() {
     // The media key opens nothing but media.
     assert!(ureq::get(&format!("{}/api/messages?k={}", me.base, me.media)).call().is_err());
 
-    // Signing a device out ends its open event stream.
-    let mut stream = eve.events(0).unwrap();
-    stream.next();
+    // What one of them does reaches the other one's socket in no way at all.
+    let (mut on_me, mut on_eve) = (me.events(me.cursor()).unwrap(), eve.events(0).unwrap());
+    (on_me.next(), on_eve.next());
+    let note = me.send("x");
+    me.link("PUT", &note, "read", json!({ "kind": "note", "data": "x", "seq": 1 }));
+    me.call("PUT", &format!("/api/messages/{note}/poll"), json!({ "data": "x", "names": "none", "options": ["x"] }));
+    me.call("PUT", &format!("/api/messages/{note}/poll/vote"), json!({ "data": "x", "removed": 0 }));
+    me.call("DELETE", &format!("/api/messages/{note}"), Value::Null);
+    assert!(on_eve.quiet() && !on_me.quiet());
+
+    // Signing a device out ends its open socket.
+    let mut other = server.client("/api/login", "eve").events(0).unwrap();
+    other.next();
     assert_eq!(eve.call("POST", "/api/logout", Value::Null).0, 204);
-    assert!(stream.next().is_none());
+    assert_eq!(on_eve.end(), (4401, "Please sign in".into()));
+    assert!(other.quiet());
     assert_eq!(eve.call("GET", "/api/me", Value::Null).0, 401);
+}
+
+#[test]
+fn who_may_open_a_socket() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let open = |headers: &str| Socket::open(&me.base, "/api/events?since=0", headers).unwrap();
+    let mut first = open(&format!("Sec-WebSocket-Protocol: noteheim, {}\r\n", me.token));
+    assert!(first.head.to_lowercase().contains("sec-websocket-protocol: noteheim\r\n"));
+    let first = first.next().unwrap();
+    assert_eq!((&first["me"]["name"], &first["push"], &first["lists"]), (&json!("me"), &json!(false), &json!([])));
+
+    // Any page can make a browser open one, together with the cookie.
+    let cookie = format!("Cookie: noteheim={}\r\n", me.token);
+    for (origin, ok) in [("Origin: https://noteheim.test\r\n", true), ("Origin: https://evil.test\r\n", false), ("", false), ("Origin: null\r\n", false),
+        ("Origin: https://notes.test\r\nX-Forwarded-Host: notes.test\r\n", true)] {
+        let mut socket = open(&format!("{cookie}{origin}"));
+        if ok {
+            assert!(socket.next().unwrap()["me"].is_object());
+        } else {
+            assert_eq!(socket.end().0, 4403, "{origin}");
+        }
+    }
+    assert_eq!([open("").end().0, open("Authorization: Bearer x\r\n").end().0], [4401, 4401]);
+    assert_eq!(me.call("GET", "/api/events?since=0", Value::Null).0, 426);
+
+    // Only short messages that mean something
+    let mut socket = me.events(0).unwrap();
+    socket.next();
+    socket.say("ping");
+    assert_eq!(socket.next().unwrap(), "pong");
+    socket.frame(9, b"x");
+    assert_eq!(socket.next().unwrap(), "x");
+    for wrong in ["", "hello", "more", "{}", r#"{"watch":{"id":"x"}}"#, &"x".repeat(1301)] {
+        let mut socket = me.events(0).unwrap();
+        socket.next();
+        socket.say(wrong);
+        assert_eq!(socket.end().0, 1008, "{wrong}");
+    }
+
+    // The tabs of one browser are limited, and the oldest one ends.
+    let mut tabs: Vec<_> = (0..21).map(|_| me.events(0).unwrap()).collect();
+    tabs.iter_mut().skip(1).for_each(|t| assert!(t.next().unwrap()["me"].is_object()));
+    assert_eq!(tabs.remove(0).end().0, 1008);
+    me.send("x");
+    assert!(tabs.iter_mut().all(|t| t.next().unwrap()["messages"][0]["data"] == "x"));
 }
 
 #[test]
@@ -371,9 +605,7 @@ fn signing_in() {
     assert_eq!((change("wrong"), change("password1")), (400, 204));
     assert_eq!((login("password1").0, login("password2").1["key"].clone()), (401, json!("k3")));
 
-    // Apps from before the encryption send the password itself. They are told to update.
-    let old = post("/api/login", json!({ "name": "me", "password": "password2", "native": true }));
-    assert!(old.0 == 400 && old.1["error"].as_str().unwrap().contains("newer app"));
+    assert_eq!(me.call("GET", "/api/status", Value::Null).1["api"], 1);
 
     let web = ureq::post(&format!("{}/api/login", me.base))
         .set("X-Forwarded-Proto", "https")
@@ -434,7 +666,7 @@ fn strangers_cannot_fill_the_memory_or_lock_others_out() {
     assert_eq!(login("me", "password1"), 200);
     assert_eq!((0..6).map(|_| login("me", "wrong")).collect::<Vec<_>>(), [401, 401, 401, 401, 401, 429]);
     // Notes may be larger than what strangers can send.
-    assert_eq!(me.call("PUT", &format!("/api/messages/{}", uuid()), json!({ "data": "x".repeat(3_000_000) })).0, 200);
+    me.send(&"x".repeat(1_800_000));
     let file = me.upload(b"x");
     assert_eq!(me.req("PUT", &format!("/api/files/{file}/thumb")).send_bytes(&[1; 500_000]).unwrap().status(), 204);
 }
@@ -461,14 +693,14 @@ fn an_interrupted_upload_resumes() {
     drop(tcp);
     sleep(Duration::from_millis(200));
 
-    let message = format!("/api/messages/{}", uuid());
-    assert_eq!(me.call("PUT", &message, json!({ "data": "x", "files": [id] })).0, 409, "incomplete files can't be attached");
+    let note = json!([{ "id": uuid(), "data": "x", "files": [id] }]);
+    assert_eq!(me.put(note.clone())[0]["error"], "files_missing", "incomplete files can't be attached");
     let received = me.call("POST", "/api/files", meta).1["received"].as_u64().unwrap() as usize;
     assert!(received > 0 && received <= 2_000_000);
     // Overlap on purpose: a resume may repeat bytes that already arrived.
     let from = received - 1000;
     me.req("PATCH", &format!("/api/files/{id}?offset={from}")).send_bytes(&data[from..]).unwrap();
-    assert_eq!(me.call("PUT", &message, json!({ "data": "x", "files": [id] })).0, 200);
+    assert!(me.put(note)[0]["seq"].is_i64());
 
     let mut got = Vec::new();
     me.req("GET", &format!("/files/{id}")).call().unwrap().into_reader().read_to_end(&mut got).unwrap();
@@ -478,6 +710,21 @@ fn an_interrupted_upload_resumes() {
     let mut got = Vec::new();
     part.into_reader().read_to_end(&mut got).unwrap();
     assert_eq!(got, data[100..200]);
+
+    // One that fits into a single request is announced by it. Repeating it is harmless, and it can't become longer.
+    let small = uuid();
+    let send = |query: &str, data: &[u8]| match me.req("PATCH", &format!("/api/files/{small}?{query}")).send_bytes(data) {
+        Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_json::<Value>().unwrap()),
+        Err(e) => panic!("{e}"),
+    };
+    assert_eq!(send("offset=0", b"small").0, 404);
+    assert_eq!(send("offset=0&size=-1", b"small").0, 400);
+    for _ in 0..2 {
+        assert_eq!(send("offset=0&size=5", b"small"), (200, json!({ "received": 5 })));
+    }
+    assert_eq!(send("offset=0&size=50", b"longer").0, 400);
+    assert!(me.put(json!([{ "id": uuid(), "data": "x", "files": [small] }]))[0]["seq"].is_i64());
+    assert_eq!(me.req("GET", &format!("/files/{small}")).call().unwrap().into_string().unwrap(), "small");
 }
 
 #[test]
@@ -486,38 +733,44 @@ fn a_public_link_works_until_it_is_revoked() {
     let me = server.client("/api/setup", "me");
     me.call("POST", "/api/users", json!({ "name": "eve", "auth": auth("password1") }));
     let eve = server.client("/api/login", "eve");
-    let file = me.upload(b"0123456789");
-    let (share, note) = (format!("/api/files/{file}/share"), format!("/api/messages/{}", uuid()));
-    let create = |c: &Client| c.call("PUT", &share, json!({ "data": "sealed" }));
+    let (file, note) = (me.upload(b"0123456789"), uuid());
+    let create = |c: &Client| c.link("PUT", &file, "read", json!({ "kind": "file", "data": "sealed" }));
     assert_eq!(create(&me).0, 404, "not in a note yet");
-    me.call("PUT", &note, json!({ "data": "x", "files": [file] }));
+    me.put(json!([{ "id": note, "data": "x", "files": [file] }]));
 
-    let token = |v: Value| v["token"].as_str().unwrap().to_string();
+    let token = |v: Value| v["read"].as_str().unwrap().to_string();
     let first = token(create(&me).1);
-    assert_eq!(token(create(&me).1), first, "one link for a file");
-    let get = |path: String| ureq::get(&format!("{}/api/shares/{path}", me.base)).call(); // signed out
+    let state = json!({ "data": "sealed", "version": 1, "seq": 0, "read": first, "write": null });
+    assert_eq!((create(&me), me.call("GET", &format!("/api/links/{file}"), Value::Null)), ((200, state.clone()), (200, state)), "one link for a file");
+    let get = |path: String| ureq::get(&format!("{}/api/shared/{path}", me.base)).call(); // signed out
     let gone = |t: &str| [t.to_string(), format!("{t}/file")].map(|p| matches!(get(p), Err(ureq::Error::Status(404, _)))) == [true; 2];
-    assert_eq!(get(first.clone()).unwrap().into_json::<Value>().unwrap(), json!({ "data": "sealed" }));
+    assert_eq!(guest(&me, "GET", &first, Value::Null), (200, json!({ "data": "sealed" })));
     let res = get(format!("{first}/file")).unwrap();
     assert_eq!((res.header("cache-control"), res.header("content-type")), (Some("no-store"), Some("application/octet-stream")));
     assert_eq!(res.into_string().unwrap(), "0123456789");
     assert!(gone("x") && gone(&file));
+    assert_eq!(visit(&me, &first).end().0, 4404, "nothing to follow");
 
-    // Nobody else sees the link, makes one or revokes it.
-    assert_eq!((create(&eve).0, eve.call("DELETE", &share, Value::Null).0), (404, 404));
-    assert_eq!(eve.call("GET", "/api/shares", Value::Null).1, json!([]));
-    assert!(ureq::get(&format!("{}/api/shares", me.base)).call().is_err());
-    let mine = me.call("GET", "/api/shares", Value::Null).1;
-    assert_eq!((&mine[0]["token"], &mine[0]["file_id"], mine.as_array().unwrap().len()), (&json!(first), &json!(file), 1));
+    // Nobody else sees the link, makes one or revokes it, and nobody changes the file.
+    assert_eq!((create(&eve).0, eve.link("DELETE", &file, "read", Value::Null).0, eve.call("GET", &format!("/api/links/{file}"), Value::Null).0), (404, 404, 404));
+    assert_eq!(eve.call("GET", "/api/links", Value::Null).1, json!([]));
+    assert!(ureq::get(&format!("{}/api/links", me.base)).call().is_err());
+    let mine = me.call("GET", "/api/links", Value::Null).1;
+    assert_eq!(mine, json!([{ "token": first, "kind": "file", "file_id": file, "message_id": note, "write": false, "created_at": mine[0]["created_at"] }]));
+    let new = |target: &str, which: &str, kind: &str, n: usize| me.link("PUT", target, which, json!({ "kind": kind, "data": "x".repeat(n) })).0;
+    assert_eq!([new(&file, "write", "file", 1), new(&file, "other", "file", 1), new(&file, "read", "note", 1), new(&note, "read", "file", 1), new(&file, "read", "x", 1)], [400, 404, 404, 404, 400]);
+    assert_eq!(guest(&me, "PUT", &first, json!({ "data": "x", "version": 1 })).0, 404);
 
     server.crash_and_restart();
     assert!(get(first.clone()).is_ok());
-    assert_eq!(me.call("DELETE", &share, Value::Null).0, 204);
+    assert_eq!(me.link("DELETE", &file, "read", Value::Null), (200, json!({ "data": "sealed", "version": 1, "seq": 0, "read": null, "write": null })));
     assert!(gone(&first));
+    assert_eq!(me.link("DELETE", &file, "read", Value::Null).0, 200, "nothing to do is fine");
+    assert_eq!([new(&file, "read", "file", 0), new(&file, "read", "file", 16385)], [400, 413]);
     // Sharing again doesn't bring the old link back. Deleting the note ends the new one too.
     let second = token(create(&me).1);
     assert!(second != first && gone(&first) && get(second.clone()).is_ok());
-    assert_eq!(me.call("DELETE", &note, Value::Null).0, 204);
+    assert_eq!(me.call("DELETE", &format!("/api/messages/{note}"), Value::Null).0, 204);
     assert!(gone(&second));
 }
 
@@ -528,36 +781,29 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     me.call("POST", "/api/users", json!({ "name": "eve", "auth": auth("password1") }));
     let eve = server.client("/api/login", "eve");
     let (id, other) = (me.send("list"), me.send("another list"));
-    let list = format!("/api/messages/{id}/list");
-    let link = |c: &Client, method: &str, kind: &str| c.call(method, &format!("{list}/{kind}"), if method == "PUT" { json!({ "data": "one", "seq": 1 }) } else { Value::Null });
+    let list = format!("/api/links/{id}");
+    let link = |c: &Client, method: &str, which: &str| c.link(method, &id, which, if method == "PUT" { json!({ "kind": "note", "data": "one", "seq": 1 }) } else { Value::Null });
     let text = |v: &Value| v.as_str().unwrap().to_string();
-    // Signed out.
-    let guest = |method: &str, token: &str, body: Value| {
-        let req = ureq::request(method, &format!("{}/api/shares/{token}", me.base));
-        match if body.is_null() { req.call() } else { req.send_json(body) } {
-            Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_json::<Value>().unwrap_or(Value::Null)),
-            Err(e) => panic!("{e}"),
-        }
-    };
+    let guest = |method: &str, token: &str, body: Value| guest(&me, method, token, body); // signed out
 
     let none = json!({ "data": null, "version": null, "seq": null, "read": null, "write": null });
     assert_eq!(me.call("GET", &list, Value::Null), (200, none.clone()));
-    assert_eq!((link(&eve, "PUT", "read").0, link(&me, "PUT", "admin").0, me.call("PUT", &list, json!({ "data": "x" })).0), (404, 404, 409));
+    assert_eq!((link(&eve, "PUT", "read").0, link(&me, "PUT", "admin").0, me.call("PUT", &list, json!({ "data": "x", "version": 1 })).0), (404, 404, 409));
     let read = text(&link(&me, "PUT", "read").1["read"]);
     let both = link(&me, "PUT", "write").1;
     let write = text(&both["write"]);
     assert_eq!((&both["read"], &both["version"], &both["seq"]), (&json!(read), &json!(1), &json!(1)));
     assert_eq!(link(&me, "PUT", "write").1, both, "asking again returns the same");
-    let shares = me.call("GET", "/api/shares", Value::Null).1;
-    let mut kinds: Vec<_> = shares.as_array().unwrap().iter().map(|s| (text(&s["list"]), text(&s["token"]), text(&s["message_id"]))).collect();
-    kinds.sort();
-    assert_eq!(kinds, [("read".into(), read.clone(), id.clone()), ("write".into(), write.clone(), id.clone())]);
+    let all = me.call("GET", "/api/links", Value::Null).1;
+    let mut all: Vec<_> = all.as_array().unwrap().iter().map(|l| (l["write"] == true, text(&l["token"]), text(&l["message_id"]), text(&l["kind"]), &l["file_id"])).collect();
+    all.sort_by_key(|l| l.0);
+    assert_eq!(all, [(false, read.clone(), id.clone(), "note".into(), &Value::Null), (true, write.clone(), id.clone(), "note".into(), &Value::Null)]);
 
     // Everything else of the account stays out of reach.
     for (what, body) in [("GET", Value::Null), ("PUT", json!({ "data": "x", "version": 1 })), ("DELETE", Value::Null)] {
         assert_eq!(eve.call(what, &list, body).0, if what == "DELETE" { 405 } else { 404 });
     }
-    assert_eq!((link(&eve, "DELETE", "read").0, eve.call("GET", "/api/shares", Value::Null).1), (404, json!([])));
+    assert_eq!((link(&eve, "DELETE", "read").0, eve.call("GET", "/api/links", Value::Null).1), (404, json!([])));
     assert_eq!(ureq::put(&format!("{}{list}", me.base)).set("Authorization", &format!("Bearer {write}")).send_json(json!({ "data": "x", "version": 1 })).unwrap_err().into_response().unwrap().status(), 401);
 
     // One can only look, and doesn't find out about the other one.
@@ -567,22 +813,21 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     assert_eq!(guest("PUT", "x", json!({ "data": "forged", "version": 1 })).0, 404);
 
     // The devices hear about a change, and so does whoever looks. The note itself is only changed by a device.
-    let cursor = me.list("")[0]["seq"].as_i64().unwrap();
+    let cursor = me.cursor();
     let mut device = me.events(cursor).unwrap();
     let mut on_eve = eve.events(0).unwrap();
     assert_eq!(device.next().unwrap()["lists"], json!([{ "id": id, "version": 1, "seq": 1 }]));
-    assert!(on_eve.next().unwrap().get("lists").is_none());
-    let visit = |token: &str| {
-        let r = ureq::get(&format!("{}/api/shares/{token}/live", me.base)).call().unwrap();
-        BufReader::new(r.into_reader()).lines().map_while(Result::ok).filter_map(|l| l.strip_prefix("data: ").map(|d| serde_json::from_str::<Value>(d).unwrap()))
-    };
-    let (mut looks, mut writes) = (visit(&read), visit(&write));
+    assert_eq!(on_eve.next().unwrap()["lists"], json!([]));
+    let (mut looks, mut writes) = (visit(&me, &read), visit(&me, &write));
     assert_eq!((&looks.next().unwrap()["list"]["data"], &writes.next().unwrap()["list"]["write"]), (&json!("one"), &json!(true)));
     assert_eq!(guest("PUT", &write, json!({ "data": "two", "version": 1 })), (200, json!({ "data": "two", "version": 2, "write": true })));
     assert_eq!(looks.next().unwrap(), json!({ "list": { "data": "two", "version": 2, "write": false } }));
     assert_eq!(writes.next().unwrap()["list"]["data"], "two");
-    let e = device.next().unwrap();
-    assert_eq!((&e["lists"], &e["messages"], &e["cursor"]), (&json!([{ "id": id, "version": 2, "seq": 0 }]), &json!([]), &json!(cursor)));
+    assert_eq!(device.next().unwrap(), json!({ "lists": [{ "id": id, "version": 2, "seq": 0 }] }));
+    // Somebody with another link of the account hears nothing.
+    let another = text(&me.link("PUT", &other, "read", json!({ "kind": "note", "data": "x", "seq": 2 })).1["read"]);
+    let mut on_another = visit(&me, &another);
+    on_another.next();
     assert_eq!(me.list("").iter().map(|m| text(&m["data"])).collect::<Vec<_>>(), ["another list", "list"]);
 
     // Whoever has seen an older version gets the current one instead, guests and devices.
@@ -592,6 +837,7 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     let (status, now) = me.call("PUT", &list, json!({ "data": "three", "version": 2, "seq": 9 }));
     assert_eq!((status, &now["data"], &now["version"], &now["seq"]), (200, &json!("three"), &json!(3), &json!(9)));
     assert_eq!(looks.next().unwrap()["list"]["data"], "three");
+    assert!(on_another.quiet() && on_eve.quiet());
 
     // Too much, for one request and for a minute.
     let long = |n: usize| json!({ "data": "x".repeat(n), "version": 0 });
@@ -603,10 +849,10 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
 
     // Each one is revoked by itself, at once. The copy as it was comes back.
     server.crash_and_restart();
-    let mut looks = BufReader::new(ureq::get(&format!("{}/api/shares/{read}/live", me.base)).call().unwrap().into_reader()).lines().map_while(Result::ok).filter(|l| l.starts_with("data"));
+    let mut looks = visit(&me, &read);
     looks.next();
     assert_eq!(guest("PUT", &write, json!({ "data": "four", "version": 3 })).0, 200);
-    assert!(looks.next().unwrap().contains("four"));
+    assert_eq!(looks.next().unwrap()["list"]["data"], "four");
     let last = link(&me, "DELETE", "write").1;
     assert_eq!((&last["data"], &last["seq"]), (&json!("four"), &json!(0)));
     assert_eq!((guest("GET", &write, Value::Null).0, guest("PUT", &write, json!({ "data": "five", "version": 4 })).0, guest("GET", &read, Value::Null).0), (404, 404, 200));
@@ -614,34 +860,20 @@ fn a_checklist_has_a_link_to_look_and_another_one_to_change_it() {
     assert_ne!(again, write);
     assert_eq!(guest("GET", &again, Value::Null).1["data"], "four", "a new link doesn't put an old copy there");
     assert_eq!(link(&me, "DELETE", "read").0, 200);
-    assert_eq!((looks.next().unwrap().as_str(), looks.next()), ("data: {\"over\":true}", None));
+    assert_eq!((looks.next().unwrap(), looks.end().0), (json!({ "over": true }), 1000));
     assert_eq!((guest("GET", &read, Value::Null).0, guest("GET", &again, Value::Null).0), (404, 200));
 
-    // An older app revokes both at once. Deleting the note does it too, and leaves nothing behind.
+    // Saving the note can revoke both. Deleting it does too, and leaves nothing behind.
     link(&me, "PUT", "read");
-    assert_eq!(me.call("DELETE", &format!("/api/messages/{id}/share"), Value::Null).0, 204);
+    assert!(me.call("PATCH", &format!("/api/messages/{id}"), json!({ "data": "list", "unlink": true })).1["seq"].is_i64());
     assert_eq!((me.call("GET", &list, Value::Null).1, guest("GET", &again, Value::Null).0), (none, 404));
     let last = text(&link(&me, "PUT", "write").1["write"]);
     assert_eq!(me.call("DELETE", &format!("/api/messages/{id}"), Value::Null).0, 204);
     assert_eq!((guest("GET", &last, Value::Null).0, link(&me, "PUT", "read").0, me.call("GET", &list, Value::Null).0), (404, 404, 404));
-    assert_eq!(me.call("GET", "/api/shares", Value::Null).1, json!([]));
-    assert_eq!(me.list("")[0]["id"], json!(other));
-
-    // The database of version 0.2.0 gets the new tables and column.
-    server.child.kill().unwrap();
-    server.child.wait().unwrap();
-    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch("DROP TABLE note_copy; DROP TABLE ballot; DROP TABLE poll_option; DROP TABLE poll; ALTER TABLE session DROP COLUMN push_app; PRAGMA user_version = 6").unwrap();
-    server.child = Server::spawn(&server.dir, server.port, &server.env);
-    let kept = text(&me.call("PUT", &format!("/api/messages/{other}/list/read"), json!({ "data": "x", "seq": 2 })).1["read"]);
-
-    // And the one of version 7 takes its links along.
-    server.child.kill().unwrap();
-    server.child.wait().unwrap();
-    let v7 = include_str!("../src/v7.sql");
-    let back = "INSERT INTO list_share SELECT message_n, data, version, seq, read_token, read_at, write_token, write_at FROM note_copy; DROP TABLE note_copy; ALTER TABLE session DROP COLUMN push_app; PRAGMA user_version = 8";
-    rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap().execute_batch(&format!("{v7}{back}")).unwrap();
-    server.child = Server::spawn(&server.dir, server.port, &server.env);
-    assert_eq!(guest("GET", &kept, Value::Null).1, json!({ "data": "x", "version": 1, "write": false }));
+    let left = me.call("GET", "/api/links", Value::Null).1;
+    assert_eq!((left.as_array().unwrap().len(), &left[0]["message_id"]), (1, &json!(other)));
+    let db = rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap();
+    assert_eq!(db.query_row("SELECT count(*) FROM shared", [], |r| r.get::<_, i64>(0)).unwrap(), 1);
 }
 
 #[test]
@@ -652,39 +884,45 @@ fn one_request_saves_a_snippet_and_what_is_behind_its_link() {
     let path = format!("/api/messages/{id}");
     let seq = || me.list("")[0]["seq"].clone();
     let save = |data: &str, copy: Value| me.call("PATCH", &path, json!({ "data": data, "copy": copy })).1;
-    let link = |kind: &str, data: &str| me.call("PUT", &format!("{path}/list/{kind}"), json!({ "data": data, "seq": seq() }));
+    let link = |kind: &str, data: &str| me.link("PUT", &id, kind, json!({ "kind": "note", "data": data, "seq": seq() }));
     let long = "x".repeat(512 * 1024);
     let read = link("read", &long).1["read"].as_str().unwrap().to_string();
-    let open = || ureq::get(&format!("{}/api/shares/{read}", me.base)).call().unwrap().into_json::<Value>().unwrap();
+    let open = || guest(&me, "GET", &read, Value::Null).1;
     assert_eq!(open()["data"], json!(long));
     assert_eq!((link("write", "x").0, link("other", "x").0), (413, 404));
 
     let mut device = me.events(seq().as_i64().unwrap()).unwrap();
     device.next();
     let saved = save("two", json!({ "data": "copy two", "version": 1 }));
-    assert_eq!((&saved["data"], &saved["linked"]), (&json!("two"), &json!({ "id": id, "version": 2, "seq": saved["seq"] })));
+    assert_eq!((saved.get("data"), &saved["linked"]), (None, &json!({ "id": id, "version": 2, "seq": saved["seq"] })));
     assert_eq!(open(), json!({ "data": "copy two", "version": 2, "write": false }));
-    let e = device.next().unwrap();
-    assert_eq!((&e["lists"][0]["seq"], &e["messages"][0]["data"]), (&saved["seq"], &json!("two")), "both at once, so nobody asks whether the copy is old");
+    let lists = device.next().unwrap();
+    assert_eq!((&lists["lists"][0]["seq"], &device.next().unwrap()["messages"][0]["data"]), (&saved["seq"], &json!("two")), "the copy first, so nobody asks whether it is old");
 
     // An old copy, an old note, and one that is too long. The note is always saved, if it isn't the old one.
     assert_eq!((&save("three", json!({ "data": "late", "version": 1 }))["linked"], &open()["data"]), (&Value::Null, &json!("copy two")));
     let stale = me.call("PATCH", &path, json!({ "data": "old", "seq": 1, "copy": { "data": "old", "version": 2 } })).1;
     assert_eq!((&stale["data"], &stale["linked"], &open()["data"]), (&json!("three"), &Value::Null, &json!("copy two")));
     let more = save("four", json!({ "data": format!("{long}x"), "version": 2 }));
-    assert_eq!((&more["data"], &more["linked"]), (&json!("four"), &Value::Null));
-    assert_eq!(me.call("PUT", &format!("{path}/list"), json!({ "data": format!("{long}x"), "version": 2 })).0, 413);
+    assert_eq!((more.get("data"), &more["linked"], &me.list("")[0]["data"]), (None, &Value::Null, &json!("four")));
+    assert_eq!(me.call("PUT", &format!("/api/links/{id}"), json!({ "data": format!("{long}x"), "version": 2 })).0, 413);
 
     // What a stranger has written isn't overwritten, and copies that strangers can change stay short.
     let write = link("write", "x").1["write"].as_str().unwrap().to_string();
     assert_eq!(save("five", json!({ "data": "x".repeat(48 * 1024 + 1), "version": 2 }))["linked"], Value::Null);
-    assert_eq!(ureq::put(&format!("{}/api/shares/{write}", me.base)).send_json(json!({ "data": "theirs", "version": 2 })).unwrap().status(), 200);
+    assert_eq!(guest(&me, "PUT", &write, json!({ "data": "theirs", "version": 2 })).0, 200);
     assert_eq!((&save("six", json!({ "data": "mine", "version": 3 }))["linked"], &open()["data"]), (&Value::Null, &json!("theirs")));
+}
+
+/// What somebody with a public link sees come in.
+fn visit(me: &Client, link: &str) -> Socket {
+    let (token, voter) = link.split_once('?').unwrap_or((link, ""));
+    Socket::open(&me.base, &format!("/api/shared/{token}/live?{voter}"), "").unwrap()
 }
 
 /// What somebody without an account gets.
 fn guest(me: &Client, method: &str, link: &str, body: Value) -> (u16, Value) {
-    let req = ureq::request(method, &format!("{}/api/shares/{link}", me.base));
+    let req = ureq::request(method, &format!("{}/api/shared/{link}", me.base));
     match if body.is_null() { req.call() } else { req.send_json(body) } {
         Ok(r) | Err(ureq::Error::Status(_, r)) => (r.status(), r.into_json().unwrap_or(Value::Null)),
         Err(e) => panic!("{e}"),
@@ -692,6 +930,7 @@ fn guest(me: &Client, method: &str, link: &str, body: Value) -> (u16, Value) {
 }
 
 struct Poll {
+    id: String,
     path: String,
     read: String,
     write: String,
@@ -702,8 +941,9 @@ fn poll(me: &Client, settings: Value) -> Poll {
     let mut body = json!({ "data": "question", "names": "all", "revote": true, "options": ["pizza", "sushi", "soup"] });
     settings.as_object().unwrap().iter().for_each(|(k, v)| body[k] = v.clone());
     assert_eq!(me.call("PUT", &path, body).0, 200);
-    let link = |kind: &str| me.call("PUT", &format!("{path}/{kind}"), Value::Null).1["poll"][kind].as_str().unwrap().to_string();
-    Poll { read: link("read"), write: link("write"), path }
+    let id = path.split('/').nth(3).unwrap().to_string();
+    let link = |which: &str| me.link("PUT", &id, which, json!({ "kind": "poll" })).1[which].as_str().unwrap().to_string();
+    Poll { read: link("read"), write: link("write"), path, id }
 }
 
 impl Poll {
@@ -716,11 +956,6 @@ impl Poll {
     }
 }
 
-fn watch(me: &Client, link: &str) -> impl Iterator<Item = Value> {
-    let r = ureq::get(&format!("{}/api/shares/{link}", me.base)).call().unwrap();
-    BufReader::new(r.into_reader()).lines().map_while(Result::ok).filter_map(|l| l.strip_prefix("data: ").map(|d| serde_json::from_str(d).unwrap()))
-}
-
 #[test]
 fn a_poll_has_a_link_to_vote_and_another_one_with_the_results() {
     let mut server = Server::start();
@@ -728,8 +963,8 @@ fn a_poll_has_a_link_to_vote_and_another_one_with_the_results() {
     me.call("POST", "/api/users", json!({ "name": "eve", "auth": auth("password1") }));
     let eve = server.client("/api/login", "eve");
     let p = poll(&me, json!({ "answer": "sushi is right" }));
-    let note = p.path.trim_end_matches("/poll").to_string();
-    let id = note.rsplit('/').next().unwrap();
+    let (note, id) = (p.path.trim_end_matches("/poll").to_string(), p.id.as_str());
+    let link = |method: &str, which: &str| me.link(method, id, which, if method == "PUT" { json!({ "kind": "poll" }) } else { Value::Null });
     let own = json!({ "poll": {
         "data": "question", "names": "all", "adding": false, "revote": true, "until": null, "over": false, "version": 1, "removed": 0, "votes": 0,
         "options": [{ "id": 0, "data": "pizza" }, { "id": 1, "data": "sushi" }, { "id": 2, "data": "soup" }], "results": true,
@@ -737,25 +972,27 @@ fn a_poll_has_a_link_to_vote_and_another_one_with_the_results() {
     assert_eq!(me.call("GET", &p.path, Value::Null), (200, own.clone()));
     // Nothing can be edited, and there is one link of each kind.
     assert_eq!(me.call("PUT", &p.path, json!({ "data": "another", "names": "none", "options": ["x"] })), (200, own.clone()));
-    assert_eq!(me.call("PUT", &format!("{}/read", p.path), Value::Null), (200, own));
-    let shares = me.call("GET", "/api/shares", Value::Null).1;
-    let mut kinds: Vec<_> = shares.as_array().unwrap().iter().map(|s| (s["poll"].as_str().unwrap(), s["token"].as_str().unwrap(), s["message_id"].as_str().unwrap(), &s["list"])).collect();
-    kinds.sort_by_key(|k| k.0);
-    assert_eq!(kinds, [("read", p.read.as_str(), id, &Value::Null), ("write", &p.write, id, &Value::Null)]);
+    assert_eq!(me.call("GET", &p.path, Value::Null), (200, own));
+    assert_eq!(link("PUT", "read"), (200, json!({ "data": null, "version": null, "seq": null, "read": p.read, "write": p.write })));
+    let all = me.call("GET", "/api/links", Value::Null).1;
+    let mut all: Vec<_> = all.as_array().unwrap().iter().map(|l| (l["write"] == true, l["token"].as_str().unwrap(), l["message_id"].as_str().unwrap(), l["kind"].as_str().unwrap())).collect();
+    all.sort_by_key(|l| l.0);
+    assert_eq!(all, [(false, p.read.as_str(), id, "poll"), (true, &p.write, id, "poll")]);
 
     let vote = json!({ "data": "0", "name": "x", "removed": 0 });
-    for (method, path, body) in [("GET", "", Value::Null), ("PUT", "", json!({ "data": "x", "names": "none", "options": ["x"] })), ("PUT", "/read", Value::Null), ("DELETE", "/write", Value::Null),
+    for (method, path, body) in [("GET", "", Value::Null), ("PUT", "", json!({ "data": "x", "names": "none", "options": ["x"] })), 
         ("PUT", "/vote", vote.clone()), ("POST", "/options", json!({ "data": "x" })), ("DELETE", "/options/0", json!({ "version": 1, "ballots": [] }))] {
         assert_eq!(eve.call(method, &format!("{}{path}", p.path), body).0, 404, "{method} {path}");
     }
+    assert_eq!((eve.link("PUT", id, "read", json!({ "kind": "poll" })).0, eve.link("DELETE", id, "write", Value::Null).0), (404, 404));
 
     let mut device = me.events(1).unwrap();
     let mut on_eve = eve.events(0).unwrap();
     assert!(device.next().unwrap().get("polls").is_none() && on_eve.next().unwrap().get("polls").is_none());
-    let mut reader = watch(&me, &format!("{}/live", p.read));
-    let mut ann = watch(&me, &format!("{}/live?voter={}", p.write, "a".repeat(32)));
-    let mut bob = watch(&me, &format!("{}/live?voter={}", p.write, "b".repeat(32)));
-    for live in [&mut reader as &mut dyn Iterator<Item = Value>, &mut ann, &mut bob] {
+    let mut reader = visit(&me, &p.read);
+    let mut ann = visit(&me, &format!("{}?voter={}", p.write, "a".repeat(32)));
+    let mut bob = visit(&me, &format!("{}?voter={}", p.write, "b".repeat(32)));
+    for live in [&mut reader, &mut ann, &mut bob] {
         let first = &live.next().unwrap()["poll"];
         assert_eq!((&first["version"], &first["since"], &first["ballots"]), (&json!(1), &json!(1), &json!([])));
     }
@@ -774,14 +1011,15 @@ fn a_poll_has_a_link_to_vote_and_another_one_with_the_results() {
     let v = guest(&me, "GET", &format!("{}?voter={}", p.read, "a".repeat(32)), Value::Null).1["poll"].clone();
     assert_eq!((&v["results"], &v["ballots"], &v["mine"], &v["write"]), (&json!(true), &ballots, &Value::Null, &json!(false)));
     assert!(!v.to_string().contains(&"a".repeat(32)));
-    for live in [&mut reader as &mut dyn Iterator<Item = Value>, &mut ann] {
+    for live in [&mut reader, &mut ann] {
         let v = &live.next().unwrap()["poll"];
         assert_eq!((&v["version"], &v["since"], &v["ballots"]), (&json!(2), &json!(1), &ballots));
     }
     let v = &bob.next().unwrap()["poll"];
     assert_eq!((&v["votes"], &v["results"], &v["answer"], &v["ballots"]), (&json!(1), &json!(false), &Value::Null, &json!([])));
     let e = device.next().unwrap();
-    assert_eq!((&e["polls"][0]["id"], &e["polls"][0]["since"], &e["polls"][0]["ballots"], &e["messages"]), (&json!(id), &json!(1), &ballots, &json!([])));
+    assert_eq!((&e["polls"][0]["id"], &e["polls"][0]["since"], &e["polls"][0]["ballots"], e.get("messages")), (&json!(id), &json!(1), &ballots, None));
+    assert!(on_eve.quiet());
 
     // Another choice is still one vote. Whoever knows a part gets only the rest.
     p.vote(&me, 'b', "1", 0);
@@ -806,22 +1044,23 @@ fn a_poll_has_a_link_to_vote_and_another_one_with_the_results() {
     // A checklist takes 120 changes a minute from a link. A poll has no such limit.
     assert!((0..150).all(|_| p.vote(&me, 'a', "0", 0).0 == 200));
 
-    // Revoking the link to vote keeps the votes, also after a crash. Apps from before polls revoke both.
+    // Revoking the link to vote keeps the votes, also after a crash.
     server.crash_and_restart();
-    let v = me.call("DELETE", &format!("{}/write", p.path), Value::Null).1;
+    assert_eq!(link("DELETE", "write").1["write"], Value::Null);
+    let v = me.call("GET", &p.path, Value::Null).1;
     assert_eq!((&v["poll"]["write"], &v["poll"]["read"], &v["poll"]["votes"]), (&Value::Null, &json!(p.read), &json!(3)));
     assert_eq!((guest(&me, "GET", &p.write, Value::Null).0, guest(&me, "GET", &p.read, Value::Null).0), (404, 200));
-    let mut reader = watch(&me, &format!("{}/live", p.read));
+    let mut reader = visit(&me, &p.read);
     reader.next();
-    assert_eq!(me.call("DELETE", &format!("{note}/share"), Value::Null).0, 204);
-    assert_eq!((reader.next(), reader.next()), (Some(json!({ "over": true })), None));
-    assert_eq!(me.call("GET", "/api/shares", Value::Null).1, json!([]));
+    assert_eq!(link("DELETE", "read").0, 200);
+    assert_eq!((reader.next(), reader.end().0), (Some(json!({ "over": true })), 1000));
+    assert_eq!(me.call("GET", "/api/links", Value::Null).1, json!([]));
     assert_eq!(me.call("GET", &p.path, Value::Null).1["poll"]["votes"], 3);
-    me.call("PUT", &format!("{}/read", p.path), Value::Null);
+    link("PUT", "read");
     assert_eq!(me.call("DELETE", &note, Value::Null).0, 204);
-    assert_eq!((me.call("GET", &p.path, Value::Null).0, me.call("GET", "/api/shares", Value::Null).1), (404, json!([])));
+    assert_eq!((me.call("GET", &p.path, Value::Null).0, me.call("GET", "/api/links", Value::Null).1), (404, json!([])));
     let db = rusqlite::Connection::open(server.dir.join("noteheim.db")).unwrap();
-    let left: i64 = db.query_row("SELECT (SELECT count(*) FROM poll) + (SELECT count(*) FROM poll_option) + (SELECT count(*) FROM ballot)", [], |r| r.get(0)).unwrap();
+    let left: i64 = db.query_row("SELECT (SELECT count(*) FROM poll) + (SELECT count(*) FROM poll_option) + (SELECT count(*) FROM ballot) + (SELECT count(*) FROM link)", [], |r| r.get(0)).unwrap();
     assert_eq!(left, 0);
 }
 
@@ -834,7 +1073,7 @@ fn the_settings_of_a_poll() {
 
     // Names only for the owner
     let p = poll(&me, json!({ "names": "owner" }));
-    let mut live = watch(&me, &format!("{}/live", p.read));
+    let mut live = visit(&me, &p.read);
     live.next();
     let voted = p.vote(&me, 'a', "0", 0).1["poll"]["ballots"].clone();
     for ballots in [&voted, &get(&p.read)["ballots"], &live.next().unwrap()["poll"]["ballots"]] {
@@ -864,7 +1103,8 @@ fn the_settings_of_a_poll() {
     assert_eq!((p.vote(&me, 'b', "0", 0).0, add(&p.write, "x").0), (403, 403));
     assert_eq!(me.call("PUT", &format!("{}/vote", p.path), json!({ "data": "0", "name": "x", "removed": 0 })).0, 403);
 
-    let path = format!("/api/messages/{}/poll", me.send("another"));
+    let id = me.send("another");
+    let path = format!("/api/messages/{id}/poll");
     for wrong in [json!({ "data": "" }), json!({ "data": "x".repeat(4097) }), json!({ "names": "some" }), json!({ "answer": "x".repeat(1025) }), json!({ "options": [] }), json!({ "options": [""] }),
         json!({ "options": ["x".repeat(1025)] }), json!({ "options": vec!["a"; 13] })] {
         let mut body = json!({ "data": "question", "names": "all", "options": ["a"] });
@@ -872,7 +1112,7 @@ fn the_settings_of_a_poll() {
         assert_eq!(me.call("PUT", &path, body).0, 400);
     }
     assert_eq!(me.call("GET", &path, Value::Null), (200, json!({ "poll": null })));
-    assert_eq!((me.call("PUT", &format!("{path}/read"), Value::Null).0, me.call("PUT", &format!("{}/admin", p.path), Value::Null).0), (404, 404));
+    assert_eq!(me.link("PUT", &id, "read", json!({ "kind": "poll" })).0, 404, "it hasn't started");
 }
 
 #[test]
@@ -883,7 +1123,7 @@ fn a_deleted_option_takes_its_votes_with_it() {
     p.vote(&me, 'a', "0", 0);
     p.vote(&me, 'b', "0 and 1", 0);
     let remove = |n: i64, version: i64, ballots: Value| me.call("DELETE", &format!("{}/options/{n}", p.path), json!({ "version": version, "ballots": ballots, "since": version }));
-    let mut ann = watch(&me, &format!("{}/live?voter={}", p.write, "a".repeat(32)));
+    let mut ann = visit(&me, &format!("{}?voter={}", p.write, "a".repeat(32)));
     ann.next();
     let (status, v) = remove(0, 2, json!([1]));
     assert_eq!((status, &v["poll"]["version"]), (409, &json!(3)), "a vote came in between");
@@ -909,64 +1149,85 @@ fn live_locations_pass_through_and_are_never_stored() {
     me.call("POST", "/api/users", json!({ "name": "eve", "auth": auth("password1") }));
     let (phone, laptop, eve) = (&me, server.client("/api/login", "me"), server.client("/api/login", "eve"));
     let id = phone.send("start");
-    let post = |c: &Client, what: &str, body: Value| c.call("POST", &format!("/api/messages/{id}/{what}"), body).0;
-    let seq = || phone.list("")[0]["seq"].as_i64().unwrap();
-    let cursor = seq();
-    let mut on_phone = phone.events(cursor).unwrap();
-    let mut on_laptop = laptop.events(cursor).unwrap();
+    let live = |data: &str| json!({ "live": { "id": id, "data": data } });
+    let watch = |first: bool| json!({ "watch": { "id": id, "first": first } });
+    let mut on_phone = phone.events(1).unwrap();
+    let mut on_laptop = laptop.events(1).unwrap();
     let mut on_eve = eve.events(0).unwrap();
     (on_phone.next(), on_laptop.next(), on_eve.next());
 
-    // It reaches the other devices of the account and nobody else, as an event that older apps ignore.
-    assert_eq!(post(&laptop, "watch", json!({ "first": true })), 204);
-    let e = on_phone.next().unwrap();
-    assert_eq!((&e["watch"], &e["messages"], &e["cursor"]), (&json!({ "id": id, "first": true }), &json!([]), &json!(cursor)));
-    assert_eq!(post(phone, "live", json!({ "data": "place-1" })), 204);
-    assert_eq!(on_laptop.next().unwrap()["live"], json!({ "id": id, "data": "place-1" }));
-    assert_eq!(post(phone, "live", json!({ "data": "x".repeat(1025) })), 400);
-    assert_eq!(ureq::post(&format!("{}/api/messages/{id}/live", me.base)).send_json(json!({ "data": "x" })).unwrap_err().into_response().unwrap().status(), 401);
+    // It reaches the other devices of the account and nobody else.
+    on_laptop.say(watch(true));
+    assert_eq!(on_phone.next().unwrap(), watch(true));
+    on_phone.say(live(&"p".repeat(1024)));
+    assert_eq!(on_laptop.next().unwrap(), live(&"p".repeat(1024)));
+    let mut wrong = phone.events(1).unwrap();
+    wrong.next();
+    wrong.say(live(&"x".repeat(1025)));
+    assert_eq!(wrong.end().0, 1008);
 
     // A link, first refused to others.
-    let path = format!("/api/messages/{id}/share");
     let now = || std::time::UNIX_EPOCH.elapsed().unwrap().as_millis() as i64;
-    let link = |c: &Client, data: &str, until: Value| c.call("PUT", &path, json!({ "data": data, "until": until }));
-    assert_eq!((link(&eve, "x", Value::Null).0, link(phone, "", Value::Null).0, link(phone, &"x".repeat(17000), Value::Null).0), (404, 400, 400));
-    let token = link(phone, "sealed", json!(now() + 60_000)).1["token"].as_str().unwrap().to_string();
-    let get = |path: &str| ureq::get(&format!("{}/api/shares/{token}{path}", me.base)).timeout(Duration::from_secs(5)).call(); // signed out
-    assert_eq!(get("").unwrap().into_json::<Value>().unwrap(), json!({ "data": "sealed" }));
-    assert!(get("/file").is_err());
-    let shares = phone.call("GET", "/api/shares", Value::Null).1;
-    assert_eq!((&shares[0]["file_id"], &shares[0]["message_id"], &shares[0]["token"]), (&json!(""), &json!(id), &json!(token)));
-    assert_eq!(eve.call("GET", "/api/shares", Value::Null).1, json!([]));
+    let link = |c: &Client, data: &str, until: Value| c.link("PUT", &id, "read", json!({ "kind": "place", "data": data, "until": until }));
+    assert_eq!((link(&eve, "x", Value::Null).0, link(phone, "", Value::Null).0, link(phone, &"x".repeat(17000), Value::Null).0), (404, 400, 413));
+    let token = link(phone, "sealed", json!(now() + 60_000)).1["read"].as_str().unwrap().to_string();
+    assert_eq!(guest(&me, "GET", &token, Value::Null), (200, json!({ "data": "sealed" })));
+    assert_eq!(guest(&me, "GET", &format!("{token}/file"), Value::Null).0, 404);
+    let all = phone.call("GET", "/api/links", Value::Null).1;
+    assert_eq!((&all[0]["file_id"], &all[0]["message_id"], &all[0]["token"], &all[0]["kind"]), (&Value::Null, &json!(id), &json!(token), &json!("place")));
+    assert_eq!(eve.call("GET", "/api/links", Value::Null).1, json!([]));
 
-    // A visit counts as looking, gets the positions and nothing else, and ends with the link.
-    let mut visit = BufReader::new(get("/live").unwrap().into_reader()).lines().map_while(Result::ok).filter_map(|l| l.strip_prefix("data: ").map(String::from));
-    assert_eq!(on_phone.next().unwrap()["watch"], json!({ "id": id, "first": true }));
+    // Whoever looks says so, gets the positions and nothing else, until the link is revoked.
+    let mut visitor = visit(&me, &token);
+    visitor.say("watch");
+    assert_eq!(on_phone.next().unwrap(), watch(true));
     phone.send("a secret note");
-    assert_eq!(eve.call("POST", &format!("/api/messages/{id}/live"), json!({ "data": "forged" })).0, 204);
-    post(phone, "live", json!({ "data": "place-2" }));
-    assert_eq!(visit.next().unwrap(), r#"{"live":"place-2"}"#);
-    assert_eq!(link(phone, "changed", json!(now() + 50_000)).1["token"], json!(token), "one link for a note");
-    assert_eq!(phone.call("DELETE", &path, Value::Null).0, 204);
-    assert_eq!((visit.next().unwrap(), visit.next()), (r#"{"over":true}"#.into(), None));
-    assert!(get("").is_err() && get("/live").is_err());
+    on_eve.say(live("forged"));
+    on_phone.say(live("place-2"));
+    assert_eq!(visitor.next().unwrap(), json!({ "live": "place-2" }));
+    visitor.say("watch"); // too soon to say it again
+    visitor.say("ping");
+    assert_eq!(visitor.next().unwrap(), "pong");
+    let changed = link(phone, "changed", json!(now() + 50_000)).1;
+    assert_eq!((&changed["read"], &guest(&me, "GET", &token, Value::Null).1["data"]), (&json!(token), &json!("changed")), "one link for a note");
+    assert_eq!(phone.link("DELETE", &id, "read", Value::Null).0, 200);
+    assert_eq!((visitor.next().unwrap(), visitor.end().0), (json!({ "over": true }), 1000));
+    assert_eq!((guest(&me, "GET", &token, Value::Null).0, visit(&me, &token).end().0), (404, 4404));
 
     // Over, even if the device can't say so.
-    let token = link(phone, "sealed", json!(now() + 1000)).1["token"].as_str().unwrap().to_string();
-    let get = |path: &str| ureq::get(&format!("{}/api/shares/{token}{path}", me.base)).timeout(Duration::from_secs(5)).call();
-    assert!(get("").is_ok());
+    let token = link(phone, "sealed", json!(now() + 1000)).1["read"].as_str().unwrap().to_string();
+    let mut visitor = visit(&me, &token);
+    assert_eq!(guest(&me, "GET", &token, Value::Null).0, 200);
     sleep(Duration::from_millis(1100));
-    assert!(get("").is_err() && get("/live").is_err());
-    assert_eq!(phone.call("GET", "/api/shares", Value::Null).1, json!([]));
+    assert_eq!((guest(&me, "GET", &token, Value::Null).0, visit(&me, &token).end().0), (404, 4404));
+    visitor.say("watch");
+    assert_eq!(visitor.next().unwrap(), json!({ "over": true }));
+    assert_eq!(phone.call("GET", "/api/links", Value::Null).1, json!([]));
     // A place that stays has a link without an end, but nothing to follow. It goes away with the note.
     link(phone, "sealed", Value::Null);
-    assert!(get("").is_ok() && get("/live").is_err());
+    assert_eq!((guest(&me, "GET", &token, Value::Null).0, visit(&me, &token).end().0), (200, 4404));
     phone.call("DELETE", &format!("/api/messages/{id}"), Value::Null);
-    assert!(get("").is_err());
+    assert_eq!(guest(&me, "GET", &token, Value::Null).0, 404);
     let disk: Vec<u8> = ["noteheim.db", "noteheim.db-wal"].iter().flat_map(|f| std::fs::read(server.dir.join(f)).unwrap_or_default()).collect();
     assert!(!disk.windows(6).any(|w| w == b"place-"));
     let hers = eve.send("hers");
     assert_eq!(on_eve.next().unwrap()["messages"][0]["id"], json!(hers), "nothing before it");
+}
+
+#[test]
+fn a_public_link_has_a_limited_number_of_visitors() {
+    let server = Server::start();
+    let me = server.client("/api/setup", "me");
+    let id = me.send("list");
+    let link = |which: &str| me.link("PUT", &id, which, json!({ "kind": "note", "data": "x", "seq": 1 })).1[which].as_str().unwrap().to_string();
+    let (read, write) = (link("read"), link("write"));
+    let mut open: Vec<_> = (0..50).map(|_| visit(&me, &read)).collect();
+    assert!(open.iter_mut().all(|v| v.next().is_some()));
+    let (code, reason) = visit(&me, &read).end();
+    assert!(code == 4429 && reason.contains("Too many"));
+    assert!(visit(&me, &write).next().is_some(), "each link has its own");
+    open.pop();
+    eventually("nobody else can look", || visit(&me, &read).next().is_some());
 }
 
 /// Answers one request like a browser maker's push service, and returns its headers and body.
@@ -1000,7 +1261,10 @@ fn reminders_wake_up_browsers_that_asked_for_it() {
     };
     let forgotten = || (0..100).any(|_| times().is_empty() || { sleep(Duration::from_millis(20)); false });
     let status = me.call("GET", "/api/push", Value::Null).1;
-    assert_eq!(status["on"], false);
+    let mut events = me.events(0).unwrap();
+    assert_eq!(events.next().unwrap()["push"], false);
+    // The devices hear about it, among the notes.
+    let mut told = |on: bool| assert_eq!(events.find(|e| !e["push"].is_null()).unwrap(), json!({ "push": on }));
 
     let path = format!("/api/messages/{}", me.send("milk"));
     let seq = me.list("")[0]["seq"].clone();
@@ -1011,7 +1275,6 @@ fn reminders_wake_up_browsers_that_asked_for_it() {
     assert!(m["edited_at"].is_i64());
     // Nobody asked for a push, so the server doesn't keep a time even if it gets one.
     let m = me.call("PATCH", &path, json!({ "data": "oat milk at 5", "seq": m["seq"], "push_at": now() + 600_000 })).1;
-    assert!(m.get("push_at").is_none());
     assert!(forgotten());
 
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -1028,7 +1291,7 @@ fn reminders_wake_up_browsers_that_asked_for_it() {
     // The second one is from an old version of the note, and another one isn't ours.
     assert_eq!(subscribe(&me, &format!("{origin}/a"), json!([{ "id": id, "seq": m["seq"], "at": at }, { "id": id, "seq": seq, "at": at + 1 }])), 204);
     assert_eq!(times(), [at]);
-    assert_eq!(me.call("GET", "/api/push", Value::Null).1["on"], true);
+    told(true);
 
     let (head, body) = push_service(&listener, "201 Created");
     assert!((at..at + 1000).contains(&now()), "{} ms late", now() - at);
@@ -1084,17 +1347,19 @@ fn reminders_wake_up_browsers_that_asked_for_it() {
 
     // The browser is gone, and with it the time of the other reminder.
     assert!(forgotten());
-    assert_eq!(me.call("GET", "/api/push", Value::Null).1["on"], false);
+    told(false);
 
     // The same happens when it is turned off, and when the device is signed out.
     let web = server.client("/api/login", "me");
     for off in ["DELETE /api/push", "POST /api/logout"] {
         assert_eq!(subscribe(&web, &format!("{origin}/b"), json!([])), 204);
+        told(true);
         let m = me.list("").into_iter().find(|m| m["data"] == "later").unwrap();
         me.call("PATCH", &path, json!({ "data": "later", "seq": m["seq"], "push_at": now() + 100_000 }));
         assert_eq!(times().len(), 1);
         let (method, path) = off.split_once(' ').unwrap();
         assert_eq!(web.call(method, path, Value::Null).0, 204);
+        told(false);
         assert!(forgotten());
     }
 }
@@ -1190,13 +1455,30 @@ fn a_changed_update_is_never_run() {
     assert!(!server.dir.join("ran").exists());
 }
 
+/// A server that runs on another version's data would lose it. It must not even tidy up, the previous version goes on with it.
 #[test]
 fn goes_back_when_an_update_does_not_start() {
-    let program = "#!/bin/sh\necho ran >> \"$NOTEHEIM_DATA/ran\"\nexit 1\n";
-    let releases = releases(program, program);
+    let program = format!("#!/bin/sh\necho ran >> \"$NOTEHEIM_DATA/ran\"\nNOTEHEIM_DATA=\"$NOTEHEIM_DATA/old\" exec '{}'\n", env!("CARGO_BIN_EXE_noteheim"));
+    let releases = releases(&program, &program);
     let mut server = Server::start();
     server.child.kill().unwrap();
     server.env = releases.env.clone();
+
+    // As 0.2 leaves it when it's killed, with a note that is only in the log.
+    let old = server.dir.join("old");
+    let file = |name: &str| std::fs::read(old.join(name)).unwrap();
+    std::fs::create_dir_all(old.join("files")).unwrap();
+    let db = rusqlite::Connection::open(server.dir.join("before.db")).unwrap();
+    db.execute_batch("PRAGMA journal_mode = WAL; CREATE TABLE message (data TEXT); PRAGMA user_version = 10; PRAGMA wal_checkpoint; INSERT INTO message VALUES ('oat milk')").unwrap();
+    for end in ["", "-wal"] {
+        std::fs::copy(server.dir.join(format!("before.db{end}")), old.join(format!("noteheim.db{end}"))).unwrap();
+    }
+    let before = (file("noteheim.db"), file("noteheim.db-wal"));
+    assert!(!before.1.is_empty());
+    let out = Command::new(env!("CARGO_BIN_EXE_noteheim")).env("NOTEHEIM_DATA", &old).env("NOTEHEIM_UPDATES", "off").output().unwrap();
+    assert!(!out.status.success() && String::from_utf8_lossy(&out.stderr).contains("another version"));
+    assert!((file("noteheim.db"), file("noteheim.db-wal")) == before);
+
     // Docker starts it again every time. The broken version may be gone before anybody can connect.
     for _ in 0..4 {
         eventually("the broken version didn't stop", || server.child.try_wait().unwrap().is_some());
@@ -1206,6 +1488,7 @@ fn goes_back_when_an_update_does_not_start() {
     sleep(Duration::from_millis(300)); // it has asked again, and leaves the broken one alone
     server.client("/api/setup", "me").send("still here");
     assert_eq!(std::fs::read_to_string(server.dir.join("ran")).unwrap().lines().count(), 3);
+    assert!((file("noteheim.db"), file("noteheim.db-wal")) == before);
 }
 
 #[test]
@@ -1233,11 +1516,10 @@ fn closed_apps_get_changed_reminders_right_away() {
     let key = agreement::EphemeralPrivateKey::generate(&agreement::ECDH_P256, &SystemRandom::new()).unwrap();
     let public = Base64Url::encode_string(key.compute_public_key().unwrap().as_ref());
     for (c, name) in [(&me, "mine"), (&phone, "phone")] {
-        assert_eq!(c.call("GET", "/api/push", Value::Null).1["apps"], true);
         let s = json!({ "endpoint": format!("{origin}/{name}"), "p256dh": public, "auth": Base64Url::encode_string(&[7; 16]), "reminders": [], "app": true });
         assert_eq!(c.call("PUT", "/api/push", s).0, 204);
     }
-    assert_eq!(me.call("GET", "/api/push", Value::Null).1["on"], false);
+    assert_eq!(me.events(0).unwrap().next().unwrap()["push"], false);
 
     let path = format!("/api/messages/{}", me.send("milk"));
     let seq = me.list("")[0]["seq"].clone();

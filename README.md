@@ -81,6 +81,20 @@ You need it for anything on the internet, and to install the web app (also on iP
 - Caddy: `reverse_proxy localhost:8080`
 - Tailscale: `tailscale serve --bg 8080`
 - Cloudflare Tunnel: point the hostname to `http://localhost:8080`
+- nginx needs to know about WebSockets:
+
+  ```nginx
+  location / {
+    proxy_pass http://localhost:8080;
+    proxy_http_version 1.1;
+    proxy_set_header Host $http_host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header Upgrade $http_upgrade;
+    proxy_set_header Connection "upgrade";
+    proxy_read_timeout 5m;
+    client_max_body_size 0;
+  }
+  ```
 
 ### Updates
 
