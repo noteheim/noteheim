@@ -8,7 +8,7 @@
   <a href="https://github.com/noteheim/noteheim/releases/latest"><img src="https://img.shields.io/github/v/release/noteheim/noteheim?label=release&color=F6B21B&labelColor=1C2326" alt="Latest release"></a>&nbsp;
   <a href="#your-server-cant-read-your-notes"><img src="https://img.shields.io/badge/encryption-end--to--end,_post--quantum-F6B21B?labelColor=1C2326" alt="Encryption: end-to-end, post-quantum"></a>&nbsp;
   <a href="https://github.com/noteheim/noteheim/pkgs/container/noteheim"><img src="https://img.shields.io/badge/docker_image-4.5_MB-F6B21B?labelColor=1C2326" alt="Docker image: 4.5 MB"></a>&nbsp;
-  <a href="scripts/memory.sh"><img src="https://img.shields.io/badge/server_RAM-~3_MB-F6B21B?labelColor=1C2326" alt="Server RAM: about 3 MB"></a>&nbsp;
+  <a href="scripts/memory.sh"><img src="https://img.shields.io/badge/server_RAM-~5_MB-F6B21B?labelColor=1C2326" alt="Server RAM: about 5 MB with 10 devices"></a>&nbsp;
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-F6B21B?labelColor=1C2326" alt="License: GPL-3.0"></a>
 </p>
 
@@ -26,7 +26,7 @@ Noteheim syncs links, photos, files and lists between your devices. Run the serv
 - **Snippets** for longer texts in Markdown, with a page of their own to read and write them. A link lets anyone read one.
 - **Checklists** you can share with a link, only to look or to change together. Nobody else needs an account.
 - **Polls** anyone can vote in with a link, with names or anonymous. The server counts who has voted, but can't see for what.
-- **A tiny server.** One Rust binary with SQLite, about 3 MB of RAM. A Raspberry Pi is more than enough.
+- **A tiny server.** One Rust binary with SQLite, about 5 MB of RAM with 10 devices connected. A Raspberry Pi is more than enough.
 - **Fast apps without Electron.** Native Android in Kotlin, and Windows, macOS and Linux apps up to 7 MB. They open in under 0.5 s.
 - **Works offline**, search too. On one device you don't even need an account.
 - **Open source.** On your own server you get every feature for free, for as many people as you want.
