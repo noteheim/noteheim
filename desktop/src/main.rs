@@ -12,7 +12,7 @@ use std::{
     fs::File,
     io::{Read, Write},
     path::{Path, PathBuf},
-    sync::Mutex,
+    sync::{LazyLock, Mutex},
     time::{Duration, Instant},
 };
 use tauri::{
@@ -69,6 +69,9 @@ struct Source {
     name: String,
 }
 
+/// Keeps connections open, so that a player that skips around doesn't start with a new one every time.
+static AGENT: LazyLock<ureq::Agent> = LazyLock::new(ureq::Agent::new);
+
 impl Source {
     /// Writes the part from `start` to `end`. Fails if anything was changed or is missing.
     fn read(&self, start: u64, end: u64, out: &mut impl Write) -> Result<()> {
@@ -83,7 +86,7 @@ impl Source {
         let sealed_size = self.size + self.size.div_ceil(FRAME) * 16;
         let last_byte = (end.div_ceil(FRAME) * SEALED_FRAME).min(sealed_size) - 1;
         let range = format!("bytes={}-{last_byte}", first * SEALED_FRAME);
-        let body = ureq::get(&self.url).set("Range", &range).call().map_err(|e| e.to_string())?.into_reader();
+        let body = AGENT.get(&self.url).set("Range", &range).call().map_err(|e| e.to_string())?.into_reader();
         self.decrypt(body, start, end, out)
     }
 
@@ -363,37 +366,20 @@ fn tray(app: &tauri::App) -> tauri::Result<()> {
 /// removes it there won't get it back.
 #[cfg(target_os = "macos")]
 fn start_at_login(app: &tauri::App) -> std::result::Result<(), Box<dyn std::error::Error>> {
-    use objc2_foundation::{NSString, NSURL};
-    use objc2_service_management::{SMAppService, SMAppServiceStatus};
+    use objc2_service_management::SMAppService;
     let exe = std::env::current_exe()?;
     let home = app.path().home_dir()?;
     if !exe.starts_with("/Applications") && !exe.starts_with(home.join("Applications")) {
         return Ok(());
     }
-    let agents = home.join("Library/LaunchAgents");
-    // Left by 0.1.0. With both entries the app would start twice and show its window.
-    let _ = std::fs::remove_file(agents.join("io.github.riki137.noteheim.plist"));
-    // Versions up to 0.2.0 used a launch agent, which System Settings shows without the app's icon and as an "Item from
-    // unidentified developer".
-    let agent = agents.join("com.noteheim.desktop.plist");
     let added = app.path().app_data_dir()?.join("login-item-added");
-    let wanted = if agent.exists() {
-        let url = NSURL::fileURLWithPath(&NSString::from_str(agent.to_str().ok_or("path is not UTF-8")?));
-        // SAFETY: a plain call with a valid file URL.
-        let status = unsafe { SMAppService::statusForLegacyURL(&url) };
-        status != SMAppServiceStatus::RequiresApproval // turned off in System Settings
-    } else {
-        !added.exists()
-    };
-    if wanted {
-        // SAFETY: plain calls without arguments.
-        unsafe { SMAppService::mainAppService().registerAndReturnError() }.map_err(|e| e.localizedDescription().to_string())?;
+    if added.exists() {
+        return Ok(());
     }
+    // SAFETY: plain calls without arguments.
+    unsafe { SMAppService::mainAppService().registerAndReturnError() }.map_err(|e| e.localizedDescription().to_string())?;
     std::fs::create_dir_all(app.path().app_data_dir()?)?;
     std::fs::write(&added, "")?;
-    if agent.exists() {
-        std::fs::remove_file(&agent)?;
-    }
     Ok(())
 }
 
