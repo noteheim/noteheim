@@ -161,11 +161,12 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
         if (page == Page.Devices) devices = Repo.api.call<List<Device>>("GET", "/api/sessions").sortedByDescending { it.current }
         if (page == Page.Links) links = allLinks().map { l ->
             val note = Repo.find(l.message_id)
-            val name = when (l.kind) {
+            val name = when (l.target) {
                 Target.file -> note?.files?.find { it.id == l.file_id }?.name
                 Target.place -> note?.let { if (parsePlace(it.body)?.live != null) "a live location" else "a location" }
                 Target.poll -> note?.let { parsePoll(it)?.question ?: "a poll" }
                 Target.note -> note?.let { parseSnippet(it)?.run { title.ifEmpty { "a snippet" } } ?: parseList(it)?.run { title.ifEmpty { rows.first().text } } ?: "a checklist" }
+                null -> "something from a newer version"
             }
             l to (name ?: "something that isn't on this phone yet")
         }
@@ -352,11 +353,11 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         val all = links
                         if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)
                         for ((link, name) in all.orEmpty()) {
-                            val what = if (link.write) if (link.kind == Target.poll) "Can vote. " else "Can change it. " else if (link.kind == Target.poll || link.kind == Target.note) "Read-only. " else ""
-                            Entry(if (link.kind == Target.file) name else name.replaceFirstChar(Char::uppercase), "${what}Created ${seen(link.created_at)}", "Revoke", busy) {
+                            val what = if (link.write) if (link.target == Target.poll) "Can vote. " else "Can change it. " else if (link.target == Target.poll || link.target == Target.note) "Read-only. " else ""
+                            Entry(if (link.target == Target.file) name else name.replaceFirstChar(Char::uppercase), "${what}Created ${seen(link.created_at)}", "Revoke", busy) {
                                 ask = Question("Revoke the link to ${name.removeSuffix("?")}? It stops working for everyone who has it.", "Revoke") {
                                     run {
-                                        revokeLink(link.file_id ?: link.message_id, link.kind, if (link.write) LinkKind.write else LinkKind.read)
+                                        revokeLink(link.file_id ?: link.message_id, link.target, if (link.write) LinkKind.write else LinkKind.read)
                                         load()
                                     }
                                 }

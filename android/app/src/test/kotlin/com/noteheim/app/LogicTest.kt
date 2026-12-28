@@ -132,6 +132,19 @@ class LogicTest {
         assertEquals(listOf(emptyList<WireMessage>(), "plus", true, emptyList<Linked>()), first.run { listOf(messages, me?.plan, push, lists) })
     }
 
+    @Test
+    fun linksFromNewerAppsAreListedToo() {
+        val links = json.decodeFromString<List<Link>>("""[{"token":"a","kind":"several","message_id":"1","file_id":null,"created_at":1,"more":[]},{"token":"b","kind":"poll","message_id":"2","created_at":1}]""")
+        assertEquals(listOf(null, Target.poll), links.map { it.target })
+    }
+
+    @Test
+    fun onlyChangedCopiesAreAnnounced() {
+        val all = listOf(Linked("a", 1, 5), Linked("b", 1, 6))
+        assertEquals(listOf(Linked("b", 1, 6), Linked("a", 2, 0), Linked("c", 1, 7)), all.with(listOf(Linked("a", 2, 0), Linked("c", 1, 7))))
+        assertEquals(listOf(Linked("b", 1, 6)), all.with(listOf(Linked("a", 0, 0))))
+    }
+
     /** With the tables that the older versions have made. No note or unsent change may get lost, because a phone without an account has the only copy. */
     @Test
     fun theDatabaseOfOlderVersionsIsKept() {

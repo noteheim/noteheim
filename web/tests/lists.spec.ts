@@ -276,6 +276,39 @@ async function visit(browser: Browser, url: string) {
 const LOOK = "Read-only link";
 const CHANGE = "Link that can change it";
 
+test("a link of a kind that only newer apps know can be revoked, and the copy of any note stays up to date", async ({ server, browser }) => {
+  const a = await server.device(browser, { serviceWorkers: "block" });
+  const field = a.getByRole("textbox", { name: "Note" });
+  await field.fill("only a text");
+  await field.press("Enter");
+  const { call } = await server.client();
+  await expect.poll(async () => (await call("GET", "/api/messages")).messages.length).toBe(1);
+  const [m] = (await call("GET", "/api/messages")).messages;
+  const { read } = await call("PUT", `/api/links/${m.id}/read`, { kind: "note", data: "old", seq: m.seq });
+  await a.locator("article").last().getByText("only a text").click({ button: "right" });
+  await a.getByRole("menuitem", { name: "Edit", exact: true }).click();
+  await field.fill("another text");
+  await field.press("Enter");
+  await expect.poll(async () => (await call("GET", `/api/links/${m.id}`)).seq).toBeGreaterThan(m.seq);
+  expect((await call("GET", `/api/links/${m.id}`)).data).not.toBe("old");
+
+  await a.route("**/api/links", async (r) => r.fulfill({ json: (await (await r.fetch()).json()).map((l: object) => ({ ...l, kind: "several", more: [] })) }));
+  await a.getByRole("button", { name: "Settings" }).click();
+  await a.getByRole("button", { name: "Public links" }).click();
+  await a.getByRole("button", { name: "Revoke the link to something from a newer version" }).click();
+  await a.getByRole("button", { name: "Revoke", exact: true }).click();
+  await expect(a.getByText("There are no public links")).toBeVisible();
+  expect((await fetch(`${server.url}/api/shared/${read}`)).status).toBe(404);
+});
+
+test("the page of a public link always comes from the server", async ({ server, browser }) => {
+  const a = await server.device(browser);
+  await expect.poll(() => a.evaluate(() => !!navigator.serviceWorker.controller)).toBe(true);
+  expect((await a.goto(server.url))!.fromServiceWorker()).toBe(true);
+  expect((await a.goto(`${server.url}/s/${"0".repeat(32)}`))!.fromServiceWorker()).toBe(false);
+  await expect(a.getByRole("alert")).toBeVisible();
+});
+
 test("a checklist is shared to look at and to change @phone", async ({ server, browser }) => {
   await server.pay();
   const a = await server.device(browser);

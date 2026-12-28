@@ -377,7 +377,8 @@ object Repo {
         val now = s.copy(me = batch.me ?: s.me, browsers = batch.push ?: s.browsers)
         if (now != s) api.session = now
         me.value = now.me
-        batch.lists?.let { Lists.all = it }
+        // Only the first message of a connection has both.
+        batch.lists?.let { Lists.all = if (batch.me != null) it else Lists.all.with(it) }
         if (batch.messages != null) receive(batch, messages)
         Live.heard(batch)
         if (batch.lists != null || messages.isNotEmpty()) Lists.check()

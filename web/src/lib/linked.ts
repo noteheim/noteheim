@@ -30,7 +30,8 @@ export interface Links {
 /** One of all the links. */
 export interface Link {
   token: string;
-  kind: "file" | "place" | "note" | "poll";
+  /** Newer apps may make others, which can only be revoked here. */
+  kind: "file" | "place" | "note" | "poll" | (string & {});
   message_id: string;
   /** Null when the link leads to a note. */
   file_id: string | null;

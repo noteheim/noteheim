@@ -80,6 +80,7 @@
       const names = new Map(notes.flatMap((m) => m.files.map((f) => [f.id, f.name])));
       const bodies = new Map(notes.map((m) => [m.id, m.body]));
       const named = (s: Link) => {
+        if (!["file", "place", "note", "poll"].includes(s.kind)) return "something from a newer version";
         const body = bodies.get(s.message_id);
         if (s.file_id) return names.get(s.file_id);
         if (body === undefined) return undefined;
