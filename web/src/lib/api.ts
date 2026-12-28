@@ -64,12 +64,27 @@ export function headers(): Record<string, string> {
   return server.token ? { Authorization: `Bearer ${server.token}` } : {};
 }
 
+/** The cloud takes no more than 64 KB this way. */
+const PLAIN = 60_000;
+/**
+ * The desktop app's page comes from another origin, so the webview first asks the server if it may send a request, for
+ * every note again. In the cloud each of these questions counts, and only a plain POST needs none.
+ */
+function plain(method: string, path: string, body: unknown): [string, RequestInit] | null {
+  if (!isDesktop || !server.cloud) return null;
+  const text = JSON.stringify({ method, path, token: server.token || undefined, body });
+  return new TextEncoder().encode(text).length > PLAIN ? null : ["/api/plain", { method: "POST", body: text }];
+}
+
 /** Throws ApiError when the server answers with an error, TypeError or DOMException when it can't be reached. */
 export async function api<T = any>(method: string, path: string, body?: unknown): Promise<T> {
-  const res = await fetch(server.url + path, {
+  const [to, request] = plain(method, path, body) ?? [path, {
     method,
     headers: { ...headers(), ...(body === undefined ? {} : { "Content-Type": "application/json" }) },
     body: body === undefined ? undefined : JSON.stringify(body),
+  }];
+  const res = await fetch(server.url + to, {
+    ...request,
     // After a laptop wakes up, requests on old connections hang. Give up and retry on a new one.
     signal: AbortSignal.timeout(15_000),
   });
@@ -92,9 +107,11 @@ export function refusal(status: number, text: string) {
   return new ApiError(status, body?.error ?? `The server answered with error ${status}`, body ?? {});
 }
 
+/** Browsers have a cookie. The desktop app's key is in the address, because a header would need a question first, see plain(). */
+const mediaKey = () => (server.media_key ? `?k=${server.media_key}` : "");
 /** Addresses of encrypted files. The names are not in them, because the server doesn't know them. */
-export const thumbUrl = (id: string) => `${server.url}/thumbs/${id}`;
-export const fileUrl = (id: string) => `${server.url}/files/${id}`;
+export const thumbUrl = (id: string) => `${server.url}/thumbs/${id}${mediaKey()}`;
+export const fileUrl = (id: string) => `${server.url}/files/${id}${mediaKey()}`;
 
 export function deviceName() {
   const ua = navigator.userAgent;

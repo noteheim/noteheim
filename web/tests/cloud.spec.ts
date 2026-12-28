@@ -46,7 +46,7 @@ const visit = async (browser: Browser, server: Server, options = {}) => {
   return page;
 };
 /** Without it, page.route() sees every request in WebKit too. */
-const plain = { serviceWorkers: "block" };
+const plain = { serviceWorkers: "block" } as const;
 /** Ten files, which leave 34 MB of the 1 GB. */
 async function fill(server: Server) {
   const { call, notes, auth } = await server.client();
@@ -346,6 +346,69 @@ test("the desktop app moves its notes to a new account", async ({ server, browse
   await write(other, "live");
   await expect(page.getByText("live")).toBeVisible();
   expect(sockets.length).toBeGreaterThan(1);
+});
+
+test("the desktop app's requests need no questions from the webview", async ({ server, browser, browserName }) => {
+  // The app's page is on another origin. Chromium lets that reach this computer only with a permission.
+  const context = await browser.newContext({ ...plain, extraHTTPHeaders: {}, ...(browserName === "chromium" && { permissions: ["local-network-access"] }) });
+  await context.route("http://tauri.localhost/**", async (r) => {
+    const res = await fetch(CLOUD + new URL(r.request().url()).pathname);
+    return r.fulfill({ contentType: res.headers.get("content-type")!, body: Buffer.from(await res.arrayBuffer()) });
+  });
+  const page = await context.newPage();
+  await page.addInitScript(() => ((window as any).__TAURI__ = { core: { invoke: async () => null }, event: { listen: async () => {} } }));
+  await page.goto("http://tauri.localhost/");
+  await server.signIn(page);
+  await note(page).waitFor();
+  const asked: string[] = [];
+  page.on("request", async (r) => {
+    const { pathname } = new URL(r.url());
+    // These are what makes a webview ask first.
+    if (/^\/(api|files|thumbs)\//.test(pathname) && (!/^(GET|POST)$/.test(r.method()) || (await r.headerValue("authorization")) || (await r.headerValue("content-type"))?.includes("json"))) asked.push(`${r.method()} ${pathname}`);
+  });
+  await write(page, "from the desktop");
+  await expect(saved(page)).toHaveCount(1);
+  await page.evaluate(() => localStorage.removeItem("renewed"));
+  const me = page.waitForRequest("**/api/plain");
+  await page.reload();
+  expect((await me).postDataJSON()).toMatchObject({ method: "GET", path: "/api/me" });
+  await write(page, "x".repeat(70_000)); // too long for it
+  await expect(saved(page)).toHaveCount(2);
+  expect(asked).toEqual([expect.stringMatching(/^PUT \/api\/messages\//)]);
+});
+
+test("coming back to the window keeps a connection that works", async ({ server, browser }) => {
+  const context = await browser.newContext(plain);
+  const page = await context.newPage();
+  let [sockets, dead] = [0, false];
+  await page.routeWebSocket(/api\/events/, (ws) => {
+    sockets++;
+    const cloud = ws.connectToServer();
+    ws.onMessage((m) => void (dead || cloud.send(m)));
+    cloud.onMessage((m) => void (dead || ws.send(m)));
+  });
+  await page.addInitScript(() => {
+    let hidden = false;
+    Object.defineProperty(document, "hidden", { get: () => hidden });
+    (window as any).away = async () => {
+      for (hidden of [true, false]) {
+        document.dispatchEvent(new Event("visibilitychange"));
+        await new Promise((r) => setTimeout(r, 1200));
+      }
+    };
+  });
+  await page.goto(server.url);
+  await server.signIn(page);
+  await note(page).waitFor();
+  await expect.poll(() => sockets).toBe(1);
+  await page.waitForTimeout(500);
+  await page.evaluate(() => (window as any).away());
+  await page.waitForTimeout(1000);
+  expect(sockets).toBe(1);
+  dead = true;
+  await page.evaluate(() => (window as any).away());
+  await expect.poll(() => sockets).toBeGreaterThan(1);
+  dead = false;
 });
 
 test("a browser works without an account, in all its tabs, and moves the notes to one later @phone", async ({ server, browser }) => {

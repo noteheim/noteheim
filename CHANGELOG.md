@@ -25,6 +25,9 @@
 - 100,000 notes in one account work well, on the server and in the apps. Going to an old note or a search result takes a second or two instead of half a minute, searching on Android is several times faster, and a new device gets the whole history sooner
 - when you set up sync on a device with a lot of notes, they move much faster, and what you write meanwhile is saved first
 - "Loading…" shows only when it takes a while, and a spinner is on the button while you sign in or change the password
+- a reminder set on another device gets to a closed Android app right away with a push, instead of within 15 minutes. The push goes through Google, which can't read it, and the server still doesn't know the time. Your own server has to be updated first. Phones without Google Play services keep checking, with Noteheim Cloud every 4 hours if you had no reminder in the last 30 days
+- reminders on Android show the Noteheim name, icon and colour instead of a bell
+- the apps send fewer requests to Noteheim Cloud, and keep the connection when you come back to the window
 
 ### Fixed
 - plans in a small window of the macOS and Linux apps don't cover the window buttons anymore
