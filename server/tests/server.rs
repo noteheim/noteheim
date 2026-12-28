@@ -416,8 +416,10 @@ fn strangers_cannot_fill_the_memory_or_lock_others_out() {
     let me = server.client("/api/setup", "me");
     let login = |name: &str, password: &str| me.call("POST", "/api/login", json!({ "name": name, "auth": auth(password), "native": true })).0;
     assert_eq!(login(&"x".repeat(65), "password1"), 400);
-    let big = ureq::post(&format!("{}/api/login", me.base)).send_json(json!({ "name": "x".repeat(100_000), "auth": auth("password1") }));
-    assert!(matches!(big, Err(ureq::Error::Status(413, _))));
+    // The answer arrives even if the client is still sending long after it.
+    for size in [100_000, 10_000_000] {
+        assert_eq!(login(&"x".repeat(size), "password1"), 413);
+    }
     std::thread::scope(|s| {
         for t in 0..8 {
             s.spawn(move || (0..140).for_each(|i| assert_eq!(login(&format!("{t}-{i}"), "password1"), 401)));
