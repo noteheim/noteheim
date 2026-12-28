@@ -75,10 +75,9 @@ data class Staged(
     val ids get() = setOfNotNull(file.id, source?.id, original?.id)
 }
 
-/** The previous version stored only the files. */
+/** Version 0.2 stored only the files. */
 fun stagedFrom(stored: String): List<Staged> = runCatching { json.decodeFromString<List<Staged>>(stored) }
     .getOrElse { json.decodeFromString<List<FileInfo>>(stored).map(::Staged) }
-    .map { it.copy(file = it.file.withKey()) }
 
 /** Copies a picked, pasted or shared file into the outbox and prepares it. Null if it can't be read. */
 suspend fun prepare(context: Context, uri: Uri): Staged? = withContext(Dispatchers.IO) {

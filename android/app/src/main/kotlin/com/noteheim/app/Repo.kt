@@ -23,9 +23,10 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.async
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.channels.Channel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.combine
@@ -36,6 +37,10 @@ import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.Request
 import okhttp3.RequestBody
@@ -48,6 +53,7 @@ import okio.buffer
 import okio.source
 import org.unifiedpush.android.connector.data.PushEndpoint
 import java.io.File
+import java.io.FileInputStream
 import java.io.IOException
 import java.util.UUID
 import java.util.concurrent.FutureTask
@@ -57,12 +63,16 @@ import kotlin.random.Random
 
 private const val PAGE = 60
 
-/** The server sends this many changes at once, and fewer only when there are no more. */
-private const val BATCH = 200
+/** Texts that go out together: this many, or this many encrypted characters. The server takes 1.9 MB. */
+private const val TOGETHER = 200
+private const val TOGETHER_SIZE = 1_000_000
 private const val MIN_CHUNK = 256L * 1024
 
 /** After this long, a page that can't be reached is left as a plain link. */
 private const val GIVE_UP = 7 * 24 * 3600_000L
+
+/** What a repetition doesn't change. */
+private val REFUSED = listOf(400, 403, 404, 410, 413, 507)
 
 /** Whoever had a reminder in this time uses them. */
 private const val MONTH = 30 * 24 * 3600_000L
@@ -102,7 +112,12 @@ object Repo {
     val signedOut = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private var cursor = 0L
+
+    /** What is in [messages] goes back to the oldest note on this phone. */
     private var atStart = false
+
+    /** And up to the newest one. Not after a jump far back. */
+    val atEnd = MutableStateFlow(true)
 
     private class Loaded(val messages: List<Message>, val outbox: List<Op>, val cursor: Long, val complete: Boolean, val removed: Set<String>)
 
@@ -117,11 +132,7 @@ object Repo {
             Live.load(app)
             Maps.load(app)
             Speech.load(app)
-            // Files waiting since version 0.1 have no key yet. It has to stay the same for an upload to continue.
-            val outbox = db.outbox().map { op ->
-                if (op.files.all { it.key.isNotEmpty() }) op else op.copy(files = op.files.map(FileInfo::withKey)).also(db::put)
-            }
-            Loaded(db.before(Long.MAX_VALUE, PAGE), outbox, db.meta("cursor") ?: 0, db.meta("complete") == 1L, db.removed())
+            Loaded(db.before(Long.MAX_VALUE, PAGE), db.outbox(), db.meta("cursor") ?: 0, db.meta("complete") == 1L, db.removed())
         }
         Thread(loading, "load").apply { priority = Thread.MAX_PRIORITY }.start()
     }
@@ -192,9 +203,10 @@ object Repo {
     }
 
     private fun hangUp() {
-        following ?: return
-        following?.cancel()
+        following?.cancel() ?: return
         following = null
+        // Batches without a note don't write it down, see [listen].
+        if (cursor > 0) cursor.let { scope.launch(disk) { db.put("cursor", it) } }
         context.getSystemService(ConnectivityManager::class.java).unregisterNetworkCallback(networks)
     }
 
@@ -229,11 +241,10 @@ object Repo {
         if (asked || System.currentTimeMillis() - api.session.push < WEEK || !Push.available(context)) return
         asked = true
         try {
-            val status = api.call<PushStatus>("GET", "/api/push")
-            if (status.apps) Push.register(context, status.key)
+            Push.register(context, api.call<PushKey>("GET", "/api/push").key)
         } catch (_: IOException) {
             asked = false
-        } catch (_: ApiException) { // an older server
+        } catch (_: ApiException) {
         }
     }
 
@@ -310,45 +321,18 @@ object Repo {
         }
     }
 
-    /** Receives changes for as long as `more` wants them. */
-    private suspend fun listen(more: (Batch) -> Boolean) {
-        var first = true
-        /** Stored before it is shown, in one transaction with the cursor. */
-        fun got(batch: Batch): Boolean {
-            val new = first
-            first = false
-            val messages = open(batch.messages.orEmpty())
-            if (!batch.reset && messages.isNotEmpty()) db.save(messages, "cursor" to batch.cursor)
-            scope.launch {
-                // A new connection doesn't say that there are none.
-                if (batch.lists != null || !online.value) Lists.all = batch.lists.orEmpty()
-                receive(batch, messages)
-                Live.heard(batch)
-                Lists.check()
-                batch.polls?.let(Polls::heard)
-                if (new) connection.value++
-            }
-            return more(batch)
-        }
-        if (api.session.cloud) return overSocket(::got)
-        val request = Request.Builder().url(api.url("/api/events?since=$cursor")).build()
-        api.streaming.newCall(request).run { response ->
-            val source = response.checked().body.source()
-            while (true) {
-                val line = source.readUtf8Line() ?: break
-                if (!line.startsWith("data: ")) continue
-                if (!got(json.decodeFromString<Batch>(line.substring(6)))) break
-            }
-        }
-    }
+    private var socket: WebSocket? = null
 
-    /** In the cloud nothing runs between two changes, and only a WebSocket can stay open meanwhile. */
-    private suspend fun overSocket(got: (Batch) -> Boolean) {
+    /** The name of the [socket]. It doesn't get the notes back that this phone sends with it, see [change]. */
+    private var name = ""
+
+    /** Receives changes for as long as `more` wants them. Nothing runs on the server between two of them. */
+    private suspend fun listen(more: (Batch) -> Boolean) {
         val texts = Channel<String>(Channel.UNLIMITED)
         val opened = AtomicBoolean()
+        name = newKey().take(32)
         val ws = api.sockets.newWebSocket(
-            // It says if the plan is a different one by now.
-            Request.Builder().url(api.url("/api/events?since=$cursor&plan=${me.value?.plan}")).build(),
+            Request.Builder().url(api.url("/api/events?since=$cursor&as=$name")).build(),
             object : WebSocketListener() {
                 override fun onOpen(webSocket: WebSocket, response: Response) = opened.set(true)
                 override fun onMessage(webSocket: WebSocket, text: String) {
@@ -366,24 +350,17 @@ object Repo {
             },
         )
         socket = ws
+        var first = true
         try {
             for (text in texts) {
-                val m = json.decodeFromString<Batch>(text)
-                if (m.messages != null) {
-                    if (!withContext(Dispatchers.IO) { got(m) }) return
-                } else if (m.lists != null) {
-                    Lists.all = m.lists
-                    Lists.check()
-                } else if (m.polls != null) Polls.heard(m.polls)
-                else Live.heard(m)
-                if (m.more) ws.send("more")
-                m.limit?.let(::warn)
-                m.removed?.let(::markRemoved)
-                m.plan?.let { plan ->
-                    me.value = me.value?.copy(plan = plan)
-                    api.session = api.session.copy(me = me.value)
-                }
-                if (m.removed != null || m.plan != null) retryBig()
+                val (batch, messages) = withContext(Dispatchers.Default) { json.decodeFromString<Batch>(text).let { it to open(it.messages.orEmpty()) } }
+                // Stored before it is shown, in one transaction with the cursor.
+                if (!batch.reset && messages.isNotEmpty()) withContext(disk) { db.save(messages, "cursor" to batch.cursor) }
+                heard(batch, messages)
+                if (first) connection.value++
+                first = false
+                if (batch.reset || batch.messages != null && !more(batch)) return
+                if (batch.more) ws.send("more")
             }
         } catch (e: IOException) {
             // It doesn't say why the connection was refused, but any other request does.
@@ -394,22 +371,25 @@ object Repo {
         }
     }
 
-    private var socket: WebSocket? = null
+    private suspend fun heard(batch: Batch, messages: List<Message>) {
+        if (me.value == null) return // signed out in the meantime
+        val s = api.session
+        val now = s.copy(me = batch.me ?: s.me, browsers = batch.push ?: s.browsers)
+        if (now != s) api.session = now
+        me.value = now.me
+        batch.lists?.let { Lists.all = it }
+        if (batch.messages != null) receive(batch, messages)
+        Live.heard(batch)
+        if (batch.lists != null || messages.isNotEmpty()) Lists.check()
+        batch.polls?.let(Polls::heard)
+        batch.limit?.let(::warn)
+        batch.removed?.let(::markRemoved)
+        if (batch.removed != null || now.me != s.me) retryBig()
+    }
 
     /** About a live location, for whoever shares or watches it. If it gets lost, the next one follows soon. */
     fun signal(what: String, id: String, vararg content: Pair<String, Any?>) {
-        if (!signedIn) return
-        if (api.session.cloud) {
-            socket?.send("${obj(what to obj("id" to id, *content))}")
-            return
-        }
-        scope.launch {
-            try {
-                api.call<Unit>("POST", "/api/messages/$id/$what", obj(*content))
-            } catch (_: IOException) {
-            } catch (_: ApiException) {
-            }
-        }
+        if (signedIn) socket?.send("${obj(what to obj("id" to id, *content))}")
     }
 
     fun markRemoved(files: List<String>) {
@@ -436,7 +416,7 @@ object Repo {
         ready()
         if (!signedIn || following != null || cursor == 0L) return
         try {
-            listen { if (api.session.cloud) it.more else it.messages.orEmpty().size == BATCH }
+            listen { it.more }
         } catch (_: IOException) {
         } catch (_: ApiException) {
         }
@@ -450,11 +430,7 @@ object Repo {
     private suspend fun receive(batch: Batch, messages: List<Message>) {
         if (batch.reset) {
             // The server's database is older than ours (restored from a backup). Unsent changes are kept.
-            cursor = 0
-            arrived.clear()
-            this.messages.value = emptyList()
-            complete.value = false
-            atStart = false
+            unload()
             removed.value = emptySet()
             withContext(disk) { db.clear(outboxToo = false) }
             return
@@ -469,52 +445,33 @@ object Repo {
         }
     }
 
-    private val arrived = ArrayList<Message>()
-    private val sent = LinkedHashMap<Long, Op>()
-    private var showing: Job? = null
-    private val moving get() = outbox.value.any { it.moved }
-
-    /**
-     * While the notes of a phone move to its new account, the screen changes only once a second. Every change takes
-     * longer the more notes there are, so with 100,000 of them it would take hours to do it for each one.
-     */
-    private fun showSoon() {
-        if (showing == null) showing = scope.launch {
-            delay(1000)
-            showNow()
-        }
-    }
-
-    private fun showNow() {
-        val (messages, ops) = arrived.toList() to sent.values.toList()
-        forgetShowing()
-        display(messages)
-        if (ops.isNotEmpty()) dequeue(ops, keepFiles = local)
-    }
-
-    private fun forgetShowing() {
-        showing?.cancel()
-        showing = null
-        arrived.clear()
-        sent.clear()
-    }
-
-    private fun done(op: Op) {
-        if (!moving) return dequeue(listOf(op), keepFiles = local)
-        sent[op.n] = op
-        showSoon()
-    }
+    /** Goes up with every change of [messages], see [read]. */
+    private var shown = 0
 
     private fun show(incoming: List<Message>) {
-        if (!moving) return display(incoming)
-        arrived += incoming
-        showSoon()
+        if (incoming.isEmpty()) return
+        shown++
+        val have = messages.value
+        messages.value = merge(
+            have, incoming,
+            if (atStart) Long.MIN_VALUE else have.firstOrNull()?.created_at ?: Long.MIN_VALUE,
+            if (atEnd.value) Long.MAX_VALUE else have.lastOrNull()?.created_at ?: Long.MAX_VALUE,
+        )
     }
 
-    private fun display(incoming: List<Message>) {
-        if (incoming.isEmpty()) return
-        val oldest = if (atStart) Long.MIN_VALUE else messages.value.firstOrNull()?.created_at ?: Long.MIN_VALUE
-        messages.value = merge(messages.value, incoming, oldest)
+    private fun hide(id: String) {
+        shown++
+        messages.update { all -> all.filter { it.id != id } }
+    }
+
+    /** Nothing is known to be on this phone anymore. */
+    private fun unload() {
+        shown++
+        messages.value = emptyList()
+        cursor = 0
+        complete.value = false
+        atStart = false
+        atEnd.value = true
     }
 
     /** A new device shows the latest messages at once. Everything older follows in [backfill]. */
@@ -574,30 +531,9 @@ object Repo {
             if (withContext(disk) { db.replace(next) }) show(listOf(next))
             return
         }
-        // The server ignores it if the note has changed in the meantime. The result arrives through the stream.
-        api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to notes.seal(m.id, Content(m.body, m.files, m.preview, m.remind_at)), "seq" to m.seq, "push_at" to pushAt(future(m.remind_at))))
-    }
-
-    /** A sound that was sent without a waveform, by an older version, gets one for all devices from the first one that plays it. */
-    fun addWaveform(id: String, f: FileInfo) {
-        if (f.waveform != null || f.size > 50_000_000 || !tried.add(f.id to 0)) return
-        val session = api.session
-        scope.launch {
-            val copy = File(context.cacheDir, "sound ${f.id}")
-            try {
-                val found = withContext(Dispatchers.IO) {
-                    stream(f).use { from -> copy.outputStream().use(from::copyTo) }
-                    measured(f, copy)
-                }
-                val m = withContext(disk) { db.get(id) } ?: return@launch
-                if (found.waveform == null || m.deleted || api.session.key != session.key) return@launch
-                improve(m.copy(files = m.files.map { if (it.id == f.id) found else it }), if (local) null else session.notes)
-            } catch (_: IOException) {
-            } catch (_: ApiException) {
-            } finally {
-                copy.delete()
-            }
-        }
+        // The server ignores it if the note has changed in the meantime. The result arrives through the socket.
+        val data = withContext(Dispatchers.Default) { notes.seal(m.id, Content(m.body, m.files, m.preview, m.remind_at)) }
+        api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to data, "seq" to m.seq, "push_at" to pushAt(future(m.remind_at))))
     }
 
     /** Links that arrived with the history, or whose page couldn't be reached the last time. */
@@ -611,13 +547,20 @@ object Repo {
     private suspend fun backfill() {
         try {
             var before = withContext(disk) { db.meta("oldest") } ?: return
-            while (!complete.value) {
-                val page = api.call<Page>("GET", "/api/messages?before=$before")
-                before = page.messages.lastOrNull()?.created_at ?: before
-                withContext(disk) { db.save(open(page.messages), "oldest" to before, "complete" to if (page.more) 0 else 1) }
-                atStart = false // more to scroll to
-                complete.value = !page.more
-                ring()
+            if (!complete.value) coroutineScope {
+                fun load(time: Long) = async { api.call<Page>("GET", "/api/messages?before=$time") }
+                var next = load(before)
+                while (true) {
+                    val page = next.await()
+                    before = page.messages.lastOrNull()?.created_at ?: before
+                    if (page.more) next = load(before) // while this one is being decrypted
+                    val messages = withContext(Dispatchers.Default) { open(page.messages) }
+                    withContext(disk) { db.save(messages, "oldest" to before, "complete" to if (page.more) 0 else 1) }
+                    atStart = false // more to scroll to
+                    complete.value = !page.more
+                    if (messages.any { it.remind_at != null }) ring()
+                    if (!page.more) break
+                }
             }
             addOldPreviews()
         } catch (_: IOException) {
@@ -626,19 +569,54 @@ object Repo {
         } // the next connection continues from `oldest`
     }
 
-    private val older = Mutex()
+    private val window = Mutex()
 
-    /** Everything back to [until] and a page of what is before it. False when there is nothing older on this device. */
-    suspend fun loadOlder(until: Long = Long.MAX_VALUE): Boolean = older.withLock {
+    /** Again if something has changed while it was being read, because [show] leaves out what isn't loaded. */
+    private suspend fun read(from: Db.() -> List<Message>): List<Message> {
+        while (true) {
+            val before = shown
+            val found = withContext(disk) { db.from() }
+            if (shown == before) return found
+        }
+    }
+
+    /** A page of what is before the messages that are loaded. */
+    suspend fun loadOlder(): Unit = window.withLock {
         val oldest = messages.value.firstOrNull()
-        if (oldest == null || atStart) return false
-        val from = min(until, oldest.created_at)
-        val before = withContext(disk) { db.before(from, PAGE) }
-        val page = before + if (from < oldest.created_at) withContext(disk) { db.between(from, oldest.created_at) } else emptyList()
-        if (messages.value.firstOrNull() !== oldest) return true
+        if (oldest == null || atStart) return
+        val page = read { before(oldest.created_at, PAGE) }
+        if (messages.value.firstOrNull() !== oldest) return
+        atStart = page.size < PAGE
         messages.value = page + messages.value
-        if (before.size < PAGE) atStart = true
-        page.isNotEmpty()
+    }
+
+    /** After a jump: a page of what comes after them. */
+    suspend fun loadNewer(): Unit = window.withLock {
+        val newest = messages.value.lastOrNull()
+        if (newest == null || atEnd.value) return
+        val page = read { from(newest.created_at + 1, PAGE) }
+        if (messages.value.lastOrNull() !== newest) return
+        messages.value += page
+        atEnd.value = page.size < PAGE
+    }
+
+    /** Loads the notes around a [time] instead of the ones that are loaded, so it doesn't take longer for a note from years ago. */
+    suspend fun jump(time: Long): Unit = window.withLock {
+        val have = messages.value
+        if (have.isNotEmpty() && (atStart || have.first().created_at <= time) && (atEnd.value || have.last().created_at >= time)) return
+        val page = read { before(time, PAGE) + from(time, PAGE) }
+        messages.value = page
+        atStart = page.count { it.created_at < time } < PAGE
+        atEnd.value = page.count { it.created_at >= time } < PAGE
+    }
+
+    /** Back to the newest notes. */
+    suspend fun toNewest(): Unit = window.withLock {
+        if (atEnd.value) return
+        val page = read { before(Long.MAX_VALUE, PAGE) }
+        messages.value = page
+        atStart = page.size < PAGE
+        atEnd.value = true
     }
 
     /** With [snippets] only those, and all of them without a [q]. */
@@ -647,8 +625,7 @@ object Repo {
         return withContext(Dispatchers.IO) { db.search(q, snippets, mine) }
     }
 
-    /** Null when the note isn't on this phone yet. */
-    suspend fun file(message: String, id: String): FileInfo? = withContext(Dispatchers.IO) { db.get(message)?.files?.find { it.id == id } }
+    suspend fun anySnippet() = outbox.value.any { parseSnippet(it.body) != null } || withContext(Dispatchers.IO) { db.anySnippet() }
 
     private fun expired(e: ApiException): Boolean {
         if (e.status != 401) return false
@@ -686,18 +663,14 @@ object Repo {
         Polls.forget()
         Speech.forget()
         hangUp()
-        forgetShowing()
         sending.values.forEach { it.cancel() }
         me.value = null
-        messages.value = emptyList()
+        unload()
         outbox.value = emptyList()
         progress.value = emptyMap()
         removed.value = emptySet()
         full.value = false
         notice.value = ""
-        cursor = 0
-        complete.value = false
-        atStart = false
         checkedOld = false
         SyncWorker.cancel(context)
         Push.unregister(context)
@@ -710,6 +683,7 @@ object Repo {
             File(context.cacheDir, "opened").deleteRecursively()
             SingletonImageLoader.get(context).run { memoryCache?.clear(); diskCache?.clear() }
         }
+        unload() // it may have been read again just before
     }
 
     /* ---------- Sending ---------- */
@@ -761,6 +735,7 @@ object Repo {
     /** Returns the id of the new note. */
     fun send(body: String, files: List<FileInfo> = emptyList(), id: String = UUID.randomUUID().toString()): String {
         if (body.isNotEmpty() || files.isNotEmpty()) enqueue(Kind.Create, id, body, files, if (files.isEmpty()) Lane.Text else Lane.Upload)
+        scope.launch { toNewest() } // otherwise it would disappear once it's sent
         return id
     }
 
@@ -835,14 +810,7 @@ object Repo {
         Lane.entries.forEach(::pump)
     }
 
-    /** What is written while the notes of a phone move to an account goes before them, because they can take weeks in the cloud. */
-    private fun next(lane: Lane): Op? {
-        val all = outbox.value
-        val stuck = all.filter { it.error != null }.mapTo(HashSet()) { it.id }
-        fun ready(op: Op) = op.lane == lane && op.n !in sent && op.id !in stuck
-        val written = if (moving) all.subList(all.indexOfLast { it.moved } + 1, all.size) else emptyList()
-        return written.find { it.kind == Kind.Create && ready(it) } ?: all.find(::ready)
-    }
+    private var together = TOGETHER
 
     private fun pump(lane: Lane) {
         if (!(signedIn || local) || !running.add(lane)) return
@@ -850,46 +818,43 @@ object Repo {
             try {
                 var attempt = 0
                 while (me.value != null) {
-                    val op = next(lane) ?: return@launch
-                    var failure: Exception? = null
+                    val ops = next(outbox.value, lane, if (lane == Lane.Text || local) together else 1)
+                    if (ops.isEmpty()) {
+                        if (lane == Lane.Text) together = TOGETHER
+                        return@launch
+                    }
+                    var answers = emptyList<Pair<Op, Exception?>>()
                     val job = launch {
-                        try {
-                            deliver(op)
+                        answers = try {
+                            deliver(ops)
                         } catch (e: IOException) {
-                            failure = e
+                            listOf(ops[0] to e)
                         } catch (e: ApiException) {
-                            failure = e
+                            listOf(ops[0] to e)
                         }
                     }
-                    sending[op.id] = job
+                    for (op in ops) sending[op.id] = job
                     job.join()
-                    sending.remove(op.id)
-                    val e = failure
-                    when {
-                        job.isCancelled -> {} // deleted while sending
-                        e == null -> {
-                            done(op)
-                            attempt = 0
-                        }
+                    for (op in ops) sending.remove(op.id)
+                    if (job.isCancelled) continue // one was deleted while sending
+                    val done = answers.filter { it.second == null }.map { it.first }
+                    if (done.isNotEmpty()) {
+                        dequeue(done, keepFiles = local)
+                        attempt = 0
+                    }
+                    var later: Exception? = null
+                    for ((op, e) in answers) when {
+                        e == null -> {}
                         e is ApiException && expired(e) -> return@launch
                         // Anything but a clear refusal by the server is worth repeating. Repeats are harmless.
-                        e !is ApiException || e.status !in listOf(400, 403, 404, 410, 413, 507) -> {
-                            val rest = (e as? ApiException)?.rest
-                            resting.update { if (rest == null) it - lane else it + (lane to System.currentTimeMillis() + rest) }
-                            pause(rest ?: backoff(attempt++))
-                        }
-                        // Nobody loses what they have written for minutes. In a note that is gone there is nothing to try again though.
-                        op.kind != Kind.Create && !(op.base != null && e.status != 404 && parseSnippet(op.body) != null) -> {
-                            dequeue(listOf(op))
-                            if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
-                            if (op.base != null) notice.value = "The ${if (parseSnippet(op.body) == null) "checklist" else "snippet"} couldn't be saved. ${e.message}"
-                        }
-                        else -> {
-                            val failed = op.copy(error = e.message, need = if (e.extra.full) e.extra.need else 0, big = e.extra.big)
-                            if (e.extra.full && front.value) full.value = true
-                            outbox.update { all -> all.map { if (it.n == op.n) failed else it } }
-                            withContext(disk) { db.put(failed) }
-                        }
+                        e !is ApiException || e.status !in REFUSED -> later = later ?: e
+                        else -> refused(op, e)
+                    }
+                    later?.let { e ->
+                        val rest = (e as? ApiException)?.rest
+                        (e as? ApiException)?.extra?.run { if (kind != null) warn(Limit(kind, 0, until)) }
+                        resting.update { if (rest == null) it - lane else it + (lane to System.currentTimeMillis() + rest) }
+                        pause(rest ?: backoff(attempt++))
                     }
                 }
             } finally {
@@ -898,60 +863,106 @@ object Repo {
         }
     }
 
-    private suspend fun deliver(op: Op) {
-        if (local) return settle(op)
-        val path = "/api/messages/${op.id}"
-        if (op.kind == Kind.Delete) {
-            val m = messages.value.find { it.id == op.id } ?: withContext(disk) { db.get(op.id) }
-            api.call<Unit>("DELETE", if (future(m?.remind_at) != null) "$path?wake=1" else path)
-            // The tombstone arrives through the stream. Hide the message now, so it can't flash up in between.
-            messages.update { all -> all.filter { it.id != op.id } }
+    private suspend fun refused(op: Op, e: ApiException) {
+        // Nobody loses what they have written for minutes. In a note that is gone there is nothing to try again though.
+        if (op.kind != Kind.Create && !(op.base != null && e.status != 404 && parseSnippet(op.body) != null)) {
+            dequeue(listOf(op))
+            if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
+            if (op.base != null) notice.value = "The ${if (parseSnippet(op.body) == null) "checklist" else "snippet"} couldn't be saved. ${e.message}"
             return
         }
-        if (op.kind != Kind.Create) {
+        val failed = op.copy(error = e.message, need = if (e.extra.full) e.extra.need else 0, big = e.extra.big)
+        if (e.extra.full && front.value) full.value = true
+        outbox.update { all -> all.map { if (it.n == op.n) failed else it } }
+        withContext(disk) { db.put(failed) }
+    }
+
+    /** What has become of each. Those that aren't in the result come again. */
+    private suspend fun deliver(ops: List<Op>): List<Pair<Op, Exception?>> {
+        val op = ops[0]
+        if (op.kind == Kind.Create) return if (local) settle(ops) else create(ops)
+        if (local) settle(op)
+        else if (op.kind == Kind.Delete) {
+            val m = messages.value.find { it.id == op.id } ?: withContext(disk) { db.get(op.id) }
+            api.call<Unit>("DELETE", "/api/messages/${op.id}${if (future(m?.remind_at) != null) "?wake=1" else ""}")
+            // The tombstone arrives through the socket. Hide the message now, so it can't flash up in between.
+            hide(op.id)
+        } else {
             change(op)
-            return Lists.check(op.id)
+            Lists.check(op.id)
         }
+        return listOf(op to null)
+    }
+
+    /** As many of the notes as fit into one request. One with files is alone. */
+    private suspend fun create(ops: List<Op>): List<Pair<Op, Exception?>> {
+        val op = ops[0]
         for (f in op.files) upload(f)
         // The file is up. Notes written before it go first, so they stay above it, unless they are stuck.
         if (op.lane == Lane.Upload && !op.moved) {
             withTimeoutOrNull(10_000) { outbox.first { all -> all.none { it.lane == Lane.Text && it.n < op.n && it.error == null } } }
         }
         val notes = api.session.notes
-        val data = notes.seal(op.id, Content(op.body, op.files, preview(op.body, op.files)))
-        keep(api.call<WireMessage>("PUT", path, obj("data" to data, "files" to op.files.map { it.id }, "created_at" to op.created_at.takeIf { op.moved })).open(notes))
+        return withContext(Dispatchers.Default) {
+            var size = 0
+            val contents = ArrayList<Content>()
+            val sealed = ArrayList<JsonObject>()
+            for (o in ops) {
+                val content = Content(o.body, o.files, preview(o.body, o.files))
+                val data = notes.seal(o.id, content)
+                size += data.length
+                if (size > TOGETHER_SIZE && sealed.isNotEmpty()) break
+                contents += content
+                sealed += obj("id" to o.id, "data" to data, "files" to o.files.map { it.id }, "created_at" to o.created_at.takeIf { o.moved })
+            }
+            val answers = try {
+                api.call<Answers>("PUT", "/api/messages", obj("messages" to sealed, "from" to name)).messages
+            } catch (e: ApiException) {
+                // One of them is wrong, or a proxy in front of the server allows only smaller requests.
+                if (e.status != 400 && e.status != 413 || sealed.size == 1) return@withContext ops.take(sealed.size).map { it to e }
+                together = sealed.size / 2
+                return@withContext emptyList()
+            }
+            if (answers.size != sealed.size) throw IOException("The server has left out some notes")
+            val (all, saved) = answers(ops, contents, answers, notes, api.session.cloud)
+            keep(saved)
+            all
+        }
     }
 
-    /** Without a server this phone has the only copy, so a change is done once it is stored here. Repeating it is harmless. */
+    /** Without a server this phone has the only copy, so a new note is done once it is stored here. Repeating it is harmless. */
+    private suspend fun settle(ops: List<Op>): List<Pair<Op, Exception?>> {
+        val (known, newest) = withContext(disk) { ops.filter { db.get(it.id) != null } to db.newest() }
+        var last = newest
+        val answers = (ops - known.toSet()).map { op ->
+            op to ApiException(410, "This file is no longer on the phone. Please add it again.").takeIf { op.files.any { !original(it.id).exists() } }
+        }
+        val messages = answers.filter { it.second == null }.map { (op) ->
+            // Two notes never have the same time, otherwise loadOlder() could skip one of them.
+            val time = if (op.moved) op.created_at else maxOf(op.created_at, last + 1)
+            last = maxOf(last, time)
+            Message(op.id, op.body, time, seq = 1, files = op.files, preview = preview(op.body, op.files))
+        }
+        keep(messages)
+        return answers + known.map { it to null }
+    }
+
     private suspend fun settle(op: Op) {
-        val old = withContext(disk) { db.get(op.id) }
+        val old = withContext(disk) { db.get(op.id) } ?: return // deleted
         if (op.kind == Kind.Delete) {
             withContext(disk) {
                 db.remove(op.id)
-                for (f in old?.files.orEmpty()) {
+                for (f in old.files) {
                     original(f.id).delete()
                     thumbnail(f.id).delete()
                 }
             }
-            messages.update { all -> all.filter { it.id != op.id } }
-            return
+            return hide(op.id)
         }
-        if ((op.kind == Kind.Create) == (old != null)) return // done already, or deleted
-        val m = when (op.kind) {
-            Kind.Create -> {
-                if (op.files.any { !original(it.id).exists() }) throw ApiException(410, "This file is no longer on the phone. Please add it again.")
-                // Two notes never have the same time, otherwise loadOlder() could skip one of them.
-                val time = if (op.moved) op.created_at else maxOf(op.created_at, (messages.value.lastOrNull()?.created_at ?: 0) + 1)
-                Message(op.id, op.body, time, seq = 1, files = op.files, preview = preview(op.body, op.files))
-            }
-            Kind.Edit -> {
-                val body = written(old!!.body, op)
-                old.copy(body = body, edited_at = if (op.quiet) old.edited_at else op.created_at, preview = if (body == old.body) old.preview else preview(body, old.files), seq = old.seq + 1)
-            }
-            else -> old!!.copy(remind_at = op.remind_at, seq = old.seq + 1)
-        }
-        keep(m)
-        addPreviews(listOf(m))
+        val body = written(old.body, op)
+        val m = if (op.kind == Kind.Remind) old.copy(remind_at = op.remind_at, seq = old.seq + 1)
+        else old.copy(body = body, edited_at = if (op.quiet) old.edited_at else op.created_at, preview = if (body == old.body) old.preview else preview(body, old.files), seq = old.seq + 1)
+        keep(listOf(m))
     }
 
     /**
@@ -959,7 +970,6 @@ object Repo {
      * sign-in is complete, it starts without a server again and [settle] puts them back.
      */
     private suspend fun moveToOutbox() {
-        showNow()
         outbox.first { all -> all.none { it.error == null } } // what was just written is still being stored
         val now = System.currentTimeMillis()
         outbox.value = withContext(disk) {
@@ -967,10 +977,7 @@ object Repo {
             db.outbox()
         }
         last = maxOf(last, outbox.value.maxOfOrNull { it.n } ?: 0)
-        messages.value = emptyList()
-        cursor = 0
-        complete.value = false
-        atStart = false
+        unload()
         checkedOld = false
         tried.clear() // the versions are counted by the server from now on
     }
@@ -978,75 +985,81 @@ object Repo {
     private fun preview(body: String, files: List<FileInfo>) = if (files.isEmpty() && onlyLink(body) != null) Preview() else null
     private fun future(at: Long?) = at?.takeIf { it > System.currentTimeMillis() }
 
-    /** The time for the server, if some browser of this account needs it. */
-    private suspend fun pushAt(at: Long?): Long? = try {
-        at?.takeIf { api.call<PushStatus>("GET", "/api/push").on }
-    } catch (e: ApiException) {
-        if (e.status == 404) null else throw e // an older server
+    /** The time for the server, if some browser of this account needs it. The socket says so at first. */
+    private suspend fun pushAt(at: Long?): Long? {
+        if (at != null && following != null) withTimeoutOrNull(5000) { online.first { it } }
+        return at?.takeIf { api.session.browsers }
     }
 
-    /** Shown before the operation leaves the outbox, so the bubble never disappears for a frame. */
-    private suspend fun keep(saved: Message) {
-        show(listOf(saved))
-        withContext(disk) { db.save(listOf(saved)) }
+    /** Before the operation leaves the outbox, so the bubble never disappears for a frame. */
+    private suspend fun keep(saved: List<Message>) {
+        if (saved.isEmpty()) return
+        withContext(disk) { db.save(saved) }
+        withContext(Dispatchers.Main.immediate) {
+            show(saved)
+            addPreviews(saved)
+        }
     }
 
     /** Everything in a note is encrypted together, so the parts that stay the same have to be sent again. */
     suspend fun change(op: Op): Message {
         val notes = api.session.notes
         val edited = op.kind == Kind.Edit
+        // The public link to a live location ends with it.
+        val ended = op.quiet && parsePlace(op.body)?.live != null
         var m = saved(op.id) ?: throw ApiException(404, "This note no longer exists.")
         while (!m.deleted) {
-            if (op.quiet && written(m.body, op) == m.body) break // somebody has written something in the meantime
-            if (!edited && m.body == UNREADABLE) throw ApiException(400, UNREADABLE) // would replace what is there
-            if (m.files.any { it.key.isEmpty() }) throw IOException("the server is still encrypting this note from version 0.1")
             val body = written(m.body, op)
+            if (op.quiet && !ended && body == m.body) break // somebody has written something in the meantime
+            if (!edited && m.body == UNREADABLE) throw ApiException(400, UNREADABLE) // would replace what is there
             val content = if (edited) Content(body, m.files, preview(body, m.files), m.remind_at) else Content(m.body, m.files, m.preview, op.remind_at)
-            val data = notes.seal(op.id, content)
             // A new reminder is sent even if it's due already, because this phone may have been offline until now.
             val pushAt = pushAt(if (edited) future(m.remind_at) else op.remind_at)
             // Phones that are closed set their own alarm, so they have to know about the change now.
             val wake = !edited || future(m.remind_at) != null
-            val fields = arrayOf("data" to data, "seq" to m.seq, "edited" to (edited && !op.quiet), "push_at" to pushAt, "wake" to wake)
-            val copy = Lists.copy(m, content.body)
-            val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", if (copy == null) obj(*fields) else obj(*fields, "copy" to copy))
+            val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", obj(
+                "data" to withContext(Dispatchers.Default) { notes.seal(op.id, content) }, "seq" to m.seq, "edited" to (edited && !op.quiet),
+                "push_at" to pushAt, "wake" to wake, "copy" to Lists.copy(m, content.body), "unlink" to true.takeIf { ended },
+                // Not for what isn't in the outbox: if the app ended right now, the change would never come.
+                "from" to name.takeIf { op.n > 0 },
+            ))
             now.linked?.let(Lists::changed)
-            m = now.open(notes)
-            keep(m)
-            if (now.data == data) break
+            m = now.open(notes, content)
+            keep(listOf(m))
+            if (now.stored) break
             // Another device has changed the note in the meantime. Again, with what it says now.
-        }
-        // The public link to a live location ends with it. There may be none, or the server is older than such links.
-        if (op.quiet && parsePlace(op.body)?.live != null) try {
-            api.call<Unit>("DELETE", "/api/messages/${op.id}/share")
-        } catch (e: ApiException) {
-            if (e.status != 404 && e.status != 405) throw e
         }
         return m
     }
 
     private var chunk = 8L * 1024 * 1024
 
+    /** Files that the server may have a part of. */
+    private val begun = HashSet<String>()
+
     /** Uploads what the server doesn't have yet. Calling it again after any failure resumes. */
     private suspend fun upload(f: FileInfo) {
         val file = original(f.id)
         if (!file.exists()) throw ApiException(410, "This file is no longer on the phone. Please add it again.")
         val size = sealedSize(f.size)
-        var received = api.call<Received>("POST", "/api/files", obj("id" to f.id, "size" to size)).received
+        fun piece() = chunk / SEALED_FRAME * SEALED_FRAME
+        // What fits into one request doesn't have to be announced before.
+        var received = if (begun.add(f.id) && size in 1..piece()) 0 else api.call<Received>("POST", "/api/files", obj("id" to f.id, "size" to size)).received
         while (received < size) {
             // The same bytes come out every time, so it can start again at the beginning of a frame.
             val first = received / SEALED_FRAME
             val start = first * SEALED_FRAME
-            val part = Part(f, file, first, min(chunk / SEALED_FRAME * SEALED_FRAME, size - start)) { sent -> report(f.id, (start + sent).toFloat() / size) }
+            val part = Part(f, file, first, min(piece(), size - start)) { sent -> report(f.id, (start + sent).toFloat() / size) }
             try {
-                received = json.decodeFromString<Received>(api.send("PATCH", "/api/files/${f.id}?offset=$start", part)).received
+                received = json.decodeFromString<Received>(api.send("PATCH", "/api/files/${f.id}?offset=$start${if (start == 0L) "&size=$size" else ""}", part)).received
             } catch (e: ApiException) {
                 // A proxy in front of the server allows only smaller requests.
-                if (e.status == 413 && chunk > MIN_CHUNK) chunk /= 2 else throw e
+                if (e.status == 413 && !e.extra.big && chunk > MIN_CHUNK) chunk /= 2 else throw e
             }
         }
         val thumb = thumbnail(f.id)
-        if (thumb.exists()) api.send("PUT", "/api/files/${f.id}/thumb", sealFrame(f.key, 1, 0, thumb.readBytes()).toRequestBody(BINARY))
+        if (thumb.exists()) api.send("PUT", "/api/files/${f.id}/thumb", withContext(Dispatchers.IO) { sealFrame(f.key, 1, 0, thumb.readBytes()) }.toRequestBody(BINARY))
+        begun -= f.id
     }
 
     /** At most a hundred updates per file, so a fast upload doesn't keep the screen busy. */
@@ -1075,6 +1088,16 @@ object Repo {
     }
 }
 
+/** What the server says about the [ops] that were sent, and the notes that it has now. */
+fun answers(ops: List<Op>, contents: List<Content>, answers: List<JsonObject>, notes: Notes, cloud: Boolean): Pair<List<Pair<Op, Exception?>>, List<Message>> {
+    val saved = ArrayList<Message>()
+    return answers.mapIndexed { i, a ->
+        val status = a["status"]?.jsonPrimitive?.int
+        if (status == null) saved += json.decodeFromJsonElement<WireMessage>(a).open(notes, contents[i])
+        ops[i] to status?.let { refusal(it, "$a", cloud) }
+    } to saved
+}
+
 private val BINARY = "application/octet-stream".toMediaType()
 
 /** [length] encrypted bytes, beginning with the frame [first]. */
@@ -1082,8 +1105,7 @@ private class Part(val info: FileInfo, val file: File, val first: Long, val leng
     override fun contentType() = BINARY
     override fun contentLength() = length
     override fun writeTo(sink: BufferedSink) {
-        file.source().buffer().use { source ->
-            source.skip(first * FRAME)
+        FileInputStream(file).apply { channel.position(first * FRAME) }.source().buffer().use { source ->
             var sent = 0L
             var frame = first
             while (sent < length) {

@@ -37,7 +37,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -48,8 +50,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.PointerEventPass
 import androidx.compose.ui.input.pointer.PointerEventTimeoutCancellationException
@@ -97,15 +99,15 @@ import com.noteheim.app.Repo
 import com.noteheim.app.Speech
 import com.noteheim.app.blur
 import com.noteheim.app.fetched
-import com.noteheim.app.formatDuration
 import com.noteheim.app.fileSource
 import com.noteheim.app.folded
+import com.noteheim.app.formatDuration
 import com.noteheim.app.formatSize
 import com.noteheim.app.movesAlone
 import com.noteheim.app.parseList
-import com.noteheim.app.parseSnippet
 import com.noteheim.app.parsePlace
 import com.noteheim.app.parsePoll
+import com.noteheim.app.parseSnippet
 import com.noteheim.app.thumbSource
 import kotlinx.coroutines.delay
 import java.io.File
@@ -133,8 +135,11 @@ class BubbleActions(
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<String>, selecting: Boolean, highlighted: Boolean, actions: BubbleActions) {
+fun Bubble(m: Message, op: Op?, allProgress: State<Map<String, Float>>, allRemoved: State<Set<String>>, selecting: Boolean, highlighted: Boolean, actions: BubbleActions) {
     val c = LocalPalette.current
+    // Only of these files, so that an upload doesn't draw all the other notes again.
+    val progress by remember(m.files) { derivedStateOf { allProgress.value.filterKeys { id -> m.files.any { it.id == id } } } }
+    val removed by remember(m.files) { derivedStateOf { m.files.mapNotNullTo(HashSet()) { f -> f.id.takeIf { it in allRemoved.value } } } }
     val visuals = remember(m.files) { m.files.filter { it.isVisual } }
     val others = remember(m.files) { m.files.filterNot { it.isVisual } }
     // Transcripts can be very long. Unless the search has found something in it.
@@ -199,7 +204,7 @@ fun Bubble(m: Message, op: Op?, progress: Map<String, Float>, removed: Set<Strin
                                 }
                                 val note = progress[f.id]?.takeIf { it < 1 }?.let { "${(it * 100).toInt()}%" } ?: if (f.isMemo) "" else formatSize(f.size)
                                 Box(Modifier.combinedClickable(onClick = { if (selecting) actions.tap() }, onLongClick = { actions.press(f) })) {
-                                    Audio(f, !selecting, note, { Repo.addWaveform(m.id, f) }, { if (!f.isMemo) FileName(f) }) { if (f === ending) stamp() }
+                                    Audio(f, !selecting, note, { if (!f.isMemo) FileName(f) }) { if (f === ending) stamp() }
                                 }
                             }
                             val link = remember(m) { if (m.preview?.title.isNullOrEmpty()) null else onlyLink(m.body) }

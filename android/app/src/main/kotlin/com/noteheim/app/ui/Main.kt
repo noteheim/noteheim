@@ -28,9 +28,7 @@ import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
-import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
@@ -46,20 +44,11 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.selection.toggleable
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.input.TextFieldLineLimits
-import androidx.compose.foundation.text.input.TextFieldState
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
-import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.SmallFloatingActionButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -67,47 +56,32 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
-import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
-import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.draw.shadow
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
-import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
-import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextAlign
-import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -135,19 +109,15 @@ import com.noteheim.app.parsePoll
 import com.noteheim.app.parseSnippet
 import com.noteheim.app.readable
 import com.noteheim.app.tidy
-import java.io.IOException
-import java.util.Calendar
-import java.util.Date
-import kotlin.math.max
-import kotlinx.coroutines.Job
+import com.noteheim.app.toSnippet
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withTimeoutOrNull
-import com.noteheim.app.toSnippet
-import com.noteheim.app.unmarked
+import java.io.IOException
+import java.util.Calendar
+import kotlin.math.max
 
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
@@ -165,36 +135,12 @@ fun Main(ui: Ui) {
     val messages = remember(stored, outbox) { overlay(stored, outbox).asReversed() }
     // Not saved: opening the app always starts at the newest message.
     val list = remember { LazyListState() }
-    val query = remember { TextFieldState() }
-    var searching by remember { mutableStateOf(false) }
-    var results by remember { mutableStateOf<List<Message>?>(null) }
-    /** The match being shown, 0 is the newest. */
-    var at by remember { mutableIntStateOf(0) }
-    /** The list of matches is open. */
-    var listing by remember { mutableStateOf(false) }
-    /** Only snippets, also all of them. There is a button for it when there are any. */
-    var only by remember { mutableStateOf(false) }
-    var any by remember { mutableStateOf(false) }
-    var jumping by remember { mutableStateOf<Job?>(null) }
+    val search = remember { Search(ui, scope, list) }
+    search.stored = stored
+    search.chat = messages
+    val atEnd by Repo.atEnd.collectAsState()
     val focus = LocalFocusManager.current
     var ask by remember { mutableStateOf<Question?>(null) }
-    // The matches as they are on this phone now: with unsent edits, and without the deleted ones.
-    val found = remember(results, messages) {
-        val here = messages.associateBy { it.id }
-        val oldest = stored.firstOrNull()?.created_at ?: Long.MAX_VALUE
-        results.orEmpty().mapNotNull { m -> here[m.id] ?: m.takeIf { it.created_at < oldest } }
-    }
-    val index = minOf(at, found.lastIndex)
-    val current by rememberUpdatedState(found.getOrNull(index)?.id)
-
-    fun closeSearch() {
-        searching = false
-        only = false
-        query.edit { replace(0, length, "") }
-        results = null
-        jumping?.cancel()
-        ui.highlight = ""
-    }
 
     fun open(f: FileInfo) {
         if (f.isVisual) {
@@ -221,94 +167,29 @@ fun Main(ui: Ui) {
         }
     }
 
-    /** Loads the history back to a note, and puts it where the list of matches doesn't cover it. */
-    suspend fun jump(m: Message) {
-        fun position() = overlay(Repo.messages.value, Repo.outbox.value).asReversed().indexOfFirst { it.id == m.id }
-        while (position() < 0 && Repo.loadOlder(m.created_at)) {
-            // loading
-        }
-        val i = position()
-        if (i < 0) return
-        withTimeoutOrNull(1000) { snapshotFlow { list.layoutInfo.totalItemsCount }.first { it > i } }
-        withFrameNanos { } // the padding for the list of matches is there now
-        list.scrollToItem(i, -list.layoutInfo.viewportSize.height / if (listing) 6 else 3)
-        ui.highlight = m.id
-        delay(1700)
-        ui.highlight = ""
-    }
-
-    /** Shows a match in the chat. Higher numbers are older. */
-    fun go(to: Int, matches: List<Message> = found) {
-        at = to.coerceIn(0, maxOf(0, matches.lastIndex))
-        val m = matches.getOrNull(at) ?: return
-        jumping?.cancel()
-        jumping = scope.launch { jump(m) }
-    }
-
-    fun pick(i: Int) {
-        listing = false
-        focus.clearFocus()
-        go(i)
-        if (only) found.getOrNull(i)?.let { ui.openSnippet(it) }
-    }
-
-    fun goToDay() {
-        listing = false
-        focus.clearFocus()
-        val now = Calendar.getInstance()
-        DatePickerDialog(context, { _, year, month, day ->
-            val time = Calendar.getInstance().run {
-                clear()
-                set(year, month, day)
-                timeInMillis
-            }
-            jumping?.cancel()
-            jumping = scope.launch {
-                while ((Repo.messages.value.firstOrNull()?.created_at ?: 0) >= time && Repo.loadOlder(time)) {
-                    // loading
-                }
-                val all = overlay(Repo.messages.value, Repo.outbox.value).asReversed()
-                (all.lastOrNull { it.created_at >= time } ?: all.firstOrNull())?.let { jump(it) }
-            }
-        }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).apply { datePicker.maxDate = now.timeInMillis }.show()
+    suspend fun toNewest() {
+        Repo.toNewest()
+        list.scrollToItem(0)
     }
 
     // Your own new message always scrolls into view. One from another device doesn't move what you are reading.
     val newest = messages.firstOrNull()?.id
     // Before the list is measured with it, so that the others move up to make room.
+    val followed = remember { booleanArrayOf(true) }
     DisposableEffect(newest) {
-        if (list.firstVisibleItemIndex <= 1 && !list.isScrollInProgress) list.requestScrollToItem(0)
+        // Not while the notes after a jump are being loaded.
+        if (followed[0] && list.firstVisibleItemIndex <= 1 && !list.isScrollInProgress) list.requestScrollToItem(0)
         onDispose { }
     }
+    SideEffect { followed[0] = atEnd }
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 25 } to list.layoutInfo.totalItemsCount }
             .distinctUntilChanged().filter { it.first }.collect { Repo.loadOlder() }
     }
-    LaunchedEffect(searching) {
-        if (!searching) return@LaunchedEffect
-        any = Repo.search("", true).isNotEmpty()
-        var shown = "" to false
-        // Searches again when the last of the older notes arrives.
-        snapshotFlow { Triple(query.text.trim().toString(), only, complete) }.distinctUntilChanged().collect { (q, some) ->
-            // collect waits for each search to finish, so results can't arrive out of order.
-            if (q.isEmpty() && !some) {
-                results = null
-                return@collect
-            }
-            delay(150)
-            if (q != query.text.trim().toString()) return@collect
-            val newest = Repo.search(q, some)
-            val same = if (q to some == shown && results != null) newest.indexOfFirst { it.id == current } else -1
-            results = newest
-            shown = q to some
-            if (same >= 0) {
-                at = same
-                return@collect
-            }
-            listing = true
-            go(0, newest)
-        }
+    LaunchedEffect(atEnd) {
+        if (!atEnd) snapshotFlow { (list.firstVisibleItemIndex < 25) to list.layoutInfo.totalItemsCount }.distinctUntilChanged().filter { it.first }.collect { Repo.loadNewer() }
     }
+    LaunchedEffect(search.on) { if (search.on) search.run() }
 
     // Pressed in a notification. Runs again with every change until the note is here.
     LaunchedEffect(ui.reveal, stored) {
@@ -316,9 +197,8 @@ fun Main(ui: Ui) {
         ui.reveal = ""
         ui.settings = false
         ui.viewing = null
-        closeSearch()
-        listing = false
-        jumping = scope.launch { jump(m) }
+        search.close()
+        search.jump(m)
     }
     // Also for reminders from other devices. Android itself stops asking after the second no.
     val reminders = remember(messages) { messages.any { (it.remind_at ?: 0) > System.currentTimeMillis() } }
@@ -326,7 +206,7 @@ fun Main(ui: Ui) {
         if (reminders && android.os.Build.VERSION.SDK_INT >= 33) (context as? Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
     }
 
-    BackHandler(searching) { closeSearch() }
+    BackHandler(search.on) { search.close() }
     BackHandler(ui.editing != null) { ui.edit(null) }
     BackHandler(ui.selected.isNotEmpty()) { ui.selected = emptySet() }
     ask?.let { Ask(it) { ask = null } }
@@ -350,17 +230,8 @@ fun Main(ui: Ui) {
                     ui.selected = emptySet()
                 }) { Icon(Icons.copy.value, "Copy text") }
                 IconButton({ delete(ui.selected) }) { Icon(Icons.trash.value, "Delete") }
-            } else if (searching) {
-                IconButton(::closeSearch) { Icon(Icons.back.value, "Close search") }
-                SearchField(query, Modifier.weight(1f), { listing = true }) { pick(maxOf(0, index)) }
-                if (found.isNotEmpty()) {
-                    IconButton({ go(index + 1) }, enabled = index < found.lastIndex) { Icon(Icons.older.value, "Older match") }
-                    Text("${index + 1} of ${found.size}${if (complete) "" else "+"}", color = c.quiet, fontSize = 14.sp, maxLines = 1)
-                    IconButton({ go(index - 1) }, enabled = index > 0) { Icon(Icons.newer.value, "Newer match") }
-                } else {
-                    IconButton(::goToDay) { Icon(Icons.calendar.value, "Go to a date") }
-                }
-            } else {
+            } else if (search.on) SearchBar(search, complete, focus)
+            else {
                 Box(Modifier.padding(start = 10.dp)) { Logo(30.dp) }
                 Title("Noteheim", Modifier.padding(start = 10.dp))
                 Box(Modifier.weight(1f).padding(start = 10.dp)) { if (!online && !Repo.local) Connecting() }
@@ -376,32 +247,34 @@ fun Main(ui: Ui) {
                     if (updating) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(14.dp), color = c.quiet, strokeWidth = 2.dp)
                     Text(if (updating) "Updating…" else "Update", color = if (updating) c.quiet else c.link, fontWeight = FontWeight.SemiBold)
                 }
-                IconButton({ searching = true }) { Icon(Icons.search.value, "Search") }
+                IconButton({ search.on = true }) { Icon(Icons.search.value, "Search") }
                 IconButton({ ui.settings = true }) { Icon(Icons.settings.value, "Settings") }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(c.canvas).staff(c.staff), Alignment.TopCenter) {
             if (messages.isEmpty()) Empty("Write something down, or share a file here." + if (Repo.local) "" else " It shows up on all your devices.")
             // With the list of matches open, there is room to bring even the oldest note out from under it.
-            val covered = searching && listing && (results != null || any && query.text.isBlank())
-            Stream(ui, messages, list, if (covered) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, found.getOrNull(index)?.id, query.text.toString(), ::open, { ask = it }) { ids -> delete(ids) }
+            Stream(ui, messages, list, if (search.covers) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, search.current?.id, search.query.text.toString(), ::open, { ask = it }) { ids -> delete(ids) }
             FloatingDay(list, messages)
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 3 } }
-            ToNewest(away, Modifier.align(Alignment.BottomEnd)) {
+            ToNewest(away || !atEnd, Modifier.align(Alignment.BottomEnd)) {
                 scope.launch {
+                    if (!atEnd) return@launch toNewest()
                     // Only the end of a long way is worth watching.
                     if (list.firstVisibleItemIndex > 15) list.scrollToItem(15)
                     list.animateScrollToItem(0)
                 }
             }
             Notice(Modifier.align(Alignment.BottomCenter))
-            if (covered) Matches(found.takeIf { results != null }, index, query.text.toString(), complete, only.takeIf { any }, { only = !only }, ::pick)
+            if (search.covers) Matches(search, complete) {
+                focus.clearFocus()
+                search.pick(it)
+            }
         }
-        Composer(ui) { scope.launch { list.scrollToItem(0) } }
+        Composer(ui) { scope.launch { toNewest() } }
     }
 
-    AnimatedContent(ui.list, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "checklist") { editor ->
-        if (editor == null) return@AnimatedContent
+    Over(ui.list) { editor ->
         val note = messages.find { it.id == editor.id }
         // A new one is there a moment after it was sent.
         var known by remember { mutableStateOf(false) }
@@ -409,42 +282,40 @@ fun Main(ui: Ui) {
             if (note != null) {
                 known = true
                 editor.absorb(note.body)
-            } else if (known && ui.list == editor) {
+            } else if (known && ui.list == editor && editor.id?.let { Repo.find(it) } == null) {
                 say(context, "This checklist was deleted")
                 ui.dropList()
             }
         }
         ListScreen(editor, ui::closeList)
     }
-    AnimatedContent(ui.poll, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "poll") { editor ->
-        if (editor != null) PollScreen(editor, { ui.poll = null }) {
+    Over(ui.poll) { editor ->
+        PollScreen(editor, { ui.poll = null }) {
             ui.sharing = it
-            scope.launch { list.scrollToItem(0) }
+            scope.launch { toNewest() }
         }
     }
-    AnimatedContent(ui.snippet, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "snippet") { editor ->
-        if (editor == null) return@AnimatedContent
+    Over(ui.snippet) { editor ->
         val note = messages.find { it.id == editor.id }
         var known by remember { mutableStateOf(false) }
         LaunchedEffect(note?.body) {
             if (note != null) {
                 known = true
                 editor.absorb(note.body)
-            } else if (known && ui.snippet == editor) {
+            } else if (known && ui.snippet == editor && Repo.find(editor.id) == null) {
                 say(context, if (editor.gone()) "This snippet was deleted on another device. What you wrote is a new note." else "This snippet was deleted")
                 ui.dropSnippet()
             }
         }
         SnippetScreen(editor, note, outbox.findLast { it.id == editor.id }, { ui.sharing = it }, ui::closeSnippet)
     }
-    AnimatedContent(ui.viewing, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "viewer") { first ->
-        if (first == null) return@AnimatedContent
+    Over(ui.viewing) { first ->
         val waiting = outbox.mapTo(HashSet()) { it.id }
         val gallery = messages.asReversed().filter { it.id !in waiting }.flatMap { m -> m.files.filter { it.isVisual } }
         Viewer(gallery.ifEmpty { listOf(first) }, first) { ui.viewing = null }
     }
-    AnimatedContent(ui.photo, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "photo") { editor ->
-        if (editor != null) EditorScreen(editor, { ui.change(context.applicationContext, editor) }) { ui.photo = null }
+    Over(ui.photo) { editor ->
+        EditorScreen(editor, { ui.change(context.applicationContext, editor) }) { ui.photo = null }
     }
     ui.sharing?.let {
         ShareDialog(it, {
@@ -463,34 +334,44 @@ fun Main(ui: Ui) {
     }
 }
 
+/** Something that covers the chat, null without it. */
+@Composable
+private fun <T : Any> Over(what: T?, content: @Composable (T) -> Unit) =
+    AnimatedContent(what, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "over") { if (it != null) content(it) }
+
 @Composable
 private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp, match: String?, query: String, open: (FileInfo) -> Unit, ask: (Question) -> Unit, delete: (List<String>) -> Unit) {
     val context = LocalContext.current
     val outbox by Repo.outbox.collectAsState()
-    val progress by Repo.progress.collectAsState()
-    val removed by Repo.removed.collectAsState()
+    val progress = Repo.progress.collectAsState()
+    val removed = Repo.removed.collectAsState()
     // A create decides how the bubble looks. An edit under way shows the clock too.
     val ops = remember(outbox) { outbox.filter { it.kind != Kind.Delete }.associateBy { it.id } }
     LazyColumn(
         Modifier.fillMaxSize(), list, PaddingValues(top = top, bottom = 8.dp),
         reverseLayout = true, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        itemsIndexed(messages, { _, m -> m.id }) { i, m ->
+        // Only those that look alike take over each other's layout.
+        itemsIndexed(messages, { _, m -> m.id }, { _, m -> if (m.files.isEmpty()) 0 else if (m.files[0].isVisual) 1 else 2 }) { i, m ->
             Column(Modifier.animateItem(tween(180), tween(180), tween(120)).widthIn(max = 760.dp)) {
                 val previous = messages.getOrNull(i + 1)
                 if (previous == null || day(previous.created_at) != day(m.created_at)) Day(m.created_at)
                 val op = ops[m.id]
-                val actions = BubbleActions(
-                    tap = { ui.toggle(m.id) },
-                    press = { f -> if (ui.selected.isEmpty()) ui.menu = m to f else ui.toggle(m.id) },
-                    openFile = { f -> if (op == null) open(f) },
-                    saveFile = { save(context, it) },
-                    plans = { ui.plans = "" },
-                    list = { add -> ui.openList(m, add) },
-                    snippet = { ui.openSnippet(m) },
-                    pruning = ui.pruning == m.id,
-                    pruned = { ui.pruning = "" },
-                )
+                val pruning = ui.pruning == m.id
+                // The same ones again, otherwise every bubble would be drawn again with every change.
+                val actions = remember(m, op == null, pruning) {
+                    BubbleActions(
+                        tap = { ui.toggle(m.id) },
+                        press = { f -> if (ui.selected.isEmpty()) ui.menu = m to f else ui.toggle(m.id) },
+                        openFile = { f -> if (op == null) open(f) },
+                        saveFile = { save(context, it) },
+                        plans = { ui.plans = "" },
+                        list = { add -> ui.openList(m, add) },
+                        snippet = { ui.openSnippet(m) },
+                        pruning = pruning,
+                        pruned = { ui.pruning = "" },
+                    )
+                }
                 CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "", LocalCovered provides (ui.viewing != null || ui.photo != null || ui.snippet != null)) {
                     Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id || m.id == ui.list?.id || m.id == ui.snippet?.id, actions)
                 }
@@ -642,90 +523,6 @@ fun Late(wait: Long, content: @Composable () -> Unit) {
         show = true
     }
     if (show) content()
-}
-
-/** The matches over the top of the chat, one line each. Null before anything was searched. [only] snippets are shown, null if there are none. */
-@Composable
-private fun Matches(matches: List<Message>?, index: Int, query: String, complete: Boolean, only: Boolean?, filter: () -> Unit, pick: (Int) -> Unit) {
-    val c = LocalPalette.current
-    val context = LocalContext.current
-    val rows = rememberLazyListState()
-    val found = matches.orEmpty()
-    LaunchedEffect(index, found) {
-        val shown = rows.layoutInfo.visibleItemsInfo
-        if (index >= 0 && (index <= (shown.firstOrNull()?.index ?: 0) || index >= (shown.lastOrNull()?.index ?: 0))) rows.animateScrollToItem(maxOf(0, index - 1))
-    }
-    BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.TopCenter) {
-        val shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
-        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().shadow(6.dp, shape).background(c.bar, shape)) {
-            if (only != null) {
-                val color = if (only) OnMarigold else c.ink
-                Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp).clip(CircleShape).background(if (only) Marigold else c.field).toggleable(only, role = Role.Button) { filter() }
-                        .heightIn(min = 40.dp).padding(start = 12.dp, end = 16.dp),
-                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.snippet.value, null, Modifier.size(18.dp), color)
-                    Text("Snippets", color = color, fontSize = 15.sp)
-                }
-                if (matches != null) HorizontalDivider(color = c.staff)
-            }
-            if (matches?.isEmpty() == true) {
-                Text(if (complete) "Nothing found" else "Nothing found yet, older notes are still on their way to this phone.", Modifier.padding(16.dp, 14.dp), c.quiet)
-            }
-            LazyColumn(Modifier.heightIn(max = this@BoxWithConstraints.maxHeight * .45f), rows) {
-                itemsIndexed(found, { _, m -> m.id }) { i, m ->
-                    if (i > 0) HorizontalDivider(color = c.staff)
-                    Row(
-                        Modifier.fillMaxWidth().background(if (i == index) Marigold.copy(alpha = .26f) else Color.Transparent)
-                            .semantics { selected = i == index }.clickable { pick(i) }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
-                        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
-                    ) {
-                        Text(remember(m, query, only) { line(m, query, only == true) }, Modifier.weight(1f), c.ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(remember(m.created_at) { (if (DateUtils.isToday(m.created_at)) DateFormat.getTimeFormat(context) else DateFormat.getDateFormat(context)).format(Date(m.created_at)) }, color = c.quiet, fontSize = 13.sp, maxLines = 1)
-                    }
-                }
-                if (found.isNotEmpty() && !complete) item { Text("Older notes are still on their way to this phone.", Modifier.padding(16.dp, 14.dp), c.quiet) }
-            }
-        }
-    }
-}
-
-/** One line that starts shortly before the match. With [titled] it's one of a snippet, whose title is always there. */
-fun line(m: Message, query: String, titled: Boolean = false): AnnotatedString = buildAnnotatedString {
-    val s = if (titled) parseSnippet(m) else null
-    if (s == null) return@buildAnnotatedString append(line(m, query))
-    withStyle(SpanStyle(fontWeight = FontWeight.SemiBold)) { append(s.title.ifEmpty { "Snippet" }) }
-    append("  ")
-    append(line(m.copy(body = unmarked(s.text)), query))
-}
-
-private fun line(m: Message, query: String): String {
-    val all = listOfNotNull(m.preview?.title, m.preview?.description, readable(m.body)) + m.files.map { it.name }
-    val s = all.filter { it.isNotEmpty() }.joinToString(" ").replace(Regex("\\s+"), " ")
-    val from = (matches(s, query).firstOrNull()?.first ?: 0) - 24
-    return if (from > 0) "…" + s.substring(s.indexOf(' ', from) + 1).take(240) else s.take(240)
-}
-
-@Composable
-private fun SearchField(query: TextFieldState, modifier: Modifier, focused: () -> Unit, done: () -> Unit) {
-    val c = LocalPalette.current
-    val focus = remember { FocusRequester() }
-    // Not when it comes back after a selection was cancelled.
-    LaunchedEffect(Unit) { if (query.text.isEmpty()) focus.requestFocus() }
-    BasicTextField(
-        query,
-        modifier.focusRequester(focus).onFocusChanged { if (it.isFocused) focused() }.padding(end = 8.dp).background(c.field, RoundedCornerShape(10.dp)).padding(horizontal = 12.dp, vertical = 9.dp),
-        textStyle = LocalTextStyle.current.merge(color = c.ink, fontSize = 16.sp),
-        cursorBrush = SolidColor(c.link),
-        lineLimits = TextFieldLineLimits.SingleLine,
-        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Search),
-        onKeyboardAction = { done() },
-        decorator = { field ->
-            if (query.text.isEmpty()) Text("Search messages and files", color = c.quiet, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-            field()
-        },
-    )
 }
 
 @Composable

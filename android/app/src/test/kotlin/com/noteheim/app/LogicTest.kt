@@ -22,6 +22,8 @@ import org.junit.Test
 import java.io.IOException
 import java.net.InetAddress
 import java.security.MessageDigest
+import java.sql.DriverManager
+import java.sql.Statement
 import java.util.Base64
 import kotlin.math.PI
 import kotlin.math.abs
@@ -44,6 +46,8 @@ class LogicTest {
         // Not in the window: only a message newer than its start is added.
         assertEquals(listOf("a", "b"), merge(have, listOf(message("old", 9, at = 0)), 1).map { it.id })
         assertEquals(listOf("a", "b", "c"), merge(have, listOf(message("c", 3)), 1).map { it.id })
+        // After a jump far back, what is new belongs behind notes that aren't loaded.
+        assertEquals(listOf("a", "b"), merge(have, listOf(message("c", 3)), 1, 2).map { it.id })
     }
 
     @Test
@@ -77,6 +81,100 @@ class LogicTest {
         assertEquals(listOf(null, 100L, 120L, 170L), listOf("missed", "now", "new", "next").map { shown.getValue(it).remind_at })
         assertEquals("edited" to "text", shown.getValue("now").body to shown.getValue("new").body)
         assertEquals(null, shown.getValue("next").edited_at)
+    }
+
+    @Test
+    fun waitingNotesGoOutTogether() {
+        fun next(vararg ops: Op, lane: Lane = Lane.Text, most: Int = 200) = next(ops.toList(), lane, most).map { it.n }
+        val a = op(1, Kind.Create, "a")
+        val b = op(2, Kind.Edit, "a")
+        val c = op(3, Kind.Create, "c")
+        assertEquals(emptyList<Long>(), next())
+        assertEquals(listOf(1L, 3L), next(a, b, c))
+        assertEquals(listOf(1L), next(a, b, c, most = 1))
+        assertEquals(listOf(2L), next(b, c))
+        assertEquals(listOf(3L), next(a.copy(error = "refused"), b, c)) // what was refused holds up its own changes only
+        assertEquals(listOf(1L), next(a, c.copy(lane = Lane.Upload)))
+        // What is written while old notes move goes first, but its changes don't.
+        val moved = listOf(a.copy(moved = true), op(2, Kind.Remind, "a"), op(3, Kind.Create, "b").copy(moved = true))
+        assertEquals(listOf(5L, 1L, 3L), next(*moved.toTypedArray(), op(4, Kind.Edit, "x"), op(5, Kind.Create, "new")))
+        assertEquals(listOf(2L), next(moved[1], moved[2], op(4, Kind.Edit, "x")))
+    }
+
+    @Test
+    fun everyNoteOfARequestHasItsOwnAnswer() {
+        val notes = Notes(newKey())
+        val ops = listOf("new", "known", "gone", "full", "late").mapIndexed { i, id -> op(i + 1L, Kind.Create, id, "text of $id") }
+        val said = json.decodeFromString<Answers>("""{"messages":[{"id":"new","created_at":5,"seq":7},{"id":"known","data":"${notes.seal("known", Content("edited since"))}","created_at":4,"edited_at":6,"seq":3},
+            {"id":"gone","created_at":3,"deleted":true,"seq":4},{"id":"full","status":507,"error":"Full","full":true,"need":9},{"id":"late","status":429,"error":"Later","kind":"changes","until":${Long.MAX_VALUE}}]}""")
+        val (answers, saved) = answers(ops, ops.map { Content(it.body) }, said.messages, notes, true)
+        assertEquals(ops, answers.map { it.first })
+        assertEquals(listOf(null, null, null, 507, 429), answers.map { (it.second as ApiException?)?.status })
+        assertEquals("Full" to 9L, (answers[3].second as ApiException).run { message to extra.need })
+        assertTrue((answers[4].second as ApiException).rest!! > 0)
+        // The server doesn't send back what it was just given.
+        assertEquals(listOf(Message("new", "text of new", 5, seq = 7), Message("known", "edited since", 4, 6, seq = 3), Message("gone", "", 3, deleted = true, seq = 4)), saved)
+    }
+
+    @Test
+    fun anAnswerWithoutDataMeansSaved() {
+        val notes = Notes(newKey())
+        val mine = Content("mine", remind_at = 9)
+        fun answer(more: String) = json.decodeFromString<WireMessage>("""{"id":"a","created_at":1,"seq":5$more}""")
+        assertTrue(answer("").stored)
+        assertEquals(Message("a", "mine", 1, 2, seq = 5, remind_at = 9), answer(""","edited_at":2,"linked":{"id":"a","version":3,"seq":5}""").open(notes, mine))
+        val newer = answer(""","data":"${notes.seal("a", Content("theirs"))}"""")
+        assertEquals(false to "theirs", newer.stored to newer.open(notes, mine).body)
+        val gone = answer(""","deleted":true""")
+        assertEquals(false to "", gone.stored to gone.open(notes, mine).body)
+        // The first thing that the socket says.
+        val first = json.decodeFromString<Batch>("""{"messages":[],"cursor":4,"reset":false,"more":false,"me":{"id":1,"name":"a","plan":"plus"},"push":true,"lists":[]}""")
+        assertEquals(listOf(emptyList<WireMessage>(), "plus", true, emptyList<Linked>()), first.run { listOf(messages, me?.plan, push, lists) })
+    }
+
+    /** With the tables that the older versions have made. No note or unsent change may get lost, because a phone without an account has the only copy. */
+    @Test
+    fun theDatabaseOfOlderVersionsIsKept() {
+        val before = listOf(
+            "CREATE TABLE message (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL, json TEXT NOT NULL) WITHOUT ROWID",
+            "CREATE INDEX message_order ON message(created_at) WHERE deleted = 0",
+            "CREATE TABLE outbox (n INTEGER PRIMARY KEY, json TEXT NOT NULL)",
+            "CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID",
+            "ALTER TABLE message ADD COLUMN remind_at INTEGER",
+            "CREATE INDEX message_remind ON message(remind_at) WHERE remind_at IS NOT NULL",
+        )
+        val search = listOf("CREATE TABLE search (id TEXT PRIMARY KEY, words TEXT NOT NULL) WITHOUT ROWID", "INSERT INTO search VALUES ('a', ' a')")
+        fun Statement.rows(query: String) = executeQuery(query).use { r -> buildList { while (r.next()) add((1..r.metaData.columnCount).map(r::getString)) } }
+        fun Statement.columns(table: String) = rows("SELECT name, type FROM pragma_table_info('$table')")
+        fun open() = DriverManager.getConnection("jdbc:sqlite::memory:")
+        val a = message("a", 1, "# Title\n\ntext").copy(remind_at = 50)
+        val unsent = op(1, Kind.Create, "b", "unsent")
+        for (old in listOf(before, before + search)) open().use { db ->
+            db.createStatement().run {
+                old.forEach(::execute)
+                execute("INSERT INTO message VALUES ('a', 1, 1, 0, '${json.encodeToString(a)}', 50)")
+                execute("INSERT INTO outbox VALUES (1, '${json.encodeToString(unsent)}')")
+                execute("INSERT INTO meta VALUES ('cursor', 7)")
+                UPGRADE.forEach(::execute)
+                assertEquals(a, json.decodeFromString<Message>(rows("SELECT json FROM message WHERE id = 'a' AND remind_at = 50 AND kind IS NULL").single().single()))
+                assertEquals(unsent, json.decodeFromString<Op>(rows("SELECT json FROM outbox").single().single()))
+                assertEquals(listOf(listOf("cursor", "7"), listOf("unindexed", "1")), rows("SELECT * FROM meta ORDER BY key"))
+                open().use { new ->
+                    val fresh = new.createStatement()
+                    SCHEMA.forEach(fresh::execute)
+                    for (table in listOf("message", "outbox", "meta", "search")) assertEquals(fresh.columns(table), columns(table))
+                    val indexes = "SELECT name FROM sqlite_master WHERE type = 'index' ORDER BY name"
+                    assertEquals(fresh.rows(indexes), rows(indexes))
+                }
+            }
+            // A newer version replaces the old one, and an older one changes nothing.
+            fun save(m: Message) = db.prepareStatement(SAVE).run {
+                listOf(m.id, m.created_at, m.seq, if (m.deleted) 1 else 0, json.encodeToString(m), m.remind_at, kind(m)).forEachIndexed { i, v -> setObject(i + 1, v) }
+                executeUpdate()
+            }
+            assertEquals(listOf(0, 1, 0, 1), listOf(a.copy(body = "same"), a.copy(seq = 3), a.copy(seq = 2), message("c", 1)).map(::save))
+            assertEquals(listOf(listOf("a", "3", "1"), listOf("c", "1", null)), db.createStatement().rows("SELECT id, seq, kind FROM message ORDER BY id"))
+        }
     }
 
     /** The expected values come from the JavaScript library that the web app uses. */
@@ -159,7 +257,6 @@ class LogicTest {
         assertEquals("3cd67768c8a005a40614344513667b554c7226eaceae78c3a82987aded4274c4", k.auth)
         assertEquals(key, unwrapKey(k.wrap, "dLpU/o5KHxF9OBGqTry9fPkznE5NzaQhvdR+luo6I8lxxFD6W1ti+l4v6yBA+vK7lyMGgtJfg/6W6w1T"))
         assertEquals(null, unwrapKey(ByteArray(32), wrapKey(k.wrap, key)))
-        assertEquals("61c8374effe66cae3d2fe355f181a4a45621ffae860b879e6540b6df0aee8580", legacyHash("password1", "000102030405060708090a0b0c0d0e0f"))
 
         val id = "00000000-0000-7000-8000-000000000001"
         val note = "CyXmIsvqOfFkF5oQz30ZcnXZcNsW9IG4CNus2gfyC4EkGw7W6QCadindULPs9nIYOF/fubso9bkuvTi1yb3hd5LHoQ=="
@@ -532,12 +629,12 @@ class LogicTest {
 
     @Test
     fun aVoteGoesToTheServerAsItExpects() {
-        assertEquals("""{"version":3,"ballots":[1,2],"names":"owner","until":null}""", "${obj("version" to 3L, "ballots" to listOf(1, 2), "names" to Names.owner, "until" to null)}")
+        assertEquals("""{"version":3,"ballots":[1,2],"names":"owner"}""", "${obj("version" to 3L, "ballots" to listOf(1, 2), "names" to Names.owner, "until" to null)}")
         val notes = Notes(newKey())
         assertEquals("[0,2]", "${notes.openPart("vote", notes.sealPart("vote", JsonArray(listOf(0, 2).map(::JsonPrimitive))))}")
         assertEquals(null, notes.openPart("name", notes.sealPart("vote", JsonPrimitive("Ann"))))
         val view = """{"poll":{"data":"q","names":"all","adding":false,"revote":true,"until":null,"over":false,"version":3,"removed":2,"votes":1,"options":[{"id":0,"data":"o"}],"results":true,"answer":null,"since":0,"ballots":[{"id":4,"data":"v","name":"n"}],"mine":null,"read":null,"write":"token"}}"""
-        assertEquals(3L to "token", refusal(409, view, false).extra.poll!!.run { version to write })
+        assertEquals(3L to 2L, refusal(409, view, false).extra.poll!!.run { version to removed })
     }
 
     /* ---------- Snippets. The same cases as in web/tests/snippets.spec.ts ---------- */
@@ -821,13 +918,11 @@ class LogicTest {
     /** Written by the previous version, and by this one. */
     @Test
     fun aDraftKeepsItsFiles() {
-        val old = FileInfo("a", "p.jpg", "image/jpeg", 9, 4, 3)
+        val old = FileInfo("a", "p.jpg", "image/jpeg", 9, 4, 3, key = "k")
         val new = Staged(old.copy(id = "b"), old, old.copy(id = "c"), Edits(1, 2.5f, null, listOf(Drawn(-1, 3f, listOf(1f, 2f), "hi"))), photo = true)
-        assertEquals(listOf("a"), stagedFrom(json.encodeToString(listOf(old))).flatMap { it.ids })
-        assertTrue(stagedFrom(json.encodeToString(listOf(old))).single().file.key.isNotEmpty())
-        val back = stagedFrom(json.encodeToString(listOf(new))).single()
-        assertEquals(new.copy(file = back.file), back)
-        assertEquals(setOf("a", "b", "c"), back.ids)
+        assertEquals(listOf(Staged(old)), stagedFrom(json.encodeToString(listOf(old))))
+        assertEquals(listOf(new), stagedFrom(json.encodeToString(listOf(new))))
+        assertEquals(setOf("a", "b", "c"), new.ids)
         assertEquals(emptyList<Staged>(), stagedFrom("[]"))
     }
 
