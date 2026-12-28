@@ -3,7 +3,7 @@
   import { parseList } from "../lib/list";
   import { store } from "../lib/store.svelte";
   import { editList, remove, send } from "../lib/outbox";
-  import { ui } from "../lib/ui.svelte";
+  import { leave, ui } from "../lib/ui.svelte";
   import Items from "./Items.svelte";
 
   /** The editor of a checklist, a new one or one from the chat. Everything is saved while it's open. */
@@ -33,7 +33,7 @@
   const open = (d: HTMLDialogElement) => ((dialog = d), d.showModal());
 </script>
 
-<dialog aria-labelledby="list-title" {@attach open} {onclose} onpointerdown={(e) => e.target === dialog && dialog.close()}
+<dialog aria-labelledby="list-title" {@attach open} out:leave|global {onclose} onpointerdown={(e) => e.target === dialog && dialog.close()}
   onkeydown={(e) => e.key === "Enter" && (e.ctrlKey || e.metaKey) && (e.preventDefault(), dialog.close())}>
   <header>
     <h1 id="list-title">Checklist</h1>
@@ -44,8 +44,7 @@
 
 <style>
   dialog { --top: min(12dvh, 100px); width: min(100%, 460px); max-width: none; max-height: calc(100dvh - 2 * var(--top)); margin: var(--top) auto auto; padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); overflow: hidden; outline: none; }
-  dialog[open] { display: flex; flex-direction: column; }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
+  dialog { display: flex; flex-direction: column; }
   header { flex: none; display: flex; align-items: center; padding: 10px 10px 2px 14px; }
   h1 { flex: 1; margin: 0; font-size: 14px; font-weight: 550; color: var(--quiet); }
   .page { flex: 1; display: flex; flex-direction: column; min-height: 120px; overflow: hidden auto; overscroll-behavior: contain; padding-bottom: 8px; }

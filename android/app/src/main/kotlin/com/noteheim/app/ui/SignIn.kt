@@ -7,6 +7,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebView
 import android.webkit.WebViewClient
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
@@ -32,6 +33,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -122,7 +124,10 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
     var instead by remember { mutableStateOf<(Long) -> Unit>({}) }
     var ask by remember { mutableStateOf<Question?>(null) }
 
+    /** From which side the next step comes. */
+    var side by remember { mutableIntStateOf(1) }
     fun go(to: Step) {
+        side = if (to < step) -1 else 1
         step = to
         error = ""
         code = ""
@@ -220,6 +225,7 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
     fun code() = run {
         tryCode(goal, name, code)
         password = ""
+        side = 1
         step = Step.Password // the code is needed once more
     }
     fun choose() = run {
@@ -275,8 +281,9 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
     fun Link(text: String, click: () -> Unit) = TextButton(click, enabled = !busy) { Text(text) }
 
     Box(Modifier.fillMaxSize().background(c.bar).safeDrawingPadding().verticalScroll(rememberScrollState()), Alignment.Center) {
-        Column(Modifier.widthIn(max = 380.dp).fillMaxWidth().padding(24.dp), Arrangement.spacedBy(16.dp)) {
+        Column(Modifier.widthIn(max = 380.dp).fillMaxWidth().smooth().padding(24.dp), Arrangement.spacedBy(16.dp)) {
             Logo(72.dp)
+            AnimatedContent(step, transitionSpec = { turn(side) }, label = "step") { step -> Column(Modifier.fillMaxWidth(), Arrangement.spacedBy(16.dp)) {
             val title = when {
                 step == Step.Devices -> "Too many devices"
                 link != null -> "Noteheim"
@@ -393,8 +400,9 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
                     Link("Back") { go(Step.Email) }
                 }
             }
+            } }
             checking?.let { Human(it::complete) }
-            if (error.isNotEmpty()) Text(error, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, c.danger)
+            if (error.isNotEmpty()) Text(error, arriving().semantics { liveRegion = LiveRegionMode.Polite }, c.danger)
             if (locked) TextButton(::startEmpty, enabled = !busy) { Text("Start again without my notes", color = c.danger) }
         }
     }

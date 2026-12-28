@@ -34,7 +34,8 @@
   /** What was downloaded, by address. */
   const loaded = new SvelteMap<string, Layers>();
   /** What the picture shows. It is moved and scaled to its place until there are tiles for a new one. */
-  let drawn = $state.raw({ x: 0, y: 0, zoom: 0 });
+  const nothing = { x: 0, y: 0, zoom: 0 };
+  let drawn = $state.raw(nothing);
   const scale = $derived(2 ** (zoom - drawn.zoom));
 
   $effect(() => {
@@ -134,7 +135,7 @@
 </script>
 
 {#snippet picture()}
-  <canvas bind:this={canvas} style:transform="translate({(drawn.x * scale - x) * TILE}px, {(drawn.y * scale - y) * TILE}px) scale({scale})"></canvas>
+  <canvas class={{ drawn: drawn !== nothing }} bind:this={canvas} style:transform="translate({(drawn.x * scale - x) * TILE}px, {(drawn.y * scale - y) * TILE}px) scale({scale})"></canvas>
   {#if radius > 12}<span class="near" style:width="{radius * 2}px"></span>{/if}
   <svg class="pin" width="34" height="42" viewBox="0 0 34 42" aria-hidden="true"><path d="M17 40C8 29 2 23 2 16a15 15 0 0 1 30 0c0 7-6 13-15 24z" /><circle cx="17" cy="16" r="5.500" /></svg>
 {/snippet}
@@ -167,7 +168,8 @@
   .zoom { position: absolute; right: 8px; top: 8px; display: grid; border-radius: 10px; background: var(--bar); box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); }
   .zoom button { width: 40px; height: 40px; display: grid; place-items: center; }
   .zoom button:disabled { opacity: 0.4; cursor: default; }
-  canvas { width: 100%; height: 100%; }
+  canvas { width: 100%; height: 100%; opacity: 0; transition: opacity 0.2s; }
+  .drawn { opacity: 1; }
   .near { position: absolute; left: 50%; top: 50%; aspect-ratio: 1; translate: -50% -50%; border: 1.5px solid rgb(125 80 0 / 0.55); border-radius: 50%; background: rgb(246 178 27 / 0.2); }
   .pin { position: absolute; left: 50%; top: 50%; translate: -50% -40px; fill: var(--marigold); stroke: #1c2326; stroke-width: 2.500; filter: drop-shadow(0 2px 2px rgb(0 0 0 / 0.3)); }
   .pin circle { fill: #1c2326; stroke: none; }

@@ -7,6 +7,7 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.core.content.IntentCompat
@@ -16,6 +17,7 @@ import com.noteheim.app.ui.PairLink
 import com.noteheim.app.ui.SignIn
 import com.noteheim.app.ui.Theme
 import com.noteheim.app.ui.Ui
+import com.noteheim.app.ui.swap
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -33,8 +35,9 @@ class MainActivity : ComponentActivity() {
         setContent {
             Theme {
                 val me by Repo.me.collectAsState()
-                if (me == null || ui.expired || ui.link != null || ui.connecting) {
-                    SignIn(ui.link, {
+                val signIn = me == null || ui.expired || ui.link != null || ui.connecting
+                AnimatedContent(signIn to ui.link, transitionSpec = { swap() }, contentKey = { it.first }, label = "app") { (signIn, link) -> if (signIn) {
+                    SignIn(link, {
                         ui.link = null
                         ui.connecting = false
                     }) {
@@ -44,7 +47,7 @@ class MainActivity : ComponentActivity() {
                     }
                 } else {
                     Main(ui)
-                }
+                } }
             }
         }
     }

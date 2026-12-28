@@ -112,7 +112,7 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
 
     Dialog(close) {
         Surface(shape = RoundedCornerShape(24.dp), color = c.bar) {
-            Column(Modifier.verticalScroll(rememberScrollState()).padding(top = 20.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).smooth().padding(top = 20.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
                 val inside = Modifier.padding(horizontal = 20.dp)
                 Text("Location", inside.semantics { heading() }, c.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
                 val p = place
@@ -124,7 +124,7 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
                     else -> null
                 }
                 if (p != null) (chosen ?: p).let { pin ->
-                    PlaceMap(pin, Modifier, zoom ?: zoom(pin), ::move)
+                    PlaceMap(pin, arriving(), zoom ?: zoom(pin), ::move)
                 }
                 else Box(Modifier.fillMaxWidth().height(240.dp).background(c.field).padding(horizontal = 20.dp), Alignment.Center) {
                     if (problem == null) Late(300) { Quiet("Finding your location…") }

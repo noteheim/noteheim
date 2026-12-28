@@ -226,7 +226,7 @@
         <p class="error" role="alert">{error}</p>
         {#if retry}<button class="primary" onclick={open}>Try again</button>{/if}
       {:else}
-        <p>Loading…</p>
+        <p class="late">Loading…</p>
       {/if}
     </div>
     {#if report}<a class="under" href="mailto:{report}?subject=Report%20a%20public%20link&body={encodeURIComponent(`${location.href}\n\nWhat is illegal about it, and why:\n\nMy name (not needed if it's about sexual abuse of children):\n\nWhat I say here is true and complete as far as I know.\n`)}">Report this {what}</a>{/if}
@@ -282,7 +282,7 @@
   /* The picture decides the width, but there is always space for the button. */
   .media { width: fit-content; min-width: min(100%, 340px); max-width: 100%; }
   .preview { display: grid; place-items: center; background: center/cover no-repeat; }
-  .preview :is(img, video) { display: block; max-width: 100%; max-height: 54dvh; }
+  .preview :is(img, video) { animation: appear 0.2s; display: block; max-width: 100%; max-height: 54dvh; }
   .sized { width: min(100vw - 40px, 1000px, 54dvh * var(--ratio), var(--width)); max-width: 100%; }
   /* The blur stays only next to a narrow picture and not behind a transparent one. */
   .sized :is(img, video) { width: 100%; height: 100%; max-height: none; object-fit: contain; background: var(--note); }

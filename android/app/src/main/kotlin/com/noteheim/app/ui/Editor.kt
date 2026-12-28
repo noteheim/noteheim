@@ -41,6 +41,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateListOf
@@ -262,10 +263,10 @@ fun EditorScreen(editor: PhotoEditor, done: () -> Unit, close: () -> Unit) {
             }
         }
         Column(
-            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).padding(horizontal = 12.dp, vertical = 6.dp),
+            Modifier.fillMaxWidth().windowInsetsPadding(WindowInsets.safeDrawing.only(WindowInsetsSides.Bottom + WindowInsetsSides.Horizontal)).smooth().padding(horizontal = 12.dp, vertical = 6.dp),
             horizontalAlignment = Alignment.CenterHorizontally,
         ) {
-            if (editor.tool == Change.Crop) Turning(editor) else Drawing(editor, focus)
+            key(editor.tool) { Box(arriving(), Alignment.Center) { if (editor.tool == Change.Crop) Turning(editor) else Drawing(editor, focus) } }
             Row(horizontalArrangement = Arrangement.spacedBy(4.dp)) {
                 for (t in Change.entries) {
                     val color = if (editor.tool == t) Marigold else Color(0xFF98A5AA)

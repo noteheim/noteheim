@@ -1,7 +1,7 @@
 <script lang="ts">
   import { angle, cropped, dragged, fromPicture, isLabel, labelAt, NONE, paint, reach, render, toPicture, turned, type Box, type Edits, type Label, type Line } from "../lib/edit";
   import { renamed, toBlob } from "../lib/prepare";
-  import { ui } from "../lib/ui.svelte";
+  import { leave, ui } from "../lib/ui.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   /** Crop, turn, paint and write on a photo that waits in the text field. `done` gets the result, or null when nothing is changed. */
@@ -275,7 +275,7 @@
   const show = (d: HTMLDialogElement) => ((dialog = d), d.showModal());
 </script>
 
-<dialog aria-label="Edit photo" {@attach show} {onkeydown} oncancel={(ev) => { if (ev.target !== dialog) return; ev.preventDefault(); if (picked >= 0) drop(); else void cancel(); }} onclose={close}>
+<dialog aria-label="Edit photo" {@attach show} out:leave|global {onkeydown} oncancel={(ev) => { if (ev.target !== dialog) return; ev.preventDefault(); if (picked >= 0) drop(); else void cancel(); }} onclose={close}>
   <div class="bar" data-tauri-drag-region="deep">
     <button class="word" onclick={cancel}>Cancel</button>
     <button class="icon-button" aria-label="Undo" title="Undo" disabled={!past.length} onclick={undo}><Icon name="undo" /></button>
@@ -338,7 +338,7 @@
 
 <style>
   dialog { color-scheme: dark; width: 100%; height: var(--height, 100%); max-width: none; max-height: none; margin: 0; padding: 0; border: 0; background: #0b0e0f; color: #fff; overflow: hidden; animation: appear 0.15s; user-select: none; -webkit-user-select: none; }
-  dialog[open] { display: flex; flex-direction: column; }
+  dialog { display: flex; flex-direction: column; }
   .bar { flex: none; display: flex; align-items: center; justify-content: space-between; padding: max(4px, env(safe-area-inset-top)) 8px 4px; }
   .word { min-height: 44px; padding: 0 12px; border-radius: 10px; font-weight: 600; }
   .word:disabled, .icon-button:disabled { opacity: 0.35; cursor: default; }

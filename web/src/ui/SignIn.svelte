@@ -5,7 +5,7 @@
   import { store } from "../lib/store.svelte";
   import { ago } from "../lib/text";
   import { NOBODY } from "../lib/types";
-  import { slide, ui } from "../lib/ui.svelte";
+  import { grow, slide, ui } from "../lib/ui.svelte";
   import Human from "./Human.svelte";
 
   let { done, back }: { done: (s: SignedIn) => Promise<void>; back: () => void } = $props();
@@ -250,8 +250,8 @@
       <button class="link" type="button" onclick={() => go("email")} disabled={busy}>Back</button>
     {/if}
     {#if checking}<Human {...checking} />{/if}
-    {#if error}<p class="error" role="alert">{error}</p>{/if}
-    {#if locked}<button class="secondary danger" type="button" onclick={startEmpty} disabled={busy}>Start again without my notes</button>{/if}
+    {#if error}<p class="error" role="alert" transition:grow>{error}</p>{/if}
+    {#if locked}<button class="secondary danger" transition:grow type="button" onclick={startEmpty} disabled={busy}>Start again without my notes</button>{/if}
   </form>
 </main>
 

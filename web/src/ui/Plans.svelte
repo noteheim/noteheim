@@ -3,7 +3,7 @@
   import { buy, getPlans, type Plans } from "../lib/cloud";
   import { store } from "../lib/store.svelte";
   import type { PlanName } from "../lib/types";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, leave, smooth, ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 
   let dialog: HTMLDialogElement;
@@ -47,7 +47,7 @@
   const open = (d: HTMLDialogElement) => ((dialog = d), d.showModal(), d.focus());
 </script>
 
-<dialog aria-labelledby="plans-title" tabindex="-1" {@attach open} onclose={() => (ui.plans = null)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
+<dialog aria-labelledby="plans-title" tabindex="-1" {@attach open} {@attach smooth} out:leave|global onclose={() => (ui.plans = null)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
   <header>
     <h1 id="plans-title">Plans</h1>
     <button class="icon-button" aria-label="Close" onclick={() => dialog.close()}><Icon name="close" /></button>
@@ -56,7 +56,7 @@
     {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
     {#if plans}
       {#if ui.plans && plans[ui.plans]}<p class="why">{plans[ui.plans]}</p>{/if}
-      <div class="plans" style:--rows={plans.rows.length + 4}>
+      <div class="plans" in:fade style:--rows={plans.rows.length + 4}>
         {#each plans.plans as p, i (p.id)}
           <section class={[p.id, { mine: p.id === mine }]} aria-labelledby="plan-{p.id}">
             <svg viewBox="0 0 360 104" aria-hidden="true"><polygon points="0,105 0,98 180,18 360,98 360,105" /><path d="M4 96 204 7M356 96 156 7" /></svg>
@@ -87,8 +87,7 @@
 
 <style>
   dialog { --top: min(8dvh, 72px); width: min(100% - 32px, 860px); max-width: none; max-height: calc(100dvh - 2 * var(--top)); margin: var(--top) auto auto; padding: 0; border: 0; border-radius: 16px; background: var(--canvas); color: var(--ink); overflow: hidden; outline: none; }
-  dialog[open] { display: flex; flex-direction: column; }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
+  dialog { display: flex; flex-direction: column; }
   header { flex: none; display: flex; align-items: center; padding: 8px; }
   h1 { flex: 1; margin: 0 0 0 16px; font-size: 20px; font-weight: 650; }
   .page { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 0 24px 24px; }

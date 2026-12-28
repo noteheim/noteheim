@@ -6,6 +6,11 @@ import android.net.Uri
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import android.view.TextureView
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -41,6 +46,8 @@ import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -49,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.graphicsLayer
@@ -163,9 +171,10 @@ fun Bubble(m: Message, op: Op?, allProgress: State<Map<String, Float>>, allRemov
         onLongClick = { actions.press(f) },
     )
 
+    val shade by animateFloatAsState(if (highlighted) .3f else 0f, tween(if (highlighted) 100 else 300))
     Row(
         Modifier.fillMaxWidth()
-            .background(if (highlighted) Marigold.copy(alpha = .3f) else Color.Transparent)
+            .drawBehind { if (shade > 0) drawRect(Marigold, alpha = shade) }
             .then(if (selecting) Modifier.combinedClickable(onClick = actions.tap) else Modifier)
             .padding(horizontal = 12.dp, vertical = 2.dp),
         Arrangement.End,
@@ -184,7 +193,7 @@ fun Bubble(m: Message, op: Op?, allProgress: State<Map<String, Float>>, allRemov
             Box(
                 Modifier.then(width).clip(noteShape)
                     .background(if (big || bare) Color.Transparent else c.note)
-                    .then(if (selecting) Modifier else Modifier.press(null)),
+                    .then(if (selecting) Modifier else Modifier.press(null)).smooth(),
             ) {
                 Column {
                     if (visuals.isNotEmpty()) Album(visuals, progress, removed) { f -> Modifier.press(f) }
@@ -352,7 +361,9 @@ private fun Stamp(m: Message, op: Op?, color: Color, background: Color?) {
             Text(remember(at) { reminderLabel(context, at) }, Modifier.padding(end = 4.dp), color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
         }
         Text(if (m.edited_at != null) "edited $time" else time, color = color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
-        Icon(icon.value, meaning, Modifier.size(14.dp), if (op?.error != null) LocalPalette.current.danger else color)
+        // Only a change is worth a look, not the ones that scroll by.
+        val first = remember { icon }
+        key(icon) { Icon(icon.value, meaning, arriving(still = icon === first).size(14.dp), if (op?.error != null) LocalPalette.current.danger else color) }
     }
 }
 
@@ -388,9 +399,13 @@ private fun Picture(f: FileInfo, part: Float?, removed: Boolean, modifier: Modif
         // The preview stays under it until it starts, or if it can't.
         var moving by remember { mutableStateOf(false) }
         if (f.movesAlone && !removed && !LocalCovered.current && ValueAnimator.areAnimatorsEnabled()) Moving(f) { moving = it }
-        if (part != null) {
-            Box(Modifier.size(50.dp).clip(CircleShape).background(Scrim), Alignment.Center) { Ring(part) }
-        } else if (removed) {
+        val ring = remember { mutableFloatStateOf(-1f) }
+        if (part != null) ring.floatValue = part
+        if (ring.floatValue >= 0) AnimatedVisibility(part != null, enter = fadeIn(), exit = fadeOut()) {
+            val now by animateFloatAsState(ring.floatValue)
+            Box(Modifier.size(50.dp).clip(CircleShape).background(Scrim), Alignment.Center) { Ring(now) }
+        }
+        if (part != null) Unit else if (removed) {
             Text(REMOVED, Modifier.padding(8.dp).clip(RoundedCornerShape(10.dp)).background(Scrim).padding(horizontal = 10.dp, vertical = 4.dp), Color.White, fontSize = 13.sp)
         } else if (f.isVideo && !moving) {
             Box(Modifier.size(50.dp).clip(CircleShape).background(Scrim), Alignment.Center) { Icon(Icons.play.value, "Video", tint = Color.White) }

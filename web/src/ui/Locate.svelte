@@ -5,7 +5,7 @@
   import { locate } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import { send } from "../lib/outbox";
-  import { ui } from "../lib/ui.svelte";
+  import { leave, smooth, ui } from "../lib/ui.svelte";
   import Map from "./Map.svelte";
 
   /** Where this device is, and whether to send it once or for a while. */
@@ -44,7 +44,7 @@
   const open = (d: HTMLDialogElement) => ((dialog = d), d.showModal());
 </script>
 
-<dialog aria-labelledby="locate-title" {@attach open} onclose={() => (ui.locating = false)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
+<dialog aria-labelledby="locate-title" {@attach open} {@attach smooth} out:leave|global onclose={() => (ui.locating = false)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
   <form method="dialog">
     <h1 id="locate-title">Location</h1>
     <div class="map">{#if chosen ?? place}<Map place={(chosen ?? place)!} move={(p) => (chosen = p)} bind:picked={zoom} />{:else if !failed}<p class="late" role="status">Finding your location…</p>{/if}
@@ -68,7 +68,6 @@
 
 <style>
   dialog { width: min(100% - 32px, 440px); padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); overflow: hidden auto; }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
   form { display: grid; gap: 12px; padding: 20px; }
   h1 { margin: 0; font-size: 20px; font-weight: 650; }
   p { margin: 0; font-size: 15px; color: var(--quiet); }

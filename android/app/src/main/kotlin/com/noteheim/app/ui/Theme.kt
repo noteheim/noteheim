@@ -53,6 +53,8 @@ fun Theme(content: @Composable () -> Unit) {
         primary = c.link, onPrimary = c.bar, background = c.canvas, onBackground = c.ink, surface = c.bar, onSurface = c.ink,
         onSurfaceVariant = c.quiet, surfaceContainer = c.bar, surfaceContainerHigh = c.bar, surfaceContainerHighest = c.field,
         error = c.danger, outline = c.quiet, outlineVariant = c.staff,
+        // Raised things keep their color, Material would mix its purple into it.
+        surfaceTint = c.bar,
     )
     val context = LocalContext.current
     val links = object : UriHandler {

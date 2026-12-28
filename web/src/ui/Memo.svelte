@@ -5,7 +5,7 @@
   import { bars, heights } from "../lib/wave";
   import { wrote } from "../lib/speech.svelte";
   import { send } from "../lib/outbox";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 
   /**
@@ -139,7 +139,7 @@
 <svelte:document onvisibilitychange={() => document.hidden && isTouch && (r ? void interrupt() : mode && cancel())} />
 
 {#if mode}
-  <div class="bar">
+  <div class="bar" out:fade>
     {#if mode === "free"}<button class="icon-button" aria-label="Delete recording" onclick={discard}><Icon name="trash" /></button>{/if}
     <span class={["dot", { still: !r || r.paused }]}></span>
     <time>{formatDuration(Math.floor(r?.seconds ?? 0))}</time>
@@ -153,7 +153,7 @@
     {/if}
   </div>
 {/if}
-<div class="end">
+<div class="end" in:fade>
   {#if mode === "hold"}<div class="lock" style:translate="0 {y / 4}px" style:opacity={x ? 0 : 1}><Icon name="lock" size={20} /><Icon name="older" size={16} /></div>{/if}
   <!-- mousedown would move the focus and close the phone's keyboard -->
   <button

@@ -1,4 +1,5 @@
 <script lang="ts">
+  import { untrack } from "svelte";
   import { key as current, setKey, type SignedIn } from "../lib/account";
   import { api, isDesktop } from "../lib/api";
   import { checkForUpdate } from "../lib/platform";
@@ -9,14 +10,18 @@
   import { moveToOutbox } from "../lib/outbox";
   import { setSignedOutHandler, start, stop } from "../lib/sync";
   import type { Me } from "../lib/types";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, move, onTop, ui } from "../lib/ui.svelte";
   import Ask from "./Ask.svelte";
   import Main from "./Main.svelte";
 
-  /** An open dialog covers everything outside of it, so the toast has to be inside. */
-  const onTop = (el: HTMLElement) => void [...document.querySelectorAll("dialog[open]")].at(-1)?.append(el);
-
   let signIn = $state(!store.me || !(current || store.local));
+
+  // The chat and signing in take the whole window from each other.
+  let before = untrack(() => signIn);
+  $effect(() => {
+    if (signIn !== before) move(document.getElementById("app")!, { opacity: [0, 1] }, 250);
+    before = signIn;
+  });
 
   async function boot() {
     if (signIn || !store.me) return;
@@ -66,8 +71,9 @@
 {:else}
   <Main signedOut={() => (signIn = true)} />
 {/if}
-{#if ui.asking}<Ask {...ui.asking} />{/if}
-{#if ui.toast}{#key ui.toast}<div class="toast" role="status" {@attach onTop}>{ui.toast}</div>{/key}{/if}
+<!-- With a key, or the next one would get a dialog that is still closing. -->
+{#key ui.asking}{#if ui.asking}<Ask {...ui.asking} />{/if}{/key}
+{#key ui.toast}{#if ui.toast}<div class="toast" role="status" {@attach onTop} out:fade>{ui.toast.text}</div>{/if}{/key}
 
 <style>
   .toast {

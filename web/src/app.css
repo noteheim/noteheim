@@ -14,6 +14,8 @@
   --link: light-dark(#7d5000, #ffc74d);
   --danger: light-dark(#b3261e, #ff8a80);
   --line: light-dark(#d3dbdd, #30393d);
+  /* The same as the backdrop, which older browsers don't give any variables. */
+  --dim: rgb(10 14 16 / 0.5);
   font: 16px/1.4 system-ui, -apple-system, "Segoe UI", Roboto, "Noto Sans", sans-serif, "Apple Color Emoji", "Segoe UI Emoji", "Noto Color Emoji";
 }
 * { box-sizing: border-box; }
@@ -51,19 +53,34 @@ button:disabled .switch { opacity: 0.5; }
   .secondary:hover:enabled { background: color-mix(in srgb, currentColor 8%, var(--field)); }
 }
 
-/* Things come in quickly and leave at once. Only opacity and transforms move, which costs no layout. */
+/* Things come in quickly and leave even quicker. What is seen all the time moves only by opacity and transforms, which costs no layout. */
 @keyframes appear { from { opacity: 0; } }
 @keyframes pop { from { opacity: 0; scale: 0.95; } }
 @keyframes rise { from { opacity: 0; transform: translateY(12px); } }
+/* How much of a file has been sent. It can only move gradually when it's known to be a number. */
+@property --part { syntax: "<number>"; inherits: true; initial-value: 0; }
 @keyframes spin { to { transform: rotate(1turn); } }
 dialog { animation: pop 0.18s cubic-bezier(0.2, 0.9, 0.3, 1); }
-dialog::backdrop { animation: appear 0.18s; }
+dialog::backdrop { background: rgb(10 14 16 / 0.5); animation: appear 0.18s; }
+/* A closed one stays until it has faded, see leave() in ui.svelte.ts. It isn't modal anymore, so it has to be told where to stay. */
+dialog { display: block; position: fixed; inset: 0; z-index: 20; max-width: calc(100% - 38px); max-height: calc(100% - 38px); }
+dialog, dialog::backdrop { transition: 0.14s; transition-property: opacity, translate, overlay; }
+/* On its own, because the build drops it from the shorthand and moves it to where it does nothing. */
+@supports (overlay: auto) { dialog, dialog::backdrop { transition-behavior: allow-discrete; } }
+:root dialog:not([open]) { opacity: 0; translate: 0 6px; pointer-events: none; }
+dialog:not([open])::backdrop { opacity: 0; }
+/* The backdrop goes at once where the closed dialog doesn't stay on top. This fades in its place. */
+@supports not (overlay: auto) { :root dialog:not([open]) { outline: 200vmax solid var(--dim); } }
 /* Usually it's here sooner than anyone could read this. */
 .late { animation: appear 0.2s 0.3s both; }
 .busy::before, form[aria-busy="true"] > button:not([type="button"])::before {
   content: ""; display: inline-block; width: 12px; height: 12px; margin-right: 7px; vertical-align: -2.7px;
   border: 2px solid; border-right-color: transparent; border-radius: 50%; animation: spin 0.8s linear infinite;
 }
+/* Over the text, so the button keeps its size, and only when it takes a while. */
+form[aria-busy="true"] > button:not([type="button"]) { position: relative; animation: hide 0.12s 0.2s both; }
+form[aria-busy="true"] > button:not([type="button"])::before { position: absolute; inset: 0; margin: auto; animation: appear 0.12s 0.2s both, spin 0.8s linear infinite; }
+@keyframes hide { to { -webkit-text-fill-color: transparent; } }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
 }

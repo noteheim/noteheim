@@ -78,7 +78,7 @@ class Work(private val scope: CoroutineScope) {
 
 @Composable
 fun Failed(work: Work) {
-    if (work.failed.isNotEmpty()) Text(work.failed, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, LocalPalette.current.danger, fontSize = 15.sp)
+    if (work.failed.isNotEmpty()) Text(work.failed, arriving().semantics { liveRegion = LiveRegionMode.Polite }, LocalPalette.current.danger, fontSize = 15.sp)
 }
 
 /** Makes, copies and revokes the public links of a file, a location, a checklist, a snippet or a poll. */
@@ -109,7 +109,7 @@ fun ShareDialog(x: Shareable, plans: () -> Unit, close: () -> Unit) {
         Column {
             if (name.isNotEmpty()) Text(name, Modifier.semantics { heading() }, c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text(text, Modifier.padding(top = 2.dp), c.quiet, fontSize = 15.sp)
-            if (link != null) {
+            if (link != null) Column(arriving()) {
                 SelectionContainer(Modifier.padding(top = 8.dp)) { Text(link, color = c.link, fontSize = 14.sp, maxLines = 2, overflow = TextOverflow.Ellipsis) }
                 Row(Modifier.fillMaxWidth(), Arrangement.SpaceBetween) {
                     TextButton({
@@ -119,7 +119,7 @@ fun ShareDialog(x: Shareable, plans: () -> Unit, close: () -> Unit) {
                     }, enabled = !work.busy) { Text("Revoke", color = c.danger) }
                     TextButton({ copy(context, link) }) { Text("Copy link", color = c.link) }
                 }
-            } else Box(Modifier.padding(top = 8.dp)) {
+            } else Box(arriving().padding(top = 8.dp)) {
                 Secondary("Create link", work.busy || long) {
                     // Both of a poll are free, because whoever votes gets to know Noteheim.
                     if (target == Target.note && kind == LinkKind.write && me?.plan == "free") plans() else work.run { links = createLink(x, kind) }
@@ -131,7 +131,7 @@ fun ShareDialog(x: Shareable, plans: () -> Unit, close: () -> Unit) {
         close,
         title = { Text(if (target == Target.poll || target == Target.note && snippet == null) "Public links" else "Public link", fontSize = 20.sp) },
         text = {
-            Column(Modifier.verticalScroll(rememberScrollState()), Arrangement.spacedBy(12.dp)) {
+            Column(Modifier.verticalScroll(rememberScrollState()).smooth(), Arrangement.spacedBy(12.dp)) {
                 val title = when {
                     x is FileInfo -> x.name
                     target == Target.place -> if (live) "Live location" else "Location"
@@ -141,7 +141,7 @@ fun ShareDialog(x: Shareable, plans: () -> Unit, close: () -> Unit) {
                 }
                 Text(title, color = c.ink, fontSize = 16.sp)
                 val now = links
-                if (now != null) {
+                if (now != null) Column(arriving(), Arrangement.spacedBy(12.dp)) {
                     when (target) {
                         Target.poll -> {
                             Section(LinkKind.write, "Link to vote", "Anyone with it can vote, without an account.")

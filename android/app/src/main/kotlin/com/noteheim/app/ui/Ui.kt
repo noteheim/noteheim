@@ -219,8 +219,8 @@ class Ui : ViewModel() {
     }
 
     fun unstage(s: Staged) {
-        staged.remove(s)
-        forget(s.ids)
+        // Its tile can be pressed until it has faded out, and by then the files may belong to a note.
+        if (staged.remove(s)) forget(s.ids)
     }
 
     private fun forget(ids: Set<String>) = ids.forEach {

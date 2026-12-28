@@ -6,7 +6,7 @@
   import { store } from "../lib/store.svelte";
   import { retryBig } from "../lib/outbox";
   import { months } from "../lib/text";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, leave, smooth, ui } from "../lib/ui.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   /** The account's space is full and a file is waiting. Nothing is deleted without one of these buttons. */
@@ -66,19 +66,19 @@
   </button>
 {/snippet}
 
-<dialog aria-labelledby="full-title" {@attach open} onclose={() => (ui.full = false)}>
+<dialog aria-labelledby="full-title" {@attach open} {@attach smooth} out:leave|global onclose={() => (ui.full = false)}>
   <div class="content">
     {#if account && space}
       <h1 id="full-title">Your {formatSpace(account.space)} is full</h1>
       <p>{what} safe on this device until you decide.</p>
       {#if account.grace}<p>{account.plan === "free" ? "Your plan has ended." : "Your files don't fit into your new plan."} You can read and download everything until {new Date(account.grace).toLocaleDateString([], { dateStyle: "long" })}, then the oldest files are deleted.</p>{/if}
       {#if space.files}
-        <div class="choices">
+        <div class="choices" in:fade>
           {@render choice("trash", `Delete the ${space.files === 1 ? "oldest file" : `${space.files} oldest files`}`, `From ${months(space.from, space.to)}, ${formatSize(space.bytes)}. Your notes stay, with small previews. The files can't be brought back.`, once)}
           {#if !account.grace}{@render choice("retry", "Always delete the oldest", "We won't ask again. You can change it in Settings.", always)}{/if}
         </div>
       {/if}
-      {#if next}<div class="choices more">{@render choice("home", next.button, `${next.space} for ${next.price}, and nothing has to go.`, upgrade)}</div>{/if}
+      {#if next}<div class="choices more" in:fade>{@render choice("home", next.button, `${next.space} for ${next.price}, and nothing has to go.`, upgrade)}</div>{/if}
     {:else}
       <h1 id="full-title">Your space is full</h1>
       {#if !failed}<p class="late">Loading…</p>{/if}
@@ -93,7 +93,6 @@
 
 <style>
   dialog { width: min(100% - 32px, 440px); padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
   .content { display: grid; gap: 14px; padding: 24px 20px 12px; }
   h1 { margin: 0; font-size: 24px; line-height: 1.15; font-weight: 700; letter-spacing: -0.02em; }
   p { margin: 0; color: var(--quiet); overflow-wrap: anywhere; }

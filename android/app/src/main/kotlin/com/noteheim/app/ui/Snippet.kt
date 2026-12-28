@@ -301,8 +301,8 @@ fun SnippetScreen(editor: SnippetEditor, note: Message?, op: Op?, share: (Messag
             }
         }
         val area = Modifier.widthIn(max = 720.dp).fillMaxWidth().weight(1f)
-        if (editor.writing) Write(editor, area) else Read(editor, place, { visible = it }, area)
-        if (editor.writing) {
+        if (editor.writing) Write(editor, area.then(arriving())) else Read(editor, place, { visible = it }, area.then(arriving()))
+        Coming(Unit.takeIf { editor.writing }) { Column(horizontalAlignment = Alignment.CenterHorizontally) {
             HorizontalDivider(color = c.staff)
             Row(Modifier.widthIn(max = 480.dp).fillMaxWidth().padding(horizontal = 4.dp)) {
                 for (t in TOOLS) IconButton({ editor.field?.change(t.run) }, Modifier.weight(1f)) {
@@ -313,7 +313,7 @@ fun SnippetScreen(editor: SnippetEditor, note: Message?, op: Op?, share: (Messag
                     )
                 }
             }
-        }
+        } }
         if (!WindowInsets.isImeVisible || op?.error != null) {
             HorizontalDivider(color = c.staff)
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 7.dp), Arrangement.spacedBy(16.dp, Alignment.End)) {

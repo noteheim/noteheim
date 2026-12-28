@@ -1,5 +1,18 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- things don't jump or blink anymore when they change. A deleted note folds away and the others slide into its place, and bars, photos you are adding, errors and rows in Settings come and go smoothly
+- menus and dialogs also close with a short animation, and pages in Settings and steps of signing in follow each other without a blank moment
+- the bars of a poll grow with every vote, and an item of a checklist shows its tick being made
+- the button that goes to the newest note has a dot when there is a note you haven't seen yet
+- with animations turned off in the system, everything changes at once
+
+### Fixed
+- the round button and other raised things on Android don't have a purple tint anymore
+- Enter in a checklist on Android makes another item also when the keyboard corrects the last word. Before, nothing happened
+
 ## [0.3.0] - 2026-12-28
 
 ### Added

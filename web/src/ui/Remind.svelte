@@ -4,7 +4,7 @@
   import { store } from "../lib/store.svelte";
   import { remind } from "../lib/outbox";
   import type { Message } from "../lib/types";
-  import { ui } from "../lib/ui.svelte";
+  import { leave, ui } from "../lib/ui.svelte";
 
   let { message }: { message: Message } = $props();
 
@@ -25,7 +25,7 @@
   }
 </script>
 
-<dialog aria-labelledby="remind" {@attach show} onclose={() => (ui.reminding = null)}>
+<dialog aria-labelledby="remind" {@attach show} out:leave|global onclose={() => (ui.reminding = null)}>
   <form method="dialog" {onsubmit}>
     <label><span id="remind">Remind me</span> <input class="field" type="datetime-local" bind:value min={local(now)} required /></label>
     {#if canPush && !store.push}<p>Noteheim has to be open on this device to remind you. You can change that in Settings.</p>{/if}
@@ -37,7 +37,6 @@
 
 <style>
   dialog { width: min(100% - 32px, 360px); padding: 20px; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
   form { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; }
   label { width: 100%; display: grid; gap: 8px; font-weight: 600; }
   p { width: 100%; margin: 0; font-size: 14px; color: var(--quiet); }

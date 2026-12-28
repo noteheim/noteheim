@@ -1,3 +1,6 @@
+import { flip } from "svelte/animate";
+import { cubicOut } from "svelte/easing";
+import { slide as height } from "svelte/transition";
 import type { FileInfo, Message } from "./types";
 
 /** Screen state shared between components. None of it is stored. */
@@ -32,7 +35,8 @@ class Ui {
   /** The version that the desktop app can be updated to. */
   update = $state("");
   updating = $state(false);
-  toast = $state("");
+  /** A new object each time, so that the same words said twice are seen twice. */
+  toast = $state.raw<{ text: string } | null>(null);
   highlight = $state("");
   asking = $state.raw<{ text: string; yes: string; danger: boolean; answer: (ok: boolean) => void } | null>(null);
 
@@ -50,9 +54,9 @@ class Ui {
 
   private timer = 0;
   say(text: string, ms = 3500) {
-    this.toast = text;
+    this.toast = { text };
     clearTimeout(this.timer);
-    this.timer = window.setTimeout(() => (this.toast = ""), ms);
+    this.timer = window.setTimeout(() => (this.toast = null), ms);
   }
 
   /** Instead of confirm(), which the macOS app's webview answers with "no" without showing anything. */
@@ -71,8 +75,54 @@ class Ui {
 
 export const ui = new Ui();
 
+/* ---------- Motion ---------- */
+
+/** The rule in app.css stops only what is in CSS. */
+const still = matchMedia("(prefers-reduced-motion: reduce)");
+
+export const move = (el: Element, keyframes: Keyframe[] | PropertyIndexedKeyframes, duration = 180) =>
+  still.matches ? undefined : el.animate(keyframes, { duration, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+
 /** The next step of the same dialog comes in from the side, by as many pixels. */
-export function slide(el: HTMLElement, from: number) {
-  if (matchMedia("(prefers-reduced-motion: reduce)").matches) return;
-  el.animate([{ opacity: 0, transform: `translateX(${from}px)` }, { opacity: 1, transform: "none" }], { duration: 180, easing: "cubic-bezier(0.2, 0.9, 0.3, 1)" });
+export const slide = (el: HTMLElement, from: number) => move(el, [{ opacity: 0, transform: `translateX(${from}px)` }, { opacity: 1, transform: "none" }]);
+
+/** A transition for what takes up space between other things: they make room for it, and close the gap after it. */
+export const grow = (el: Element) => height(el, { duration: still.matches ? 0 : 180, easing: cubicOut });
+
+/** For `animate:`, the others move to where they are after something was added or removed. */
+export const shift = (el: Element, at: { from: DOMRect; to: DOMRect }) => flip(el, at, { duration: still.matches ? 0 : 180 });
+
+/** A transition for what is over other things or takes the place of something. */
+export const fade = (_: Element) => ({ duration: still.matches ? 0 : 130, css: (t: number) => `opacity: ${t}` });
+
+/** An open dialog covers everything outside of it, so the toast has to be inside. */
+export const onTop = (toast: Element) => ([...document.querySelectorAll("dialog[open]")].at(-1) ?? document.getElementById("app")!).append(toast);
+
+/** The transition of every dialog, as `out:leave|global`. It's closed at once, and app.css fades what is left of it. */
+export function leave(dialog: HTMLDialogElement) {
+  if (dialog.open) dialog.close();
+  dialog.setAttribute("aria-hidden", "true");
+  const toast = dialog.querySelector<HTMLElement>(".toast");
+  if (toast) ((toast.style.animation = "none"), onTop(toast));
+  return { duration: still.matches ? 0 : 140 };
+}
+
+/** A dialog whose content changes gets its new height gradually. */
+export function smooth(dialog: HTMLDialogElement) {
+  /** The height that was last on the screen. */
+  let shown = 0;
+  let moving: (Animation | undefined)[] = [];
+  const size = new ResizeObserver(() => (shown = dialog.offsetHeight));
+  const content = new MutationObserver(() => {
+    moving.forEach((a) => a?.cancel());
+    const height = dialog.offsetHeight;
+    if (!dialog.open || !shown || Math.abs(height - shown) < 2) return;
+    moving = [move(dialog, { height: [`${shown}px`, `${height}px`], overflow: ["hidden", "hidden"] })];
+    // Without a scrollbar on the way, unless there is one in the end.
+    const page = dialog.querySelector(".page");
+    if (page && page.scrollHeight <= page.clientHeight) moving.push(move(page, { overflow: ["hidden", "hidden"] }));
+  });
+  size.observe(dialog);
+  content.observe(dialog, { childList: true, characterData: true, subtree: true });
+  return () => (size.disconnect(), content.disconnect());
 }

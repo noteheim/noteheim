@@ -180,8 +180,10 @@ test.describe("without a browser", () => {
 /* ---------- In the app ---------- */
 
 const card = (p: Page) => p.locator("article").last();
-const title = (p: Page) => p.getByLabel("Title");
-const field = (p: Page) => p.getByLabel("Text", { exact: true });
+/** Not in a dialog that is still fading. */
+const here = (p: Page) => p.locator(":not(dialog:not([open]) *)");
+const title = (p: Page) => p.getByLabel("Title").and(here(p));
+const field = (p: Page) => p.getByLabel("Text", { exact: true }).and(here(p));
 /** What is in the field, with all marks. */
 const hasText = (p: Page, text: string) => expect.poll(() => field(p).evaluate((el: any) => el.cmTile.root.view.state.doc.toString())).toBe(text);
 const page = (p: Page) => p.getByRole("dialog").getByRole("document");

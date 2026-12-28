@@ -17,7 +17,7 @@
   import { store } from "../lib/store.svelte";
   import { stop } from "../lib/sync";
   import { ago } from "../lib/text";
-  import { slide, ui } from "../lib/ui.svelte";
+  import { fade, grow, leave, slide, smooth, ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 
   let { signedOut }: { signedOut: () => void } = $props();
@@ -156,7 +156,7 @@
     if (store.me?.plan && page === "plan") untrack(() => void attempt(load));
   });
   const choose = (full: Account["full"]) => run(async () => (await setFull(full), (account = { ...account!, full })));
-  const leave = submit(async () => {
+  const erase = submit(async () => {
     await deleteAccount(old);
     localStorage.removeItem("draft");
     ui.settings = false;
@@ -237,7 +237,7 @@
 {/snippet}
 
 {#snippet problem()}
-  {#if failed}<p class="danger" role="alert" {@attach reveal}>{failed}</p>{/if}
+  {#if failed}<p class="danger" role="alert" transition:grow {@attach reveal}>{failed}</p>{/if}
 {/snippet}
 
 {#snippet waiting()}
@@ -249,7 +249,7 @@
   <label class="check"><input type="checkbox" bind:checked={shown} />Show password</label>
 {/snippet}
 
-<dialog aria-labelledby="settings-title" tabindex="-1" {@attach open} onclose={() => (ui.settings = false)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
+<dialog aria-labelledby="settings-title" tabindex="-1" {@attach open} {@attach smooth} out:leave|global onclose={() => (ui.settings = false)} onpointerdown={(e) => e.target === dialog && dialog.close()}>
   <header>
     {#if page}<button class="icon-button" aria-label="Back" onclick={() => go(parent(page))}><Icon name="back" /></button>{/if}
     <h1 id="settings-title">{titles[page]}</h1>
@@ -268,7 +268,7 @@
             <dd>https://notes.example.com</dd>
           </dl>
         {:else if qr}
-          <div class="qr" role="img" aria-label="Code to scan with another device">{@html qr}</div>
+          <div class="qr" in:fade role="img" aria-label="Code to scan with another device">{@html qr}</div>
           <p>Scan it with the {isTouch ? "other device's" : "phone's"} camera. The code works once, for 5 minutes.</p>
         {:else}
           <p>Sign in on another device by scanning a code instead of typing the address and password.</p>
@@ -279,9 +279,9 @@
       <section>
         <h2>Signed in</h2>
         {#if sessions}
-          <ul>
+          <ul in:fade>
             {#each sessions as s (s.id)}
-              <li><span>{s.device || "Unknown device"}<small>{s.current ? "This device" : `Last used ${ago(s.last_seen)}`}</small></span>
+              <li out:grow><span>{s.device || "Unknown device"}<small>{s.current ? "This device" : `Last used ${ago(s.last_seen)}`}</small></span>
                 {#if !s.current}<button class="secondary" aria-label="Sign out {s.device || 'unknown device'}" onclick={() => signOutDevice(s)} disabled={busy}>Sign out</button>{/if}</li>
             {/each}
           </ul>
@@ -294,12 +294,12 @@
         <p>Anyone with one of these links can open its file, location, checklist, snippet or poll without signing in. To make one, choose "Public link" in the menu of a note.</p>
         {@render problem()}
         {#if links}
-          <ul>
+          <ul in:fade>
             {#each links as s (s.token)}
-              <li><span class="shared">{s.name}<small>{s.write ? (s.kind === "poll" ? "Can vote. " : "Can change it. ") : s.kind === "poll" || s.kind === "note" ? "Read-only. " : ""}Created {ago(s.created_at)}</small></span>
+              <li out:grow><span class="shared">{s.name}<small>{s.write ? (s.kind === "poll" ? "Can vote. " : "Can change it. ") : s.kind === "poll" || s.kind === "note" ? "Read-only. " : ""}Created {ago(s.created_at)}</small></span>
                 <button class="secondary" aria-label="Revoke the link to {s.name}" onclick={() => revoke(s)} disabled={busy}>Revoke</button></li>
             {:else}
-              <li>There are no public links.</li>
+              <li in:fade>There are no public links.</li>
             {/each}
           </ul>
         {:else}
@@ -310,9 +310,9 @@
       <section>
         <p>Turns your voice memos into text on this device, right after you record them. The recordings aren't sent anywhere.</p>
         {#if chosen.length}
-          <ul>
+          <ul in:fade>
             {#each chosen as l (l.code)}
-              <li><span>{l.name}</span><button class="secondary" aria-label="Remove {l.name}" onclick={() => run(() => removeLanguage(l.code))} disabled={busy || speech.part !== null}>Remove</button></li>
+              <li out:grow><span>{l.name}</span><button class="secondary" aria-label="Remove {l.name}" onclick={() => run(() => removeLanguage(l.code))} disabled={busy || speech.part !== null}>Remove</button></li>
             {/each}
           </ul>
         {/if}
@@ -337,9 +337,9 @@
         <p>Everyone has their own private notes.</p>
         {@render problem()}
         {#if users}
-          <ul>
+          <ul in:fade>
             {#each users as u (u.id)}
-              <li><span>{u.name}{#if u.is_admin}<small>Admin</small>{/if}</span>
+              <li out:grow><span>{u.name}{#if u.is_admin}<small>Admin</small>{/if}</span>
                 {#if u.id !== store.me?.id}<button class="secondary" aria-label="Remove {u.name}" onclick={() => removeUser(u)} disabled={busy}>Remove</button>{/if}</li>
             {/each}
           </ul>
@@ -393,7 +393,7 @@
         <section>{@render problem()}{@render waiting()}</section>
       {/if}
     {:else if page === "leave"}
-      <form aria-busy={busy} onsubmit={leave}>
+      <form aria-busy={busy} onsubmit={erase}>
         <p>This deletes all your notes and files from Noteheim and from this device, and signs out your other devices.{#if account?.paid}&nbsp;Your plan is cancelled too and the rest of it isn't paid back.{/if} It can't be undone.</p>
         <input type="text" value={store.me?.name} autocomplete="username" hidden />
         <label>Password <input class="field" type="password" bind:value={old} autocomplete="current-password" required {@attach focus} /></label>
@@ -438,8 +438,7 @@
 
 <style>
   dialog { --top: min(12dvh, 100px); width: min(100%, 460px); max-width: none; max-height: calc(100dvh - 2 * var(--top)); margin: var(--top) auto auto; padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); overflow: hidden; outline: none; }
-  dialog[open] { display: flex; flex-direction: column; }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
+  dialog { display: flex; flex-direction: column; }
   header { flex: none; display: flex; align-items: center; padding: 8px; }
   /* Scrolls instead of the dialog, so its scrollbar isn't mistaken for a click next to the dialog. */
   .page { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 0 20px 8px; }

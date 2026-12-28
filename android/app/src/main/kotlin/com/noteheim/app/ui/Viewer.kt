@@ -2,6 +2,10 @@ package com.noteheim.app.ui
 
 import android.content.Context
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -80,8 +84,8 @@ fun Viewer(files: List<FileInfo>, first: FileInfo, close: () -> Unit) {
             if (f.isVideo && f.id !in removed) Video(f, playing = pager.settledPage == i, first = f.id == first.id) { bar = it } else Photo(f, f.id in removed) { bar = !bar }
         }
         val f = files.getOrNull(pager.currentPage)
-        if (bar && f != null) {
-            Row(
+        AnimatedVisibility(bar && f != null, enter = fadeIn(tween(150)), exit = fadeOut(tween(150))) {
+            if (f != null) Row(
                 Modifier.fillMaxWidth().background(Brush.verticalGradient(listOf(Color(0xB0000000), Color.Transparent)))
                     .windowInsetsPadding(WindowInsets.safeDrawing).padding(horizontal = 4.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,

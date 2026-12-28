@@ -7,6 +7,7 @@ import com.noteheim.app.ui.line
 import com.noteheim.app.ui.shift
 import com.noteheim.app.ui.tiles
 import com.noteheim.app.ui.trimLink
+import com.noteheim.app.ui.withGone
 import com.noteheim.app.ui.zoom
 import kotlinx.coroutines.runBlocking
 import kotlinx.serialization.json.JsonArray
@@ -36,6 +37,16 @@ class LogicTest {
         Message(id, body, at, deleted = deleted, seq = seq)
 
     private fun op(n: Long, kind: Kind, id: String, body: String = "") = Op(n, kind, id, body, lane = Lane.Text, created_at = 100 + n)
+
+    @Test
+    fun `a row that is gone folds up where it was`() {
+        fun rows(before: String, now: String) = withGone(before.toList(), now.toList()) { it }.joinToString("")
+        assertEquals("abc", rows("abc", "ac"))
+        assertEquals("abc", rows("abc", "a"))
+        assertEquals("ab", rows("ab", ""))
+        assertEquals("xabc", rows("abc", "xabc"))
+        assertEquals("ba", rows("ab", "ba"))
+    }
 
     @Test
     fun mergeKeepsTheNewestVersion() {

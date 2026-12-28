@@ -3,7 +3,7 @@
   import { formatPoll, NEW_OPTIONS, OPTION, QUESTION, type NewPoll } from "../lib/poll";
   import { store } from "../lib/store.svelte";
   import { send } from "../lib/outbox";
-  import { ui } from "../lib/ui.svelte";
+  import { grow, leave, ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 
   let question = $state("");
@@ -78,7 +78,7 @@
   const open = (d: HTMLDialogElement) => ((dialog = d), d.showModal());
 </script>
 
-<dialog aria-labelledby="poll-title" {@attach open} onclose={() => (ui.poll = false)}>
+<dialog aria-labelledby="poll-title" {@attach open} out:leave|global onclose={() => (ui.poll = false)}>
   <form bind:this={form} {onsubmit}>
     <header>
       <h1 id="poll-title">New poll</h1>
@@ -99,7 +99,7 @@
             {#if options.length > 2 && option.trim()}<button class="icon-button" type="button" aria-label="Remove option {i + 1}" onclick={() => drop(i)}><Icon name="close" size={20} /></button>{/if}
           </div>
         {/each}
-        {#if on.quiz}<p>Mark the correct one.</p>{/if}
+        {#if on.quiz}<p transition:grow>Mark the correct one.</p>{/if}
       </fieldset>
       <div class="switches">
         {#each switches as [s, title, text]}
@@ -107,7 +107,7 @@
             <span>{title}{#if text}<small>{text}</small>{/if}</span><span class="switch"></span>
           </button>
         {/each}
-        {#if on.limit}<input class="field" type="datetime-local" aria-label="End of the voting" required min={local(Date.now())} bind:value={until} />{/if}
+        {#if on.limit}<input class="field" transition:grow type="datetime-local" aria-label="End of the voting" required min={local(Date.now())} bind:value={until} />{/if}
       </div>
       <p>A poll can't be edited later. You can delete options.</p>
     </div>
@@ -116,8 +116,7 @@
 
 <style>
   dialog { --top: min(8dvh, 70px); width: min(100%, 460px); max-width: none; max-height: calc(100dvh - 2 * var(--top)); margin: var(--top) auto auto; padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); overflow: hidden; }
-  dialog[open], form { display: flex; flex-direction: column; }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
+  dialog, form { display: flex; flex-direction: column; }
   form { flex: 1; min-height: 0; }
   header { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 20px; }
   header button { min-height: 40px; }

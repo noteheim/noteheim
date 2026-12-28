@@ -14,12 +14,14 @@ import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
@@ -44,6 +46,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
@@ -60,6 +63,7 @@ import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -68,6 +72,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -176,12 +181,19 @@ fun Main(ui: Ui) {
     val newest = messages.firstOrNull()?.id
     // Before the list is measured with it, so that the others move up to make room.
     val followed = remember { booleanArrayOf(true) }
+    /** A note has come that is further down than what is on the screen. */
+    var unseen by remember { mutableStateOf(false) }
+    val latest = remember { longArrayOf(Long.MAX_VALUE) }
     DisposableEffect(newest) {
+        val at = messages.firstOrNull()?.created_at ?: 0
+        if (followed[0] && atEnd && at > latest[0] && list.firstVisibleItemIndex > 1) unseen = true
+        latest[0] = at
         // Not while the notes after a jump are being loaded.
         if (followed[0] && list.firstVisibleItemIndex <= 1 && !list.isScrollInProgress) list.requestScrollToItem(0)
         onDispose { }
     }
     SideEffect { followed[0] = atEnd }
+    LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex == 0 }.collect { if (it) unseen = false } }
     LaunchedEffect(list) {
         snapshotFlow { list.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 25 } to list.layoutInfo.totalItemsCount }
             .distinctUntilChanged().filter { it.first }.collect { Repo.loadOlder() }
@@ -189,7 +201,7 @@ fun Main(ui: Ui) {
     LaunchedEffect(atEnd) {
         if (!atEnd) snapshotFlow { (list.firstVisibleItemIndex < 25) to list.layoutInfo.totalItemsCount }.distinctUntilChanged().filter { it.first }.collect { Repo.loadNewer() }
     }
-    LaunchedEffect(search.on) { if (search.on) search.run() }
+    LaunchedEffect(search.on) { if (search.on) search.run() else search.forget() }
 
     // Pressed in a notification. Runs again with every change until the note is here.
     LaunchedEffect(ui.reveal, stored) {
@@ -221,43 +233,53 @@ fun Main(ui: Ui) {
     }
 
     Column(Modifier.fillMaxSize().background(c.bar).windowInsetsPadding(WindowInsets.safeDrawing).then(receive).then(if (ui.list == null && ui.poll == null && ui.snippet == null) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = Alignment.CenterHorizontally) {
-        Row(Modifier.widthIn(max = 760.dp).fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-            if (ui.selected.isNotEmpty()) {
-                IconButton({ ui.selected = emptySet() }) { Icon(Icons.close.value, "Cancel selection") }
-                Title("${ui.selected.size} selected", Modifier.weight(1f))
-                IconButton({
-                    copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { if (parsePlace(it.body) == null) it.body else readable(it.body) })
-                    ui.selected = emptySet()
-                }) { Icon(Icons.copy.value, "Copy text") }
-                IconButton({ delete(ui.selected) }) { Icon(Icons.trash.value, "Delete") }
-            } else if (search.on) SearchBar(search, complete, focus)
-            else {
-                Box(Modifier.padding(start = 10.dp)) { Logo(30.dp) }
-                Title("Noteheim", Modifier.padding(start = 10.dp))
-                Box(Modifier.weight(1f).padding(start = 10.dp)) { if (!online && !Repo.local) Connecting() }
-                if (update != null) TextButton({
-                    scope.launch {
-                        try {
-                            Updates.install(context.applicationContext)
-                        } catch (_: IOException) {
-                            say(context, "The update couldn't be downloaded. Please try again later.")
-                        }
+        AnimatedContent(if (ui.selected.isNotEmpty()) Header.Selected else if (search.on) Header.Search else Header.Plain, Modifier.widthIn(max = 760.dp), { swap() }, label = "header") { header ->
+            Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                when (header) {
+                    Header.Selected -> {
+                        // On its way out it still says how many there were.
+                        val some = ui.selected.isNotEmpty()
+                        var count by remember { mutableIntStateOf(0) }
+                        if (some) count = ui.selected.size
+                        IconButton({ ui.selected = emptySet() }) { Icon(Icons.close.value, "Cancel selection") }
+                        Title("$count selected", Modifier.weight(1f))
+                        IconButton({
+                            copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { if (parsePlace(it.body) == null) it.body else readable(it.body) })
+                            ui.selected = emptySet()
+                        }, enabled = some) { Icon(Icons.copy.value, "Copy text") }
+                        IconButton({ delete(ui.selected) }, enabled = some) { Icon(Icons.trash.value, "Delete") }
                     }
-                }, enabled = !updating) {
-                    if (updating) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(14.dp), color = c.quiet, strokeWidth = 2.dp)
-                    Text(if (updating) "Updating…" else "Update", color = if (updating) c.quiet else c.link, fontWeight = FontWeight.SemiBold)
+                    Header.Search -> SearchBar(search, complete, focus)
+                    Header.Plain -> {
+                        Box(Modifier.padding(start = 10.dp)) { Logo(30.dp) }
+                        Title("Noteheim", Modifier.padding(start = 10.dp))
+                        Box(Modifier.weight(1f).padding(start = 10.dp)) { Connecting(!online && !Repo.local) }
+                        if (update != null) TextButton({
+                            scope.launch {
+                                try {
+                                    Updates.install(context.applicationContext)
+                                } catch (_: IOException) {
+                                    say(context, "The update couldn't be downloaded. Please try again later.")
+                                }
+                            }
+                        }, arriving(), enabled = !updating) {
+                            if (updating) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(14.dp), color = c.quiet, strokeWidth = 2.dp)
+                            Text(if (updating) "Updating…" else "Update", color = if (updating) c.quiet else c.link, fontWeight = FontWeight.SemiBold)
+                        }
+                        IconButton(search::open) { Icon(Icons.search.value, "Search") }
+                        IconButton({ ui.settings = true }) { Icon(Icons.settings.value, "Settings") }
+                    }
                 }
-                IconButton({ search.on = true }) { Icon(Icons.search.value, "Search") }
-                IconButton({ ui.settings = true }) { Icon(Icons.settings.value, "Settings") }
             }
         }
         Box(Modifier.weight(1f).fillMaxWidth().background(c.canvas).staff(c.staff), Alignment.TopCenter) {
-            if (messages.isEmpty()) Empty("Write something down, or share a file here." + if (Repo.local) "" else " It shows up on all your devices.")
+            if (messages.isEmpty() && !complete && !Repo.local) Late(300) { Empty("Loading your notes…") }
+            else if (messages.isEmpty()) Empty("Write something down, or share a file here." + if (Repo.local) "" else " It shows up on all your devices.")
             // With the list of matches open, there is room to bring even the oldest note out from under it.
             Stream(ui, messages, list, if (search.covers) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, search.current?.id, search.query.text.toString(), ::open, { ask = it }) { ids -> delete(ids) }
             FloatingDay(list, messages)
             val away by remember { derivedStateOf { list.firstVisibleItemIndex > 3 } }
-            ToNewest(away || !atEnd, Modifier.align(Alignment.BottomEnd)) {
+            ToNewest(away || !atEnd || unseen, unseen, Modifier.align(Alignment.BottomEnd)) {
                 scope.launch {
                     if (!atEnd) return@launch toNewest()
                     // Only the end of a long way is worth watching.
@@ -266,9 +288,11 @@ fun Main(ui: Ui) {
                 }
             }
             Notice(Modifier.align(Alignment.BottomCenter))
-            if (search.covers) Matches(search, complete) {
-                focus.clearFocus()
-                search.pick(it)
+            androidx.compose.animation.AnimatedVisibility(search.covers, enter = fadeIn(tween(120)), exit = fadeOut(tween(120))) {
+                Matches(search, complete) {
+                    focus.clearFocus()
+                    search.pick(it)
+                }
             }
         }
         Composer(ui) { scope.launch { toNewest() } }
@@ -309,7 +333,7 @@ fun Main(ui: Ui) {
         }
         SnippetScreen(editor, note, outbox.findLast { it.id == editor.id }, { ui.sharing = it }, ui::closeSnippet)
     }
-    Over(ui.viewing) { first ->
+    Over(ui.viewing, .92f) { first ->
         val waiting = outbox.mapTo(HashSet()) { it.id }
         val gallery = messages.asReversed().filter { it.id !in waiting }.flatMap { m -> m.files.filter { it.isVisual } }
         Viewer(gallery.ifEmpty { listOf(first) }, first) { ui.viewing = null }
@@ -334,10 +358,13 @@ fun Main(ui: Ui) {
     }
 }
 
-/** Something that covers the chat, null without it. */
+private enum class Header { Plain, Search, Selected }
+
+/** Something that covers the chat, null without it. It grows from a [size]. */
 @Composable
-private fun <T : Any> Over(what: T?, content: @Composable (T) -> Unit) =
-    AnimatedContent(what, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)), fadeOut(tween(120)), sizeTransform = null) }, label = "over") { if (it != null) content(it) }
+private fun <T : Any> Over(what: T?, size: Float = 1f, content: @Composable (T) -> Unit) = AnimatedContent(
+    what, Modifier.fillMaxSize(), { ContentTransform(fadeIn(tween(150)) + scaleIn(tween(200), size), fadeOut(tween(120)) + scaleOut(tween(150), size), sizeTransform = null) }, label = "over",
+) { if (it != null) content(it) }
 
 @Composable
 private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp, match: String?, query: String, open: (FileInfo) -> Unit, ask: (Question) -> Unit, delete: (List<String>) -> Unit) {
@@ -375,8 +402,12 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
                 CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "", LocalCovered provides (ui.viewing != null || ui.photo != null || ui.snippet != null)) {
                     Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id || m.id == ui.list?.id || m.id == ui.snippet?.id, actions)
                 }
-                if (ui.menu?.first?.id == m.id) {
-                    Box(Modifier.align(Alignment.End).padding(end = 16.dp)) { Menu(ui, m, ui.menu?.second, op == null, open, ask, delete) }
+                // It stays until it has faded out, the way it was when it was open.
+                val menu = remember { arrayOfNulls<Pair<Message, FileInfo?>>(1) }
+                val shown = ui.menu?.takeIf { it.first.id == m.id }
+                if (shown != null) menu[0] = shown
+                menu[0]?.let { (note, file) ->
+                    Box(Modifier.align(Alignment.End).padding(end = 16.dp)) { Menu(ui, shown != null, note, file, op == null, open, ask, delete) }
                 }
             }
         }
@@ -384,13 +415,13 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
 }
 
 @Composable
-private fun Menu(ui: Ui, m: Message, file: FileInfo?, sent: Boolean, open: (FileInfo) -> Unit, ask: (Question) -> Unit, delete: (List<String>) -> Unit) {
+private fun Menu(ui: Ui, shown: Boolean, m: Message, file: FileInfo?, sent: Boolean, open: (FileInfo) -> Unit, ask: (Question) -> Unit, delete: (List<String>) -> Unit) {
     val context = LocalContext.current
     fun choose(run: () -> Unit) = {
         ui.menu = null
         run()
     }
-    DropdownMenu(true, { ui.menu = null }) {
+    DropdownMenu(shown, { ui.menu = null }) {
         val target = file ?: m.files.singleOrNull()
         val link = remember(m.body) { Regex("""https?://[^\s<>"]+""").find(m.body)?.value?.let(::trimLink) }
         val place = if (m.files.isEmpty()) Live.current(m) else null
@@ -486,33 +517,45 @@ fun copy(context: Context, text: String) {
 private fun Title(text: String, modifier: Modifier) = Text(text, modifier, LocalPalette.current.ink, fontSize = 19.sp, fontWeight = FontWeight.SemiBold)
 
 @Composable
-private fun ToNewest(show: Boolean, modifier: Modifier, click: () -> Unit) {
+private fun ToNewest(show: Boolean, unseen: Boolean, modifier: Modifier, click: () -> Unit) {
     val c = LocalPalette.current
     AnimatedVisibility(show, modifier, fadeIn(tween(150)) + scaleIn(tween(150), .8f), fadeOut(tween(150)) + scaleOut(tween(150), .8f)) {
-        SmallFloatingActionButton(click, Modifier.padding(12.dp), containerColor = c.bar, contentColor = c.ink) { Icon(Icons.down.value, "Go to the newest message") }
+        Box {
+            SmallFloatingActionButton(click, Modifier.padding(12.dp), containerColor = c.bar, contentColor = c.ink) { Icon(Icons.down.value, "Go to the newest message") }
+            val dot by animateFloatAsState(if (unseen) 1f else 0f)
+            Box(Modifier.align(Alignment.TopEnd).padding(14.dp).size(12.dp).scale(dot).background(Marigold, CircleShape))
+        }
     }
 }
 
 /** What Repo.notice says. It leaves by itself, or when it's touched. */
 @Composable
 private fun Notice(modifier: Modifier) {
-    val text by Repo.notice.collectAsState()
-    if (text.isEmpty()) return
-    LaunchedEffect(text) {
+    val now by Repo.notice.collectAsState()
+    var text by remember { mutableStateOf("") }
+    if (now.isNotEmpty()) text = now
+    LaunchedEffect(now) {
         delay(12_000)
         Repo.notice.value = ""
     }
-    Text(
+    AnimatedVisibility(now.isNotEmpty(), modifier, fadeIn(tween(150)) + slideInVertically(tween(180)) { it / 3 }, fadeOut(tween(150))) { Text(
         text,
-        modifier.padding(12.dp).widthIn(max = 480.dp).background(Color(0xF03C4A50), RoundedCornerShape(12.dp)).clickable(onClickLabel = "Close") { Repo.notice.value = "" }
+        Modifier.padding(12.dp).widthIn(max = 480.dp).background(Color(0xF03C4A50), RoundedCornerShape(12.dp)).clickable(onClickLabel = "Close") { Repo.notice.value = "" }
             .semantics { liveRegion = LiveRegionMode.Polite }.padding(horizontal = 16.dp, vertical = 12.dp),
         Color.White, fontSize = 15.sp, lineHeight = 21.sp,
-    )
+    ) }
 }
 
 /** Only worth mentioning when it takes a while. */
 @Composable
-private fun Connecting() = Late(1000) { Text("Connecting…", color = LocalPalette.current.quiet, fontSize = 14.sp) }
+private fun Connecting(now: Boolean) {
+    var show by remember { mutableStateOf(false) }
+    LaunchedEffect(now) {
+        if (now) delay(1000)
+        show = now
+    }
+    AnimatedVisibility(show, enter = fadeIn(), exit = fadeOut()) { Text("Connecting…", color = LocalPalette.current.quiet, fontSize = 14.sp) }
+}
 
 /** What isn't worth a flash if it's over sooner. */
 @Composable
@@ -522,7 +565,7 @@ fun Late(wait: Long, content: @Composable () -> Unit) {
         delay(wait)
         show = true
     }
-    if (show) content()
+    if (show) Box(arriving()) { content() }
 }
 
 @Composable

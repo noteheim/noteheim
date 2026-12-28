@@ -110,7 +110,10 @@ test("ticks stay with their lines", ({ browserName }) => {
 /* ---------- In the app ---------- */
 
 const card = (p: Page) => p.locator("article").last();
-const field = (p: Page) => p.getByLabel("Items, one on each line");
+/** Not in a dialog that is still fading. */
+const here = (p: Page) => p.locator(":not(dialog:not([open]) *)");
+const field = (p: Page) => p.getByLabel("Items, one on each line").and(here(p));
+const title = (p: Page) => p.getByLabel("Title").and(here(p));
 const saved = (p: Page) => p.getByTitle("Saved", { exact: true });
 /** What a card or an open page says, in the same short form. */
 const shown = (p: Page, where = card(p)) =>
@@ -155,8 +158,8 @@ test("a checklist is written line by line @phone", async ({ server, browser }) =
   await typed(a).toBe("*milk, eggs!, bread, dark");
   // It is there while it's still open here.
   await shown(b).toBe("*milk, eggs!, bread, dark");
-  await a.getByLabel("Title").fill("Shopping");
-  await a.getByLabel("Title").press("Enter");
+  await title(a).fill("Shopping");
+  await title(a).press("Enter");
   await expect(field(a)).toBeFocused();
   await a.getByRole("button", { name: "Done" }).click();
   await expect(a.getByRole("dialog")).toHaveCount(0);
@@ -169,7 +172,7 @@ test("a checklist is written line by line @phone", async ({ server, browser }) =
   await a.getByRole("button", { name: "Add item" }).click();
   await expect(field(a)).toBeFocused();
   await a.keyboard.type("tea");
-  await a.getByLabel("Title").click();
+  await title(a).click();
   // Under the last item, on a phone there is a lot of room.
   const { x, y, width, height } = (await a.getByRole("dialog").boundingBox())!;
   await a.mouse.click(x + width / 2, y + height - 12);

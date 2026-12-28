@@ -9,7 +9,7 @@
   import { fitsLink, parseSnippet } from "../lib/snippet";
   import { store } from "../lib/store.svelte";
   import type { Message } from "../lib/types";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, leave, smooth, ui } from "../lib/ui.svelte";
 
   let { of: f }: { of: Shareable } = $props();
   const place = $derived("body" in f ? parsePlace(f.body) : null);
@@ -80,18 +80,18 @@
   const show = (d: HTMLDialogElement) => ((dialog = d), d.showModal());
 </script>
 
-<dialog aria-labelledby="share-title" {@attach show} onclose={() => (ui.sharing = null)} onpointerdown={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
+<dialog aria-labelledby="share-title" {@attach show} {@attach smooth} out:leave|global onclose={() => (ui.sharing = null)} onpointerdown={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
   <form method="dialog">
     <h1 id="share-title">Public link{list || poll ? "s" : ""}</h1>
     {#if !single}
       <p class="name">{poll ? poll.state.question : list ? list.title || "Checklist" : snippet!.title || "Snippet"}</p>
       {#each links ? kinds : [] as [kind, title, text] (kind)}
         {const link = $derived(links![kind])}
-        <section aria-labelledby="share-{kind}">
+        <section aria-labelledby="share-{kind}" in:fade>
           <h2 id="share-{kind}">{title}</h2>
           <p>{!poll && kind === "write" && link && store.me?.plan === "free" ? "Without Plus it only shows the checklist." : text}</p>
           {#if link}
-            <input class="field" readonly aria-label={title} value={shareLink(f, link)} onfocus={(e) => e.currentTarget.select()} />
+            <input class="field" in:fade readonly aria-label={title} value={shareLink(f, link)} onfocus={(e) => e.currentTarget.select()} />
             <div class="buttons">
               <button class="secondary danger" type="button" onclick={() => revoke(kind)} disabled={busy}>Revoke</button>
               <span></span>
@@ -108,7 +108,7 @@
     {:else}
     <p class="name">{"name" in f ? f.name : place?.live ? "Live location" : "Location"}</p>
     {#if token}
-      <input class="field" readonly aria-label="Public link" value={shareLink(f, token)} onfocus={(e) => e.currentTarget.select()} />
+      <input class="field" in:fade readonly aria-label="Public link" value={shareLink(f, token)} onfocus={(e) => e.currentTarget.select()} />
       <p>Anyone with this link can {place?.live ? "follow this location without signing in, until it ends or you revoke it" : `open the ${place ? "location" : "file"} without signing in, until you revoke it`}.</p>
     {:else if links}
       <p>Anyone with the link will be able to {place?.live ? "follow this location until it ends," : `open this ${place ? "location" : "file"}`} without signing in. You can revoke it at any time.</p>
@@ -135,7 +135,6 @@
 
 <style>
   dialog { width: min(100% - 32px, 440px); padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
   /* The padding is here, so that a click next to the text isn't mistaken for a click next to the dialog. */
   form { display: grid; gap: 12px; padding: 20px; }
   h1 { margin: 0; font-size: 20px; font-weight: 650; }

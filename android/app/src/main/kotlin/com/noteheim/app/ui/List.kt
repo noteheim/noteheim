@@ -1,6 +1,11 @@
 package com.noteheim.app.ui
 
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,6 +59,7 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.scale
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
@@ -217,6 +223,8 @@ class ListEditor(id: String?, body: String, /** It starts with a new item. */ va
         if (added == "\n") {
             // Another empty item right next to one is never what somebody wants.
             if (at.collapsed && originalText.substring(line).substringBefore('\n').isBlank()) revertAllChanges()
+        } else if (!at.collapsed && added.indexOf('\n') == added.lastIndex) {
+            // Enter while the keyboard corrects the last word: both come as one change, and it isn't a pasted list.
         } else if (added.length > 1 && ('\n' in added || added[0] in "-*+•☐☑✓✅[")) {
             val lines = pasted(added)
             val plain = text(lines)
@@ -288,7 +296,7 @@ fun ListScreen(editor: ListEditor, close: () -> Unit) {
                 },
             )
             Items(editor, Modifier.focusRequester(focus))
-            if (editor.rows.last().text.isNotBlank()) Row(
+            AnimatedVisibility(editor.rows.last().text.isNotBlank(), enter = fadeIn(tween(150)), exit = fadeOut(tween(120))) { Row(
                 Modifier.clickable {
                     editor.append()
                     focus.requestFocus()
@@ -298,7 +306,7 @@ fun ListScreen(editor: ListEditor, close: () -> Unit) {
             ) {
                 Icon(Icons.plus.value, null, Modifier.size(20.dp), c.quiet)
                 Text("Add item", color = c.quiet, fontSize = 17.sp)
-            }
+            } }
             Spacer(Modifier.height(24.dp))
         }
     }
@@ -420,10 +428,11 @@ private fun Items(editor: ListEditor, modifier: Modifier) {
 fun Tick(done: Boolean, enabled: Boolean = true, round: Boolean = false) {
     val shape = RoundedCornerShape(if (round) 10.dp else 6.dp)
     val c = LocalPalette.current
+    val on by animateFloatAsState(if (done) 1f else 0f, tween(120))
     Box(
-        Modifier.size(20.dp).then(if (done) Modifier.background(Marigold, shape) else Modifier.border(2.dp, c.quietOnNote.copy(alpha = if (enabled) 1f else .45f), shape)),
+        Modifier.size(20.dp).then(if (on < 1) Modifier.border(2.dp, c.quietOnNote.copy(alpha = if (enabled) 1f else .45f), shape) else Modifier).background(Marigold.copy(alpha = on), shape),
         Alignment.Center,
-    ) { if (done) Icon(Icons.check.value, null, Modifier.size(16.dp), OnMarigold) }
+    ) { if (on > 0) Icon(Icons.check.value, null, Modifier.size(16.dp).scale(on), OnMarigold) }
 }
 
 /** Text in the chat with its links, but without blocks. */

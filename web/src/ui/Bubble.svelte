@@ -12,7 +12,7 @@
   import { editList, retry } from "../lib/outbox";
   import { clock, isBigEmoji, onlyLink, split } from "../lib/text";
   import type { FileInfo, Message } from "../lib/types";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, grow, ui } from "../lib/ui.svelte";
   import { isAudio, isMemo } from "../lib/wave";
   import Audio from "./Audio.svelte";
   import Card from "./Card.svelte";
@@ -102,7 +102,7 @@
 
 {#snippet marked(text: string)}{#each split(text, search) as piece, i}{#if i % 2}<mark>{piece}</mark>{:else}{piece}{/if}{/each}{/snippet}
 {#snippet stamp()}<span class="stamp">
-        {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved"><Icon name="check" size={14} /></span>{/if}
+        {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved" in:fade><Icon name="check" size={14} /></span>{/if}
       </span>{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
@@ -155,7 +155,7 @@
     {/each}
     {#if place}<div class="card" {@attach looking && watch}><Place {place} waiting={looking} stop={() => stopLive(m.id, m.body)} /></div>{/if}
     {#if asked}
-      {#await import("./Asked.svelte")}<div class="text"><strong>{asked.question}</strong></div>{:then { default: Asked }}<Asked id={m.id} {asked} {search} end={stamp} />{:catch}<Rich text={readable(m.body)} />{/await}
+      {#await import("./Asked.svelte")}<!-- about as tall as it will be --><div class="text" style:min-height="{asked.options.length * 42 + 80}px"><strong>{asked.question}</strong></div>{:then { default: Asked }}<Asked id={m.id} {asked} {search} end={stamp} />{:catch}<Rich text={readable(m.body)} />{/await}
     {:else if list}
       <Checks {list} {search} limit={search ? Infinity : 10} tick={check} more={() => ui.openList({ id: m.id })} />
       <div class="last"><button class="add" onclick={() => ui.openList({ id: m.id, add: true })}><Icon name="plus" size={18} />Add item</button>{@render stamp()}</div>
@@ -165,7 +165,7 @@
     {:else if !ending}<div class="text">
       {#if place}<!-- the card says it -->{:else if link}<a class="preview" href={link} title={link} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, link)}><strong>{@render marked(m.preview!.title)}</strong>{#if m.preview!.description}<span class="description">{@render marked(m.preview!.description)}</span>{/if}<span class="site">{new URL(link).hostname.replace(/^www\./, "")}</span></a>{:else}<Rich text={shown} {search} />{#if folded}<button class="unfold" onclick={() => (unfolded = true)}>Show all</button>{:else if working !== undefined && !m.body}<span class="working">Transcribing…{working > 0 ? ` ${Math.floor(working * 100)}%` : ""}</span>{/if}{/if}{@render stamp()}</div>{/if}
     {#if op?.error}
-      <div class="problem" role="alert">{op.error}
+      <div class="problem" role="alert" transition:grow>{op.error}
         {#if op.need}<button onclick={() => (ui.full = true)}>Make space</button>
         {:else}<button onclick={() => retry(m.id)}>Try again</button>{#if op.big}&ensp;<button onclick={() => (ui.plans = "")}>See plans</button>{/if}{/if}</div>
     {/if}

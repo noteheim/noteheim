@@ -3,6 +3,15 @@ package com.noteheim.app.ui
 import android.content.Context
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.expandHorizontally
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkHorizontally
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.combinedClickable
@@ -141,7 +150,7 @@ fun PollCard(note: NewPoll, m: Message, sent: Boolean, selecting: Boolean, actio
     ).filter { it.isNotEmpty() }.joinToString(" · ")
     if (about.isNotEmpty()) Text(about, Modifier.padding(top = 1.dp), c.quietOnNote, fontSize = 13.sp, lineHeight = 18.sp)
 
-    if (voting) {
+    AnimatedContent(voting, transitionSpec = { swap() }, label = "votes") { picking -> Column { if (picking) {
         for (o in s.options) {
             val on = o.id in chosen
             Row(
@@ -186,7 +195,8 @@ fun PollCard(note: NewPoll, m: Message, sent: Boolean, selecting: Boolean, actio
                 }, enabled = !work.busy && s.right != o.id && s.options.size > 1) { Icon(Icons.trash.value, "Delete ${o.text}", Modifier.size(20.dp)) }
             }
             Box(Modifier.padding(top = 4.dp).fillMaxWidth().height(6.dp).clip(CircleShape).background(c.quietOnNote.copy(alpha = .2f))) {
-                Box(Modifier.fillMaxWidth(part).fillMaxHeight().background(if (wrong) c.danger else Marigold, CircleShape))
+                val filled by animateFloatAsState(part, tween(300))
+                Box(Modifier.fillMaxWidth(filled).fillMaxHeight().background(if (wrong) c.danger else Marigold, CircleShape))
             }
             if (s.names != Names.none && voters.isNotEmpty()) {
                 var limit by remember { mutableIntStateOf(5) }
@@ -195,7 +205,7 @@ fun PollCard(note: NewPoll, m: Message, sent: Boolean, selecting: Boolean, actio
                 if (voters.size > limit) Text("and ${voters.size - limit} more", does { limit += 100 }.padding(vertical = 6.dp), c.link, fontSize = 13.sp)
             }
         }
-    }
+    } } }
     Failed(work)
     if (poll.problem.isNotEmpty() && work.failed.isEmpty()) Text(poll.problem, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, c.danger, fontSize = 15.sp)
     Row(Modifier.fillMaxWidth().padding(top = 8.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically) {
@@ -333,20 +343,21 @@ fun PollScreen(e: PollEditor, close: () -> Unit, created: (Message) -> Unit) {
             )
             Input(e.question, "Question", "Ask a question", QUESTION, e.options[0], Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp))
             Text("Options", Modifier.padding(horizontal = 20.dp, vertical = 6.dp).semantics { heading() }, c.quiet, fontSize = 15.sp)
-            e.options.forEachIndexed { i, option ->
+            val left by animateDpAsState(if (e.quiz) 4.dp else 16.dp, tween(180))
+            Column(Modifier.smooth()) { e.options.forEachIndexed { i, option ->
                 key(option) {
-                    Row(Modifier.padding(start = if (e.quiz) 4.dp else 16.dp, end = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Row(arriving(still = i < 2).padding(start = left, end = 4.dp, bottom = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                         val some = option.text.isNotBlank()
-                        if (e.quiz) Box(
+                        AnimatedVisibility(e.quiz, enter = expandHorizontally(tween(180)) + fadeIn(), exit = shrinkHorizontally(tween(180)) + fadeOut()) { Box(
                             Modifier.size(48.dp).selectable(e.right === option && some, some, Role.RadioButton) { e.right = option }.semantics { contentDescription = "Option ${i + 1} is correct" }, Alignment.Center,
-                        ) { Tick(e.right === option && some, some, round = true) }
+                        ) { Tick(e.right === option && some, some, round = true) } }
                         Input(option, "Option ${i + 1}", if (i < 2) "Option ${i + 1}" else "Add an option", OPTION, e.options.getOrNull(i + 1), Modifier.weight(1f))
                         if (some && e.options.size > 2) IconButton({ e.options.remove(option) }) { Icon(Icons.close.value, "Remove option ${i + 1}", Modifier.size(20.dp), c.quiet) }
                         else Spacer(Modifier.size(if (e.options.size > 2) 48.dp else 12.dp))
                     }
                 }
-            }
-            if (e.quiz) Text("Mark the correct one.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), c.quiet, fontSize = 15.sp)
+            } }
+            Coming(Unit.takeIf { e.quiz }) { Text("Mark the correct one.", Modifier.padding(horizontal = 20.dp, vertical = 4.dp), c.quiet, fontSize = 15.sp) }
             Spacer(Modifier.height(8.dp))
             Toggle("Anonymous voting", "Nobody is asked for a name", e.anonymous) { e.anonymous = it }
             Toggle("Show who voted", "If off, people still give a name, but only you see it", e.show && !e.anonymous, !e.anonymous) { e.show = it }
@@ -356,13 +367,13 @@ fun PollScreen(e: PollEditor, close: () -> Unit, created: (Message) -> Unit) {
             Toggle("Shuffle options", "Everybody gets them in another order", e.shuffle) { e.shuffle = it }
             Toggle("Set correct answer", "It's shown after voting", e.quiz) { e.quiz = it }
             Toggle("Limit duration", "Voting ends by itself", e.limit) { e.limit = it }
-            if (e.limit) Row(
+            Coming(Unit.takeIf { e.limit }) { Row(
                 Modifier.fillMaxWidth().clickable { pickTime(context, e.until) { e.until = it } }.heightIn(min = 48.dp).padding(horizontal = 20.dp),
                 Arrangement.spacedBy(12.dp), Alignment.CenterVertically,
             ) {
                 Icon(Icons.calendar.value, null, Modifier.size(20.dp), c.link)
                 Text("Ends ${ends(context, e.until)}", color = c.link, fontSize = 16.sp)
-            }
+            } }
             Text("A poll can't be edited later. You can delete options.", Modifier.padding(20.dp), c.quiet, fontSize = 15.sp)
         }
     }

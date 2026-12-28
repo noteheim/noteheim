@@ -1,6 +1,7 @@
 <script lang="ts">
   import { tick, untrack } from "svelte";
   import { formatList, mergeRows, lines as split, pasted, retick, tidy, type Row } from "../lib/list";
+  import { move as glide } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
 
   /**
@@ -137,7 +138,10 @@
   let dragged = $state(-1);
   function drag(e: PointerEvent) {
     if (dragged < 0) return;
-    const all = [...lines.children].map((el) => el.getBoundingClientRect());
+    // Where they belong, also while they are still on the way there.
+    const start = lines.getBoundingClientRect().top - lines.offsetTop;
+    const all = ([...lines.children] as HTMLElement[]).map((el) => ({ top: start + el.offsetTop, height: el.offsetHeight }));
+    const from = dragged;
     // Further than half of the next one, otherwise two of different heights would change places all the time.
     let to = dragged;
     while (to + 1 < all.length && e.clientY > all[to + 1].top + all[to + 1].height / 2) to++;
@@ -145,7 +149,11 @@
     if (!move(dragged, to)) return;
     dragged = to;
     // A long list scrolls along.
-    void tick().then(() => lines.children[to]?.scrollIntoView({ block: "nearest" }));
+    void tick().then(() => {
+      lines.children[to]?.scrollIntoView({ block: "nearest" });
+      const step = to > from ? 1 : -1;
+      for (let i = from; i !== to; i += step) glide(lines.children[i], [{ transform: `translateY(${step * all[from].height}px)` }, { transform: "none" }]);
+    });
   }
   const drop = () => dragged >= 0 && ((dragged = -1), changed());
 

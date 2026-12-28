@@ -4,11 +4,13 @@
 </script>
 
 <script lang="ts">
+  import { fade } from "../lib/ui.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   /** `up`: always above the point, because something is under it that has to stay visible, or a phone's keyboard. */
   let { items, x, y, up = false, close }: { items: Item[]; x: number; y: number; up?: boolean; close: () => void } = $props();
 
+  let before: HTMLElement | null;
   /** Opens next to the pointer, moved as needed to stay on the screen. */
   function place(el: HTMLElement) {
     const { offsetWidth: width, offsetHeight: height } = el;
@@ -17,9 +19,14 @@
     el.style.left = `${left}px`;
     el.style.top = `${top}px`;
     el.style.transformOrigin = `${x - left}px ${y - top}px`; // it grows out of the pointer
-    const before = document.activeElement as HTMLElement | null;
+    before = document.activeElement as HTMLElement | null;
     el.querySelector("button")!.focus({ focusVisible: false } as FocusOptions);
-    return () => before?.isConnected && before.focus();
+  }
+  /** The focus goes back before it has faded, because by then it could be somewhere else. */
+  function away(el: HTMLElement) {
+    if (before?.isConnected) before.focus();
+    el.setAttribute("aria-hidden", "true");
+    return fade(el);
   }
 
   function onkeydown(e: KeyboardEvent) {
@@ -33,7 +40,7 @@
 </script>
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_static_element_interactions -->
-<div class="backdrop" onpointerdown={(e) => e.target === e.currentTarget && (e.preventDefault(), close())} oncontextmenu={(e) => (e.preventDefault(), close())}>
+<div class="backdrop" out:away|global onpointerdown={(e) => e.target === e.currentTarget && (e.preventDefault(), close())} oncontextmenu={(e) => (e.preventDefault(), close())}>
   <div class="menu" role="menu" tabindex="-1" {onkeydown} {@attach place}>
     {#each items as [icon, text, run, danger]}
       <button role="menuitem" class={{ danger }} onclick={() => (close(), run())}><Icon name={icon} size={20} />{text}</button>

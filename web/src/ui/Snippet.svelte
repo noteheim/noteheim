@@ -8,7 +8,7 @@
   import { addTable, link, mark, prefix, type Change } from "../lib/typing";
   import { store } from "../lib/store.svelte";
   import { dropDraft, editList, keepDraft, remove, send } from "../lib/outbox";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, leave, ui } from "../lib/ui.svelte";
   import Icon, { type IconName } from "./Icon.svelte";
 
   /** A snippet to read and to write. It's saved while it's open. Without an id it's a new one, which may start with a text. */
@@ -225,7 +225,7 @@
 <svelte:window onpagehide={flush} />
 <svelte:document onvisibilitychange={flush} />
 
-<dialog aria-label={title || "Snippet"} {@attach open} {onclose} onkeydown={onkeys} onpointerdown={(e) => e.target === dialog && dialog.close()}>
+<dialog aria-label={title || "Snippet"} {@attach open} out:leave|global {onclose} onkeydown={onkeys} onpointerdown={(e) => e.target === dialog && dialog.close()}>
   <header>
     <button class="icon-button" aria-label="Close" onclick={() => dialog.close()}><Icon name="close" /></button>
     <span></span>
@@ -234,19 +234,19 @@
     <button class={writing ? "secondary" : "primary"} title="{writing ? 'Read' : 'Edit'} (Ctrl+E)" onmousedown={(e) => e.preventDefault()} onclick={turn}><Icon name={writing ? "read" : "edit"} size={18} />{writing ? "Read" : "Edit"}</button>
   </header>
   {#if writing}
-    <div class="tools" role="toolbar" aria-label="Formatting">
+    <div class="tools" in:fade role="toolbar" aria-label="Formatting">
       <!-- The text keeps the focus, and a phone its keyboard. -->
       {#each TOOLS as [icon, label, run]}<button class="icon-button" aria-label={label} title={label} onmousedown={(e) => e.preventDefault()} onclick={run}>
         {#if icon === "B"}<b>B</b>{:else if icon === "I"}<i>I</i>{:else if label === "Heading"}<b>H</b>{:else}<Icon name={icon} size={21} />{/if}
       </button>{/each}
     </div>
-    <input class="title" bind:this={name} bind:value={title} oninput={changed} placeholder="Title" aria-label="Title" enterkeyhint="next" autocomplete="off"
+    <input class="title" in:fade bind:this={name} bind:value={title} oninput={changed} placeholder="Title" aria-label="Title" enterkeyhint="next" autocomplete="off"
       onkeydown={(e) => { if (!e.isComposing && (e.key === "Enter" || e.key === "ArrowDown") && !e.ctrlKey && !e.metaKey) (e.preventDefault(), focus(0)); }} />
   {/if}
   {#if editing && (writing || view)}<div class="write" hidden={!writing} {@attach field}></div>{:else if writing}<div class="write"></div>{/if}
   {#if !writing}
     <!-- svelte-ignore a11y_no_noninteractive_tabindex -->
-    <div class="page" bind:this={page} tabindex="0" role="document">
+    <div class="page" in:fade bind:this={page} tabindex="0" role="document">
       {#if title}<h1>{title}</h1>{/if}
       {#if text.trim()}{#await import("./Markdown.svelte")}<p class="wait">{text.slice(0, 3000)}</p>{:then { default: Markdown }}<Markdown {text} tick={check} start={last} />{/await}
       {:else}<p class="empty">Nothing here yet</p>{/if}
@@ -258,8 +258,7 @@
 <style>
   /* Not in percents of what is inside, or a scrollbar would move the text and not its title. */
   dialog { --side: max(24px, (min(100vw - 32px, 860px) - 680px) / 2); width: min(100% - 32px, 860px); max-width: none; height: calc(100dvh - 2 * min(5dvh, 44px)); max-height: none; padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); overflow: hidden; outline: none; }
-  dialog[open] { display: flex; flex-direction: column; }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
+  dialog { display: flex; flex-direction: column; }
   header { flex: none; display: flex; align-items: center; padding: 8px 12px 4px 6px; }
   header span { flex: 1; }
   header :is(.primary, .secondary) { display: flex; align-items: center; gap: 7px; min-height: 40px; margin-left: 8px; padding: 0 16px 0 13px; font-weight: 600; }
@@ -269,7 +268,7 @@
   .tools i { font-family: Georgia, "Times New Roman", serif; font-size: 20px; }
   .title { flex: none; width: 100%; height: 48px; padding: 6px var(--side) 0; border: 0; outline: 0; background: none; font-size: 26px; font-weight: 650; }
   .title::placeholder { color: var(--quiet); }
-  .write { flex: 1; min-height: 0; }
+  .write { flex: 1; min-height: 0; animation: appear 0.13s; }
   .write[hidden] { display: none; }
   .write { --mono: 14px/1.6 ui-monospace, "SF Mono", Menlo, Consolas, monospace; --step: 1.6em; }
   .write :global {

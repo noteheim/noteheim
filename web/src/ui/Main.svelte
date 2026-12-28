@@ -9,7 +9,7 @@
   import { remove } from "../lib/outbox";
   import { clock, fold, matcher, matches } from "../lib/text";
   import type { Message } from "../lib/types";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, grow, move, ui } from "../lib/ui.svelte";
   import Bubble from "./Bubble.svelte";
   import Composer from "./Composer.svelte";
   import Icon from "./Icon.svelte";
@@ -28,6 +28,8 @@
   let top: HTMLElement;
   let bottom: HTMLElement;
   let away = $state(false);
+  /** Something new has come from another device, further down. */
+  let unseen = $state(false);
   let searching = $state(false);
   let query = $state("");
   let results = $state.raw<Message[] | null>(null);
@@ -96,6 +98,7 @@
   let resting = 0;
   function onscroll() {
     away = scroller.scrollTop < -300;
+    if (!away && to === Infinity) unseen = false;
     clearTimeout(resting);
     // What somebody has scrolled past stays in the memory only until they are back for a moment.
     if (!away && to === Infinity && drawn.length > 3 * PART) resting = window.setTimeout(() => !searching && scroller && to === Infinity && void forgetOlder(), 1000);
@@ -110,19 +113,65 @@
     if (reading?.isConnected) scroller.scrollTop += reading.getBoundingClientRect().top - before!;
   }
 
+  const heights = () => [...scroller.querySelectorAll<HTMLElement>("article, h2")].map((el) => [el, el.getBoundingClientRect()] as const);
+  /** Call it before the notes change, and what it returns right after: they glide to their new places, and deleted ones fade where they were. */
+  function glide(own = false) {
+    const before = new Map(heights());
+    const room = scroller.getBoundingClientRect();
+    const seen = (r?: DOMRect) => !!r && r.bottom > room.top && r.top < room.bottom;
+    const jump = jumps;
+    // What comes in while somebody was far away has nothing to do with what was on the screen.
+    const near = !own || (scroller.scrollTop > -room.height && to === Infinity);
+    return () => {
+      if (!near || !scroller || (jump !== jumps && !own)) return;
+      for (const a of gliding) a?.cancel();
+      gliding = [];
+      let by = 0;
+      for (const [el, now] of heights()) {
+        const was = before.get(el);
+        // A new one comes together with the one above it.
+        if (was) by = was.top - now.top;
+        if (Math.abs(by) > 1 && Math.abs(by) < room.height && (seen(was) || seen(now))) gliding.push(move(el, [{ transform: `translateY(${by}px)` }, { transform: "none" }], 220));
+      }
+      if (own) return;
+      const here = new Set(store.visible.map((m) => `m-${m.id}`));
+      for (const [el, r] of before) if (!el.isConnected && !here.has(el.id) && seen(r)) vanish(el, r, room);
+    };
+  }
+  let gliding: (Animation | undefined)[] = [];
+  function vanish(el: HTMLElement, r: DOMRect, room: DOMRect) {
+    el.removeAttribute("id");
+    el.inert = true;
+    el.ariaHidden = "true";
+    el.style.cssText = `position: absolute; left: ${r.left - room.left}px; top: ${r.top - room.top}px; width: ${r.width}px; height: ${r.height}px; margin: 0; transform-origin: right`;
+    const fading = move(el, [{ opacity: 1 }, { opacity: 0, transform: "scale(0.96)" }], 150);
+    if (!fading) return;
+    scroller.after(el);
+    fading.onfinish = () => el.remove();
+  }
+
   // Your own new message always scrolls into view. One from another device doesn't move what you are reading.
   let lastSent = untrack(() => store.outbox.at(-1)?.n ?? 0);
+  let last: Message | undefined;
   $effect.pre(() => {
     const newest = store.visible.at(-1);
     const sent = store.outbox.findLast((o) => o.kind === "create")?.n ?? 0;
-    if (!scroller || !newest) return;
-    if (sent > lastSent) {
+    if (!scroller) return;
+    const own = sent > lastSent;
+    const settle = untrack(() => glide(own));
+    if (own) {
       lastSent = sent;
-      void tick().then(() => toBottom());
-      return;
+      void tick().then(() => toBottom()).then(settle);
+    } else {
+      if (last && newest && newest.id !== last.id && newest.created_at > last.created_at && scroller.scrollTop < -300) unseen = true;
+      void (scroller.scrollTop > -40 ? tick() : hold()).then(settle);
     }
-    if (scroller.scrollTop > -40) return;
-    void hold();
+    last = newest;
+  });
+  // The text field gets the size of the text that is edited.
+  $effect.pre(() => {
+    void ui.editing;
+    if (scroller) void tick().then(untrack(() => glide()));
   });
 
   let seen: IntersectionObserver | undefined;
@@ -237,7 +286,7 @@
     const el = document.getElementById(`m-${m.id}`);
     if (!el) return;
     // In the middle of what the list of matches leaves free. In a long note, the match itself is what counts.
-    const room = scroller.clientHeight - (panel?.offsetHeight ?? 0);
+    const room = scroller.clientHeight - (listing ? (panel?.offsetHeight ?? 0) : 0);
     const box = ((el.offsetHeight > room && el.querySelector("mark")) || el).getBoundingClientRect();
     scroller.scrollTop += box.top - (scroller.getBoundingClientRect().bottom - room) - Math.max(8, (room - box.height) / 2);
     flash(m.id);
@@ -362,20 +411,25 @@
 
   // Not when it comes back after a selection was cancelled.
   const focus = (el: HTMLInputElement) => void (query || el.focus());
+  const viewing = $derived(!!ui.viewing);
+  /** Another one for each time it is opened, but not for each picture. */
+  const viewer = $derived(viewing && {});
   const gallery = $derived(ui.viewing ? store.visible.flatMap((m) => (m.id && !store.pending(m.id) ? m.files.filter(isVisual) : [])) : []);
 </script>
 
 <svelte:window {onkeydown} />
 
 {#if !gtk || searching || ui.selected.size}
-<header data-tauri-drag-region="deep">
-  <div class="column">
-    {#if ui.selected.size}
+<header data-tauri-drag-region="deep" transition:grow>
+  {#if ui.selected.size}
+    <div class="column" in:fade>
       <button class="icon-button" aria-label="Cancel selection" onclick={() => (ui.selected = new Set())}><Icon name="close" /></button>
       <h1>{ui.selected.size} selected</h1>
       <button class="icon-button" aria-label="Copy text" onclick={copySelected}><Icon name="copy" /></button>
       <button class="icon-button" aria-label="Delete" onclick={deleteSelected}><Icon name="trash" /></button>
-    {:else if searching}
+    </div>
+  {:else if searching}
+    <div class="column" in:fade>
       <button class="icon-button" aria-label="Close search" onclick={closeSearch}><Icon name="back" /></button>
       <input
         class="field" type="search" enterkeyhint="search" placeholder="Search messages and files"
@@ -394,13 +448,15 @@
           onclick={(e) => { listing = false; try { e.currentTarget.showPicker(); } catch { /* the browser opens it by itself */ } }}
         />
       </label>
-    {:else}
+    </div>
+  {:else}
+    <div class="column" in:fade>
       <h1 class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Noteheim{#if status}<small role="status">{status}</small>{/if}</h1>
       {#if ui.update}<button class={["primary", "update", { busy: ui.updating }]} title="Noteheim {ui.update} is here" onclick={installUpdate} disabled={ui.updating}>{ui.updating ? "Updating…" : "Update"}</button>{/if}
       <button class="icon-button" aria-label="Search" onclick={openSearch}><Icon name="search" /></button>
       <button class="icon-button" aria-label="Settings" onclick={() => (ui.settings = true)}><Icon name="settings" /></button>
-    {/if}
-  </div>
+    </div>
+  {/if}
 </header>
 {/if}
 
@@ -410,7 +466,8 @@
       <!-- With the list of matches open, there is room to bring even the oldest note out from under it. -->
       <div bind:this={top} style:height={results && listing ? "45vh" : null}></div>
       {#if !store.visible.length}
-        <p class="empty">{store.online || store.me ? "Write something down, or drop a file here." + (store.local ? "" : " It shows up on all your devices.") : ""}</p>
+        {#if store.local || store.complete}<p class="empty">Write something down, or drop a file here.{store.local ? "" : " It shows up on all your devices."}</p>
+        {:else}<p class="empty late">Loading your notes…</p>{/if}
       {/if}
       {#each days as day (day.key)}
         <section>
@@ -421,8 +478,8 @@
       <div bind:this={bottom}></div>
     </div>
   </div>
-  {#if searching && (results ? listing : any && !query.trim())}
-    <div class="column results" bind:this={panel} onscroll={() => panel!.scrollHeight - panel!.scrollTop < panel!.clientHeight + 600 && rows < found.length && (rows += 100)}>
+  {#if searching && (results ? listing : any)}
+    <div class="column results" bind:this={panel} out:fade onscroll={() => panel!.scrollHeight - panel!.scrollTop < panel!.clientHeight + 600 && rows < found.length && (rows += 100)}>
       {#if any}<div class="kinds"><button aria-pressed={only} onclick={() => { only = !only; listing = true; if (!isTouch) input?.focus(); }}><Icon name="snippet" size={18} />Snippets</button></div>{/if}
       {#if found.length}
         <ul aria-label="Matches" bind:this={list}>
@@ -443,21 +500,22 @@
       {/if}
     </div>
   {/if}
-  <button class={["icon-button", "jump", { away: away || to !== Infinity }]} aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
+  <button class={["icon-button", "jump", { away: away || to !== Infinity, unseen }]} aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
 </div>
 
 <Composer signIn={signedOut} />
-{#if ui.menu}<Menu {...ui.menu} />{/if}
-{#if dialogs && ui.reminding}<dialogs.Remind message={ui.reminding} />{/if}
-{#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}
-{#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share of={ui.sharing} />{/await}{/if}
-{#if ui.locating}{#await import("./Locate.svelte") then { default: Locate }}<Locate />{/await}{/if}
-{#if dialogs && ui.poll}<dialogs.NewPoll />{/if}
+<!-- Each time with another key, or what is opened next would get a dialog that is still closing. -->
+{#key ui.menu}{#if ui.menu}<Menu {...ui.menu} />{/if}{/key}
+{#key ui.reminding && {}}{#if dialogs && ui.reminding}<dialogs.Remind message={ui.reminding} />{/if}{/key}
+{#key viewer}{#if ui.viewing}{#await import("./Viewer.svelte") then { default: Viewer }}<Viewer files={gallery} />{/await}{/if}{/key}
+{#key ui.sharing && {}}{#if ui.sharing}{#await import("./Share.svelte") then { default: Share }}<Share of={ui.sharing} />{/await}{/if}{/key}
+{#key ui.locating && {}}{#if ui.locating}{#await import("./Locate.svelte") then { default: Locate }}<Locate />{/await}{/if}{/key}
+{#key ui.poll && {}}{#if dialogs && ui.poll}<dialogs.NewPoll />{/if}{/key}
 {#key ui.list}{#if dialogs && ui.list}<dialogs.List {...ui.list} />{/if}{/key}
 {#key ui.snippet}{#if ui.snippet}{#await import("./Snippet.svelte") then { default: Snippet }}<Snippet {...ui.snippet} />{/await}{/if}{/key}
-{#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}
-{#if ui.full}{#await import("./Full.svelte") then { default: Full }}<Full />{/await}{/if}
-{#if ui.plans !== null}{#await import("./Plans.svelte") then { default: Plans }}<Plans />{/await}{/if}
+{#key ui.settings && {}}{#if ui.settings}{#await import("./Settings.svelte") then { default: Settings }}<Settings {signedOut} />{/await}{/if}{/key}
+{#key ui.full && {}}{#if ui.full}{#await import("./Full.svelte") then { default: Full }}<Full />{/await}{/if}{/key}
+{#key ui.plans !== null && {}}{#if ui.plans !== null}{#await import("./Plans.svelte") then { default: Plans }}<Plans />{/await}{/if}{/key}
 
 <style>
   .column { width: 100%; max-width: 760px; margin: 0 auto; }
@@ -507,4 +565,7 @@
   .empty { margin: 30vh auto 0; max-width: 30ch; text-align: center; color: var(--quiet); }
   .jump { position: absolute; right: 14px; bottom: 12px; background: var(--bar); box-shadow: 0 1px 4px rgb(0 0 0 / 0.25); visibility: hidden; opacity: 0; scale: 0.8; transition: 0.15s; transition-property: opacity, scale, visibility, background-color; }
   .away { visibility: visible; opacity: 1; scale: 1; }
+  .jump::after { content: ""; position: absolute; top: 1px; right: 1px; width: 12px; height: 12px; border-radius: 50%; background: var(--marigold); box-shadow: 0 0 0 2px var(--bar); scale: 0; transition: scale 0.18s; }
+  .unseen::after { scale: 1; }
+  input::-webkit-search-cancel-button { appearance: none; width: 20px; height: 20px; background: var(--quiet); mask: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='%23000' stroke-width='2.2' stroke-linecap='round'%3E%3Cpath d='M6 6l12 12M18 6 6 18'/%3E%3C/svg%3E") center/contain; cursor: pointer; }
 </style>

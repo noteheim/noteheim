@@ -139,6 +139,7 @@ fun PlansDialog(why: String, close: () -> Unit) {
                     if (failed.isEmpty()) Late(300) { Quiet("Loading…") } else Secondary("Try again", click = { load() })
                     return@Column
                 }
+                Column(arriving(), Arrangement.spacedBy(32.dp)) {
                 val reason = if (why == "links") all.links else if (why == "live") all.live else if (why == "lists") all.lists else ""
                 if (reason.isNotEmpty()) Text(reason, color = c.ink)
                 // The offers first, the plan they have is only there to compare.
@@ -154,6 +155,7 @@ fun PlansDialog(why: String, close: () -> Unit) {
                         color = c.quiet, fontSize = 15.sp,
                     )
                     Text(all.small, color = c.quiet, fontSize = 13.sp, lineHeight = 18.sp)
+                }
                 }
             }
         }
@@ -290,14 +292,14 @@ fun FullDialog(close: () -> Unit) {
     val s = space
     Dialog(close) {
         Column(
-            Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bar).verticalScroll(rememberScrollState()).padding(20.dp, 24.dp, 20.dp, 8.dp),
+            Modifier.widthIn(max = 440.dp).fillMaxWidth().clip(RoundedCornerShape(20.dp)).background(c.bar).verticalScroll(rememberScrollState()).smooth().padding(20.dp, 24.dp, 20.dp, 8.dp),
             Arrangement.spacedBy(14.dp),
         ) {
             Text(
                 if (a == null) "Your space is full" else "Your ${formatSpace(a.space)} is full", Modifier.semantics { heading() },
                 c.ink, fontSize = 24.sp, lineHeight = 28.sp, fontWeight = FontWeight.Bold, letterSpacing = (-0.5).sp,
             )
-            if (a != null && s != null) {
+            if (a != null && s != null) Column(arriving(), Arrangement.spacedBy(14.dp)) {
                 Text((if (files.size == 1) "${files[0].name} didn't fit. It's" else "${files.size} files didn't fit. They're") + " safe on this device until you decide.", color = c.ink)
                 if (a.grace != null) Quiet("${if (a.plan == "free") "Your plan has ended." else "Your files don't fit into your new plan."} You can read and download everything until ${DateFormat.getDateInstance(DateFormat.LONG).format(a.grace)}, then the oldest files are deleted.")
                 val shape = RoundedCornerShape(14.dp)

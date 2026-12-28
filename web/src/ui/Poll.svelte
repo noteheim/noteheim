@@ -4,7 +4,7 @@
   import type { OwnPoll } from "../lib/ownpoll";
   import { NAME, OPTION, OPTIONS, shuffled, tally } from "../lib/poll";
   import { VisitedPoll, type Poll } from "../lib/polls.svelte";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, leave, ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
   import Rich from "./Rich.svelte";
 
@@ -97,7 +97,7 @@
 <svelte:element this={owner ? "strong" : "h1"} class="question" id="{uid}-question"><Rich text={s.question} {search} /></svelte:element>
 {#if about}<p class="about">{about}</p>{/if}
 {#if voting}
-  <ul role={s.multiple ? "group" : "radiogroup"} aria-labelledby="{uid}-question">
+  <ul in:fade role={s.multiple ? "group" : "radiogroup"} aria-labelledby="{uid}-question">
     {#each options as { id, text } (id)}
       <li>
         <label class="choice">
@@ -118,7 +118,7 @@
     {/if}
   {/if}
 {:else}
-  <ul aria-labelledby="{uid}-question">
+  <ul in:fade aria-labelledby="{uid}-question">
     {#each options as { id, text } (id)}
       {const voters = $derived(counted.by.get(id)!)}
       {const part = $derived(counted.voters ? Math.round((voters.length / counted.voters) * 100) : 0)}
@@ -153,15 +153,15 @@
   {@render end?.()}
 </div>
 
-{#if asking}
-  <dialog aria-labelledby="{uid}-name" {@attach show} onclose={(e) => ((asking = false), e.currentTarget.returnValue === "yes" && send())} ontouchstart={stop} oncontextmenu={stop} onpointerdown={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
+{#key asking && {}}{#if asking}
+  <dialog aria-labelledby="{uid}-name" {@attach show} out:leave|global onclose={(e) => ((asking = false), e.currentTarget.returnValue === "yes" && send())} ontouchstart={stop} oncontextmenu={stop} onpointerdown={(e) => e.target === e.currentTarget && e.currentTarget.close()}>
     <form method="dialog">
       <label><span id="{uid}-name">Your name</span><input class="field" required pattern=".*\S.*" title="Your name" maxlength={NAME} autocomplete="name" bind:value={name} {@attach focus} /></label>
       <p>{s.names === "all" ? "Everybody who sees the results sees it next to your vote." : owner ? "Only you see it." : "Only the author of the poll sees it."}</p>
       <div class="buttons"><button class="secondary" type="button" onclick={(e) => e.currentTarget.closest("dialog")!.close()}>Cancel</button><button class="primary" value="yes">Vote</button></div>
     </form>
   </dialog>
-{/if}
+{/if}{/key}
 
 <style>
   .question { display: block; margin: 0; font-size: 16px; line-height: 1.35; font-weight: 650; }
@@ -202,7 +202,6 @@
   .last .primary { min-height: 40px; }
   .last > :global(.stamp) { align-self: flex-end; margin: 0 -3px -3px auto; }
   dialog { width: min(100% - 32px, 360px); padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); --quiet-on-note: var(--quiet); user-select: auto; }
-  dialog::backdrop { background: rgb(10 14 16 / 0.5); }
   dialog form { display: grid; gap: 10px; padding: 20px; }
   dialog label { display: grid; gap: 8px; font-weight: 600; }
   dialog p { font-size: 14px; color: var(--quiet); }

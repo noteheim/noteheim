@@ -122,14 +122,28 @@ class Search(private val ui: Ui, private val scope: CoroutineScope, private val 
     val covers get() = on && listing && (results != null || any && query.text.isBlank())
     private var jumping: Job? = null
 
+    fun open() {
+        clear()
+        on = true
+    }
+
     fun close() {
         on = false
-        only = false
         listing = false
-        query.edit { replace(0, length, "") }
-        results = null
         jumping?.cancel()
         ui.highlight = ""
+    }
+
+    /** Only after it has left the screen, so that it doesn't change on the way. */
+    suspend fun forget() {
+        delay(200)
+        clear()
+    }
+
+    private fun clear() {
+        only = false
+        query.edit { replace(0, length, "") }
+        results = null
     }
 
     /** Searches for as long as it's open. */
@@ -240,7 +254,7 @@ fun Matches(search: Search, complete: Boolean, pick: (Int) -> Unit) {
     }
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.TopCenter) {
         val shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
-        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().shadow(6.dp, shape).background(c.bar, shape)) {
+        Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().shadow(6.dp, shape).background(c.bar, shape).smooth()) {
             if (search.any) {
                 val color = if (only) OnMarigold else c.ink
                 Row(

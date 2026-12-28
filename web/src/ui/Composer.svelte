@@ -10,7 +10,7 @@
   import { store } from "../lib/store.svelte";
   import { wrote } from "../lib/speech.svelte";
   import { edit, send } from "../lib/outbox";
-  import { ui } from "../lib/ui.svelte";
+  import { fade, grow, move, shift, ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
   import Memo from "./Memo.svelte";
   import Popup from "./Popup.svelte";
@@ -56,11 +56,18 @@
 
   // Older browsers don't know field-sizing, and the text would scroll in a single line.
   const grows = CSS.supports("field-sizing", "content");
+  let tall = 0;
+  let growing: Animation | undefined;
   $effect(() => {
     void text;
-    if (grows) return;
-    input.style.height = "0";
-    input.style.height = `${input.scrollHeight}px`;
+    growing?.cancel();
+    if (!grows) {
+      input.style.height = "0";
+      input.style.height = `${input.scrollHeight}px`;
+    }
+    const now = input.offsetHeight;
+    if (tall && now !== tall) growing = move(input, { height: [`${tall}px`, `${now}px`] }, 150);
+    tall = now;
   });
 
   // Starting an edit sets the draft aside, and gives it back afterwards.
@@ -242,45 +249,47 @@
 <svelte:window {onpaste} onkeydown={typeAnywhere} />
 <svelte:document {ondragover} {ondrop} ondragleave={(e) => !e.relatedTarget && (dragging = false)} />
 
-{#if dragging}<div class="drop"><p>Drop to save</p></div>{/if}
+{#if dragging}<div class="drop" out:fade><p>Drop to save</p></div>{/if}
 
 <footer>
   <div class="column">
     {#if ui.editing}
-      <div class="editing">
+      <div class="editing" transition:grow>
         <Icon name="edit" size={20} />
         <span>Editing: {ui.editing.body.slice(0, 120)}</span>
         <button class="icon-button" aria-label="Cancel editing" onclick={() => (ui.editing = null)}><Icon name="close" size={20} /></button>
       </div>
     {/if}
     {#if staged.length || preparing}
-      <ul>
-        {#each staged as s (s.p.info.id)}
-          {const { p, url } = $derived(s)}
-          {const file = $derived(!compress && !!p.kind)}
-          <li title={file ? s.source.name : p.info.name}>
-            {#if url && !file}
-              <img src={url} alt="" style:background-image={blur(p.info.thumbhash) && `url(${blur(p.info.thumbhash)})`} />
-              {#if p.kind === "photo"}<button class="change" disabled={redone.includes(s)} aria-label="Edit {p.info.name}" title="Crop, rotate, draw or write on it" onclick={() => (changing = s)}><span><Icon name="edit" size={14} /></span></button>{/if}
-            {:else}<span class="name">{file ? s.source.name : p.info.name}</span><span class="size">{p.info.duration && !file ? formatDuration(p.info.duration) : formatSize(file ? s.source.size : p.info.size)}</span>{/if}
-            <button aria-label="Remove {p.info.name}" onclick={() => unstage(p.info.id)}><Icon name="close" size={14} /></button>
-          </li>
-        {/each}
-        {#if preparing}<li class="wait">Reading…</li>{/if}
-      </ul>
-      {#if photos.length}
-        <label class="compress"><input class="tick" type="checkbox" bind:checked={compress} />Compress images<span>{compress ? (before === after ? "" : `${after} instead of ${before}`) : `Sent as files, ${before}`}</span></label>
-      {/if}
+      <div class="staged" transition:grow>
+        <ul>
+          {#each staged as s (s.p.info.id)}
+            {const { p, url } = $derived(s)}
+            {const file = $derived(!compress && !!p.kind)}
+            <li title={file ? s.source.name : p.info.name} animate:shift out:fade>
+              {#if url && !file}
+                <img src={url} alt="" style:background-image={blur(p.info.thumbhash) && `url(${blur(p.info.thumbhash)})`} />
+                {#if p.kind === "photo"}<button class="change" disabled={redone.includes(s)} aria-label="Edit {p.info.name}" title="Crop, rotate, draw or write on it" onclick={() => (changing = s)}><span><Icon name="edit" size={14} /></span></button>{/if}
+              {:else}<span class="name">{file ? s.source.name : p.info.name}</span><span class="size">{p.info.duration && !file ? formatDuration(p.info.duration) : formatSize(file ? s.source.size : p.info.size)}</span>{/if}
+              <button aria-label="Remove {p.info.name}" onclick={() => unstage(p.info.id)}><Icon name="close" size={14} /></button>
+            </li>
+          {/each}
+          {#if preparing}<li class="wait">Reading…</li>{/if}
+        </ul>
+        {#if photos.length}
+          <label class="compress" transition:grow><input class="tick" type="checkbox" bind:checked={compress} />Compress images<span>{compress ? (before === after ? "" : `${after} instead of ${before}`) : `Sent as files, ${before}`}</span></label>
+        {/if}
+      </div>
     {/if}
     <div class={["row", { recording }]}>
       <button class={["icon-button", "add", { adding }]} aria-label="Add" aria-haspopup="menu" aria-expanded={!!adding} onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); adding = { x: r.left, y: r.top - 6 }; }}><Icon name="plus" /></button>
-      {#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ["snippet", "Snippet", () => ui.openSnippet({})], ["poll", "Poll", poll], ["pin", "Location", () => (ui.locating = true)]]} />{/if}
+      {#key adding}{#if adding}<Popup {...adding} up close={() => (adding = null)} items={[["file", "Files", () => chooser.click()], ["checklist", "Checklist", () => ui.openList({})], ["snippet", "Snippet", () => ui.openSnippet({})], ["poll", "Poll", poll], ["pin", "Location", () => (ui.locating = true)]]} />{/if}{/key}
       <input bind:this={chooser} type="file" multiple hidden onchange={() => (add([...chooser.files!]), (chooser.value = ""))} />
       <textarea bind:this={input} bind:value={text} rows="1" placeholder={staged.length ? "Add a caption" : "Write a note"} aria-label="Note" enterkeyhint={isTouch ? "enter" : "send"} {onkeydown} onbeforeinput={(e) => recording && e.preventDefault()}></textarea>
-      {#if isLong(text) && !ui.editing && !staged.length && !preparing}<button class="icon-button" aria-label="Open as a snippet" title="Open as a snippet, with more space and a title" onclick={expand}><Icon name="expand" size={20} /></button>{/if}
+      {#if isLong(text) && !ui.editing && !staged.length && !preparing}<button class="icon-button" in:fade aria-label="Open as a snippet" title="Open as a snippet, with more space and a title" onclick={expand}><Icon name="expand" size={20} /></button>{/if}
       {#if !isTouch}
         <button class="icon-button" aria-label="Emoji" aria-expanded={picker} onclick={() => (picker = !picker)}><Icon name="emoji" /></button>
-        {#if picker}<div class="picker" {@attach emoji}></div>{/if}
+        {#if picker}<div class="picker" out:fade {@attach emoji}></div>{/if}
       {/if}
       {#if recording || !(ready || preparing || text.trim() || ui.editing)}
         <Memo bind:recording keep={(p) => (staged = [...staged, { p, url: "", original: p.file, source: p.file, clear: false }])} />
@@ -315,7 +324,7 @@
   textarea::placeholder { color: var(--quiet); }
   .add :global(svg) { transition: rotate 0.15s; }
   .adding :global(svg) { rotate: 45deg; }
-  .send { flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--marigold); color: var(--on-marigold); transition: background-color 0.12s, scale 0.12s; }
+  .send { animation: pop 0.15s ease-out; flex: none; width: 44px; height: 44px; display: grid; place-items: center; border-radius: 50%; background: var(--marigold); color: var(--on-marigold); transition: background-color 0.12s, scale 0.12s; }
   .send:active:enabled { scale: 0.9; }
   .send:disabled { background: none; color: var(--quiet); cursor: default; }
   .editing { display: flex; align-items: center; gap: 10px; padding: 4px 6px 0 17px; color: var(--link); font-size: 15px; }

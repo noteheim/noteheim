@@ -7,7 +7,15 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts.OpenMultipleDocuments
 import androidx.activity.result.contract.ActivityResultContracts.PickMultipleVisualMedia
 import androidx.activity.result.contract.ActivityResultContracts.TakePicture
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.ContentTransform
+import androidx.compose.animation.animateContentSize
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -48,6 +56,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -65,6 +74,8 @@ import androidx.compose.ui.input.key.onPreviewKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
@@ -86,6 +97,7 @@ import com.noteheim.app.blur
 import com.noteheim.app.formatDuration
 import com.noteheim.app.formatSize
 import com.noteheim.app.isLong
+import kotlinx.coroutines.flow.first
 import java.io.File
 
 @Composable
@@ -100,27 +112,34 @@ fun Composer(ui: Ui, sent: () -> Unit) {
 
     val memo = rememberMemo(sent) { ui.staged += Staged(it) }
 
-    LaunchedEffect(ui.editing) { if (ui.editing != null) focus.requestFocus() }
+    val window = LocalWindowInfo.current
+    val keyboard = LocalSoftwareKeyboardController.current
+    LaunchedEffect(ui.editing) {
+        if (ui.editing == null) return@LaunchedEffect
+        focus.requestFocus()
+        // The menu keeps the keyboard away until it has faded out.
+        snapshotFlow { window.isWindowFocused }.first { it }
+        keyboard?.show()
+    }
 
     Column(Modifier.widthIn(max = 760.dp).fillMaxWidth()) {
-        ui.editing?.let { m ->
+        Coming(ui.editing) { m ->
             Row(Modifier.padding(start = 16.dp), Arrangement.spacedBy(10.dp), Alignment.CenterVertically) {
                 Icon(Icons.edit.value, null, Modifier.size(20.dp), c.link)
                 Text("Editing: ${m.body}", Modifier.weight(1f), c.link, fontSize = 15.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 IconButton({ ui.edit(null) }) { Icon(Icons.close.value, "Cancel editing", Modifier.size(20.dp), c.link) }
             }
         }
-        if (ui.staged.isNotEmpty() || ui.preparing > 0) {
+        Coming(if (ui.staged.isEmpty() && ui.preparing == 0) null else ui.staged.toList() to ui.preparing) { (staged, preparing) -> Column {
             LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
-                items(ui.staged, { it.file.id }) { Waiting(it, ui.compress, it !in ui.redone, { ui.photo = PhotoEditor(it) }) { ui.unstage(it) } }
-                if (ui.preparing > 0) item { Tile { Text("Reading…", Modifier.align(Alignment.Center), c.quiet, fontSize = 12.sp) } }
+                items(staged, { it.file.id }) { Box(Modifier.animateItem()) { Waiting(it, ui.compress, it in ui.staged && it !in ui.redone, { ui.photo = PhotoEditor(it) }) { ui.unstage(it) } } }
+                if (preparing > 0) item("reading") { Tile(Modifier.animateItem()) { Text("Reading…", Modifier.align(Alignment.Center), c.quiet, fontSize = 12.sp) } }
             }
-            val photos = ui.staged.filter { it.source != null }
-            if (photos.isNotEmpty()) {
+            Coming(staged.filter { it.source != null }.ifEmpty { null }) { photos ->
                 val before = formatSize(photos.sumOf { it.source!!.size })
                 val after = formatSize(photos.sumOf { it.file.size })
                 Row(
-                    Modifier.toggleable(ui.compress, role = Role.Checkbox) { ui.compress = it }.heightIn(min = 44.dp).padding(horizontal = 14.dp),
+                    Modifier.toggleable(ui.compress, ui.staged.isNotEmpty(), Role.Checkbox) { ui.compress = it }.heightIn(min = 44.dp).padding(horizontal = 14.dp),
                     Arrangement.spacedBy(10.dp),
                     Alignment.CenterVertically,
                 ) {
@@ -129,7 +148,7 @@ fun Composer(ui: Ui, sent: () -> Unit) {
                     Text(if (!ui.compress) "Sent as files, $before" else if (before == after) "" else "$after instead of $before", color = c.quiet, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
-        }
+        } }
         Row(Modifier.padding(horizontal = 4.dp, vertical = 4.dp), verticalAlignment = Alignment.Bottom) {
             Box(Modifier.weight(1f), Alignment.BottomStart) {
                 val recording = memo.recording
@@ -138,7 +157,7 @@ fun Composer(ui: Ui, sent: () -> Unit) {
                     Add(ui, ::add, sent)
                     BasicTextField(
                         ui.text,
-                        Modifier.weight(1f).heightIn(min = 48.dp, max = 240.dp).padding(horizontal = 4.dp, vertical = 13.dp)
+                        Modifier.weight(1f).animateContentSize(tween(120)).heightIn(min = 48.dp, max = 240.dp).padding(horizontal = 4.dp, vertical = 13.dp)
                             .focusRequester(focus)
                             .semantics { contentDescription = "Note" }
                             .onPreviewKeyEvent {
@@ -161,13 +180,17 @@ fun Composer(ui: Ui, sent: () -> Unit) {
                     if (ui.editing == null && ui.staged.isEmpty() && ui.preparing == 0 && isLong(ui.text.text))
                         IconButton(ui::expand) { Icon(Icons.expand.value, "Open as a snippet", Modifier.size(20.dp), c.quiet) }
                 }
-                if (recording != null) MemoBar(memo, recording, Modifier.matchParentSize())
+                if (recording != null) MemoBar(memo, recording, Modifier.matchParentSize().then(arriving()))
             }
-            if (memo.recording != null || ui.empty) MemoButton(memo) else IconButton(
-                ::submit,
-                enabled = ui.ready,
-                colors = IconButtonDefaults.iconButtonColors(Marigold, OnMarigold, Color.Transparent, c.quiet),
-            ) { Icon((if (ui.editing != null) Icons.check else Icons.send).value, if (ui.editing != null) "Save changes" else "Save") }
+            AnimatedContent(memo.recording != null || ui.empty, transitionSpec = {
+                ContentTransform(fadeIn(tween(120)) + scaleIn(tween(150), .6f), fadeOut(tween(90)) + scaleOut(tween(120), .6f), sizeTransform = null)
+            }, label = "button") { mic ->
+                if (mic) MemoButton(memo) else IconButton(
+                    ::submit,
+                    enabled = ui.ready,
+                    colors = IconButtonDefaults.iconButtonColors(Marigold, OnMarigold, Color.Transparent, c.quiet),
+                ) { Icon((if (ui.editing != null) Icons.check else Icons.send).value, if (ui.editing != null) "Save changes" else "Save") }
+            }
         }
     }
 }
@@ -229,8 +252,8 @@ fun Item(icon: Lazy<androidx.compose.ui.graphics.vector.ImageVector>, label: Str
 }
 
 @Composable
-private fun Tile(content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) =
-    Box(Modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).background(LocalPalette.current.field), content = content)
+private fun Tile(modifier: Modifier = Modifier, content: @Composable androidx.compose.foundation.layout.BoxScope.() -> Unit) =
+    Box(modifier.size(84.dp).clip(RoundedCornerShape(10.dp)).background(LocalPalette.current.field), content = content)
 
 @Composable
 private fun Waiting(s: Staged, compress: Boolean, ready: Boolean, change: () -> Unit, remove: () -> Unit) = Tile {
@@ -238,7 +261,8 @@ private fun Waiting(s: Staged, compress: Boolean, ready: Boolean, change: () -> 
     val f = if (compress) s.file else s.source ?: s.file
     if (f.isVisual) {
         blur(f.thumbhash)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
-        AsyncImage(Repo.thumbnail(f.id).takeIf { it.exists() } ?: Repo.original(f.id), f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+        // Remembered, because the files are gone when it was sent and is on its way out.
+        AsyncImage(remember(f.id) { Repo.thumbnail(f.id).takeIf { it.exists() } ?: Repo.original(f.id) }, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (s.photo) Box(Modifier.fillMaxSize().clickable(ready, onClickLabel = "Crop, rotate, draw or write on it", role = Role.Button, onClick = change)) {
             Icon(Icons.edit.value, "Edit ${f.name}", Modifier.align(Alignment.BottomStart).padding(5.dp).size(22.dp).background(Scrim, CircleShape).padding(4.dp), Color.White)
         }

@@ -2,7 +2,7 @@ package com.noteheim.app.ui
 
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -47,7 +47,6 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -60,7 +59,6 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
@@ -117,11 +115,12 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
     val uri = LocalUriHandler.current
-    val me = Repo.me.value ?: return
+    // Remembered, because after signing out this is still on the screen for a moment.
+    val me = remember { Repo.me.value } ?: return
     val server = Repo.api.session.url
     var page by remember { mutableStateOf(if (ui.speech) Page.Speech else Page.Menu) }
-    /** From which side the page comes. The first one comes with the whole screen. */
-    var side by remember { mutableIntStateOf(0) }
+    /** From which side the page comes. */
+    var side by remember { mutableIntStateOf(1) }
     var devices by remember { mutableStateOf<List<Device>?>(null) }
     var people by remember { mutableStateOf<List<Me>?>(null) }
     var links by remember { mutableStateOf<List<Pair<Link, String>>?>(null) }
@@ -254,7 +253,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
         // Sent from the keyboard, the message could be further down than what is on the screen.
         val view = remember { BringIntoViewRequester() }
         LaunchedEffect(failed) { view.bringIntoView() }
-        Text(failed, Modifier.bringIntoViewRequester(view).semantics { liveRegion = LiveRegionMode.Polite }, c.danger, fontSize = 15.sp)
+        Text(failed, arriving().bringIntoViewRequester(view).semantics { liveRegion = LiveRegionMode.Polite }, c.danger, fontSize = 15.sp)
     }
 
     @Composable
@@ -273,14 +272,8 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
             Text(page.title, Modifier.padding(start = 6.dp).semantics { heading() }, c.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
         }
         // Every page starts at its top.
-        key(page) {
-            val here = remember { Animatable(if (side == 0) 1f else 0f) }
-            LaunchedEffect(Unit) { here.animateTo(1f, tween(180)) }
-            val slide = Modifier.graphicsLayer {
-                alpha = here.value
-                translationX = (1 - here.value) * side * 24.dp.toPx()
-            }
-            Column(slide.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
+        AnimatedContent(page, transitionSpec = { turn(side) }, contentAlignment = Alignment.TopCenter, label = "page") { page ->
+            Column(Modifier.widthIn(max = 520.dp).fillMaxWidth().verticalScroll(rememberScrollState())) {
                 when (page) {
                     Page.Menu -> if (Repo.local) {
                         Section("Your notes are only on this phone") {
@@ -316,7 +309,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                     Page.Devices -> {
                         Section("Add another device") {
                             val code = qr
-                            if (code != null) {
+                            if (code != null) Column(arriving(), Arrangement.spacedBy(10.dp)) {
                                 Qr(code)
                                 Quiet("Scan it with the other device's camera. The code works once, for 5 minutes.")
                             } else {
@@ -332,8 +325,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         HorizontalDivider(color = c.staff)
                         Section("Signed in") {
                             val all = devices
-                            if (all == null) Waiting()
-                            for (d in all.orEmpty()) {
+                            if (all == null) Waiting() else Rows(all, { it.id }) { d ->
                                 val device = d.device.ifEmpty { "Unknown device" }
                                 Entry(device, if (d.current) "This device" else "Last used ${seen(d.last_seen)}", "Sign out".takeUnless { d.current }, busy) {
                                     ask = Question("Sign out $device?", "Sign out") {
@@ -351,8 +343,8 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Quiet("Anyone with one of these links can open its file, location, checklist, snippet or poll without signing in. To make one, hold a note and choose \"Public link\".")
                         Problem()
                         val all = links
-                        if (all == null) Waiting() else if (all.isEmpty()) Text("There are no public links.", color = c.ink)
-                        for ((link, name) in all.orEmpty()) {
+                        if (all?.isEmpty() == true) Text("There are no public links.", arriving(), c.ink)
+                        if (all == null) Waiting() else Rows(all, { it.first.token }) { (link, name) ->
                             val what = if (link.write) if (link.target == Target.poll) "Can vote. " else "Can change it. " else if (link.target == Target.poll || link.target == Target.note) "Read-only. " else ""
                             Entry(if (link.target == Target.file) name else name.replaceFirstChar(Char::uppercase), "${what}Created ${seen(link.created_at)}", "Revoke", busy) {
                                 ask = Question("Revoke the link to ${name.removeSuffix("?")}? It stops working for everyone who has it.", "Revoke") {
@@ -370,7 +362,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         val part = Speech.part
                         Section {
                             Quiet("Turns your voice memos into text on this phone, right after you record them. The recordings aren't sent anywhere.")
-                            for (l in chosen) Entry(l.name, null, "Remove", busy || part != null) { Speech.remove(l.code) }
+                            Rows(chosen, { it.code }) { l -> Entry(l.name, null, "Remove", busy || part != null) { Speech.remove(l.code) } }
                         }
                         HorizontalDivider(color = c.staff)
                         Section(if (part != null) "Downloading… ${(part * 100).toInt()}%" else if (chosen.isEmpty()) "Language that you speak" else "Another language that you speak") {
@@ -410,8 +402,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Quiet("Everyone has their own private notes.")
                         Problem()
                         val all = people
-                        if (all == null) Waiting()
-                        for (p in all.orEmpty()) {
+                        if (all == null) Waiting() else Rows(all, { it.id }) { p ->
                             Entry(p.name, "Admin".takeIf { p.is_admin }, "Remove".takeUnless { p.id == me.id }, busy) {
                                 ask = Question("Remove ${p.name} and delete all their notes and files?", "Remove") {
                                     run {
@@ -421,7 +412,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                                 }
                             }
                         }
-                        if (all != null) Primary("Add person") { go(Page.Person) }
+                        if (all != null) Box(arriving()) { Primary("Add person") { go(Page.Person) } }
                     }
 
                     Page.Person -> Section {
@@ -438,7 +429,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         if (a == null) Section {
                             Problem()
                             Waiting()
-                        } else {
+                        } else Column(arriving()) {
                             val plan = plans?.find(a.plan)
                             val more = plans?.after(a.plan)
                             Section(if (plan == null) a.plan else if (a.plan == "free") plan.name else "${plan.name}, ${plan.price}") {
@@ -566,7 +557,7 @@ fun Ask(q: Question, close: () -> Unit) = AlertDialog(
 
 @Composable
 private fun Section(title: String? = null, content: @Composable ColumnScope.() -> Unit) =
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
+    Column(Modifier.fillMaxWidth().smooth().padding(horizontal = 20.dp, vertical = 12.dp), Arrangement.spacedBy(10.dp)) {
         if (title != null) Text(title, color = LocalPalette.current.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
         content()
     }
