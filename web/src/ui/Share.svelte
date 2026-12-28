@@ -74,7 +74,7 @@
         {const link = $derived(links![kind])}
         <section aria-labelledby="share-{kind}">
           <h2 id="share-{kind}">{title}</h2>
-          <p>{text}</p>
+          <p>{kind === "write" && link && store.me?.plan === "free" ? "Without Plus it only shows the checklist." : text}</p>
           {#if link}
             <input class="field" readonly aria-label={title} value={shareLink(f, link)} onfocus={(e) => e.currentTarget.select()} />
             <div class="buttons">

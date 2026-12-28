@@ -163,6 +163,7 @@ async function overSocket(signal: AbortSignal, got: (batch: Batch) => void) {
         try {
           const m = JSON.parse(data);
           if (m.messages) got(m);
+          else if (m.lists) (store.lists = m.lists, void listed());
           if (m.watch || m.live) heard(m);
           if (m.more) ws.send("more");
           if (m.limit) warn(m.limit.kind, m.limit.left, m.limit.until);

@@ -68,8 +68,11 @@ export function openPosition(notes: Notes, data: string, before?: Place | null):
 export function followShare(token: string, got: (m: { live?: string; list?: Shared }) => void, over: () => void) {
   let connection: WebSocket | EventSource;
   let [timer, again, closed] = [0, 0, false];
+  let still = "watch";
   const heard = ({ data }: MessageEvent) => {
+    if (data === "pong") return;
     const m = JSON.parse(data);
+    if (m.list) still = "ping"; // nobody has to send anything for a checklist
     if (m.live || m.list) got(m);
     if (m.over) (stop(), over());
   };
@@ -85,7 +88,7 @@ export function followShare(token: string, got: (m: { live?: string; list?: Shar
     const path = `/api/shares/${token}/live`;
     if (location.origin === CLOUD) {
       const ws = (connection = new WebSocket(location.origin.replace(/^http/, "ws") + path));
-      timer = window.setInterval(() => ws.readyState === ws.OPEN && ws.send("watch"), 30_000);
+      timer = window.setInterval(() => ws.readyState === ws.OPEN && ws.send(still), 30_000);
       ws.onclose = lost;
     } else {
       const events = (connection = new EventSource(path));

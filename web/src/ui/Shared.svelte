@@ -71,7 +71,7 @@
       // Without an answer from our server it is a TypeError or a timeout. Anything else means the key doesn't fit.
       const unreachable = e instanceof TypeError || e instanceof DOMException || (e instanceof ApiError && e.status !== 404);
       retry = unreachable;
-      error = unreachable ? "The server can't be reached." : e instanceof ApiError ? gone : "This link is not complete. Copy all of it, or ask for it again.";
+      error = e instanceof ApiError && e.status === 429 ? e.message : unreachable ? "The server can't be reached." : e instanceof ApiError ? gone : "This link is not complete. Copy all of it, or ask for it again.";
       return;
     }
     if (guest) {
