@@ -5,22 +5,28 @@
 ### Added
 - snippets - longer texts in Markdown with a title. Press the plus and choose "Snippet", or the button that shows up next to a longer note in the text field. They have headings, lists, tasks you can tick, tables, quotes and code, open on a page of their own and save by themselves. While you write, the text already looks formatted, and the marks of Markdown show only where the cursor is. When more devices change one at the same time, or offline, it's merged line by line
 - "Turn into a snippet" in the menu of a longer note, and a "Snippets" button in the search that lists all of them
-- public links to snippets, only to read. Whoever has the link always sees the current text, and can copy it or save it as a file. In Noteheim Cloud they're free. Your own server has to be updated first
+- public links to snippets, only to read. Whoever has the link always sees the current text, and can copy it or save it as a file. In Noteheim Cloud they're free
 - checklists - press the plus, choose "Checklist" and write. Enter makes another item, a pasted list becomes items, and you can drag them. Tick them right in the chat. When more people or devices change one at the same time, or offline, it's merged item by item
-- public links to checklists, one to look and one that lets anyone tick, add, edit and delete items without an account. Each can be revoked by itself. In Noteheim Cloud the read-only one is free. Your own server has to be updated first
-- polls - press the plus and choose "Poll". Anyone with the voting link can vote without an account, and a second link only shows the results, live. Names can be shown to everyone, only to you, or not asked at all. You can allow more answers, options added by voters and changing a vote, shuffle the options, set a correct answer and a time when the poll ends. You can delete options later, but not edit them. Free in Noteheim Cloud, and your own server has to be updated first
+- public links to checklists, one to look and one that lets anyone tick, add, edit and delete items without an account. Each can be revoked by itself. In Noteheim Cloud the read-only one is free
+- polls - press the plus and choose "Poll". Anyone with the voting link can vote without an account, and a second link only shows the results, live. Names can be shown to everyone, only to you, or not asked at all. You can allow more answers, options added by voters and changing a vote, shuffle the options, set a correct answer and a time when the poll ends. You can delete options later, but not edit them. Free in Noteheim Cloud
 - voice memos - hold the microphone next to the text field and let go to save. Slide left to throw it away, slide up to record without holding, or just tap it. An interrupted recording waits in the text field. They are recorded in Opus, about 14 MB for an hour, and an iPhone needs iOS 18.4 to play all of them
 - voice memos are about as loud from every microphone, also a quiet one, and never distorted. Rumble is filtered out, and background noise too where the browser or the phone can do it
 - a player for all audio files, with a waveform you can seek in and a speed of 1.5× or 2×. Files from older versions get their waveform when you play them for the first time
 - transcripts of memos, made on your device. Turn them on in Settings and choose languages, about 40 MB is downloaded for the first one. "Transcribe" in the menu does it with any audio file
 - locations - send where you are, or share it live for 15 minutes, 1 hour or 8 hours (up to 1 hour in the free plan of Noteheim Cloud). A live location is encrypted, and leaves your device only while somebody looks at it
 - the pin can be put anywhere before you send it: drag the map, tap it or use the arrow keys, and zoom in or out. A live location always shares where you really are
-- public links to locations, also live ones. Your own server has to be updated first
+- public links to locations, also live ones
 - maps come from OpenFreeMap and have the colors of Noteheim, also dark ones. To load them only after a tap, turn off "Show maps right away" in Settings
 - a photo can be changed before you send it. Press it in the text field to crop, turn or straighten it, paint on it or write on it. You can open it again and go on, until the note is saved
 - "Compress images" under the photos you are adding. It's on, so a photo is at most 2560 pixels wide or high and usually several times smaller, and what the camera wrote into it is gone, also where it was taken. Turn it off to send the originals, they show up as files. The next note has it on again
 
 ### Changed
+- update the server and all apps together, 0.3 doesn't understand 0.2. A server of your own doesn't start with the data of 0.2 until you convert it, the steps are at the top of [scripts/convert.sql](scripts/convert.sql). Notes, files, votes and signed-in devices stay. Notes on devices without an account are converted by the app itself
+- public links made in older versions don't work anymore, create new ones
+- your own server needs WebSockets now. Caddy, Tailscale and Cloudflare Tunnel do that by themselves, for nginx there is an example in the README
+- the web app downloads about a quarter less when it opens, and the page of a public link about half
+- up to 200 notes are saved with one request, and a small photo needs one instead of two. So notes written offline, or before you had an account, get to the server faster
+- your own server wakes up only the devices that a change is for
 - a plus replaces the paper clip next to the text field, with files and location under it
 - GIFs are sent as videos without sound, which are usually several times smaller. Transparent ones stay GIFs, and so do all of them where the app or browser can't make a video. To send the original, turn off "Compress images"
 - videos without sound play by themselves in the chat, up to 20 MB and only while you see them. The system's setting for less motion turns it off. Videos you have already saved keep the play button
@@ -35,7 +41,7 @@
 - 100,000 notes in one account work well, on the server and in the apps. Going to an old note or a search result takes a second or two instead of half a minute, searching on Android is several times faster, and a new device gets the whole history sooner
 - when you set up sync on a device with a lot of notes, they move much faster, and what you write meanwhile is saved first
 - "Loading…" shows only when it takes a while, and a spinner is on the button while you sign in or change the password
-- a reminder set on another device gets to a closed Android app right away with a push, instead of within 15 minutes. The push goes through Google, which can't read it, and the server still doesn't know the time. Your own server has to be updated first. Phones without Google Play services keep checking, with Noteheim Cloud every 4 hours if you had no reminder in the last 30 days
+- a reminder set on another device gets to a closed Android app right away with a push, instead of within 15 minutes. The push goes through Google, which can't read it, and the server still doesn't know the time. Phones without Google Play services keep checking, with Noteheim Cloud every 4 hours if you had no reminder in the last 30 days
 - reminders on Android show the Noteheim name, icon and colour instead of a bell
 - the apps send fewer requests to Noteheim Cloud, and keep the connection when you come back to the window
 
