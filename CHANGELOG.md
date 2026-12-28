@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [0.3.0] - 2026-12-28
 
 ### Added
 - snippets - longer texts in Markdown with a title. Press the plus and choose "Snippet", or the button that shows up next to a longer note in the text field. They have headings, lists, tasks you can tick, tables, quotes and code, open on a page of their own and save by themselves. While you write, the text already looks formatted, and the marks of Markdown show only where the cursor is. When more devices change one at the same time, or offline, it's merged line by line

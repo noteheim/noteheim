@@ -2431,7 +2431,7 @@ dependencies = [
 
 [[package]]
 name = "noteheim-desktop"
-version = "0.2.0"
+version = "0.3.0"
 dependencies = [
  "aes-gcm",
  "base64 0.22.1",
