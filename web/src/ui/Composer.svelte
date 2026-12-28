@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, tick } from "svelte";
-  import { blur, formatDuration, formatSize, isVideo, prepare, type Prepared } from "../lib/media";
+  import type { Edits } from "../lib/edit";
+  import { blur, formatDuration, formatSize, isVideo, plain, prepare, transparent, type Prepared } from "../lib/media";
   import { isTouch, nativeClipboardImage, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
   import { parsePlace } from "../lib/geo";
   import { parseList } from "../lib/list";
@@ -15,8 +16,15 @@
   import Popup, { type Item } from "./Popup.svelte";
 
   let text = $state(localStorage.getItem("draft") ?? "");
-  let staged = $state.raw<{ p: Prepared; url: string }[]>([]);
+  /** `original` is what was added, `clear` if it's transparent, and `source` is the same with the changes from the editor. */
+  interface Staged { p: Prepared; url: string; original: File; source: File; edits?: Edits; clear: boolean }
+  let staged = $state.raw<Staged[]>([]);
+  /** Not remembered, so that nobody sends large files forever because of one. */
+  let compress = $state(true);
+  let changing = $state.raw<Staged | null>(null);
   let preparing = $state(0);
+  /** Photos whose changes are being made. Opened now, they would still be without them. */
+  let redone = $state.raw<Staged[]>([]);
   let dragging = $state(false);
   let picker = $state(false);
   let recording = $state(false);
@@ -25,6 +33,11 @@
   let input: HTMLTextAreaElement;
   let chooser: HTMLInputElement;
   let draft = "";
+
+  const photos = $derived(staged.filter((s) => s.p.kind));
+  const total = (sizes: number[]) => formatSize(sizes.reduce((a, b) => a + b, 0));
+  const before = $derived(total(photos.map((s) => s.source.size)));
+  const after = $derived(total(photos.map((s) => s.p.file.size)));
 
   const ready = $derived(!preparing && (!!text.trim() || staged.length > 0));
 
@@ -63,13 +76,32 @@
     try {
       // One after another: decoding many photos at once can exhaust a phone's memory.
       for (const f of files) {
-        const p = await prepare(f);
-        staged = [...staged, { p, url: p.info.width && !(isVideo(p.info) && !p.thumb) ? URL.createObjectURL(p.thumb ?? f) : "" }];
+        staged = [...staged, await stage(f, f)];
       }
     } finally {
       preparing--;
     }
     if (!isTouch) input.focus();
+  }
+
+  async function stage(original: File, source: File, edits?: Edits, clear?: boolean): Promise<Staged> {
+    const p = await prepare(source);
+    return { p, url: p.info.width && !(isVideo(p.info) && !p.thumb) ? URL.createObjectURL(p.thumb ?? p.file) : "", original, source, edits, clear: clear ?? transparent(p.info.thumbhash) };
+  }
+
+  async function changed(old: Staged, result: { file: File; edits: Edits } | null) {
+    changing = null;
+    if (!result && !old.edits) return;
+    preparing++;
+    redone = [...redone, old];
+    try {
+      const now = await stage(old.original, result?.file ?? old.original, result?.edits, old.clear);
+      staged = staged.map((s) => (s === old ? now : s));
+      URL.revokeObjectURL(old.url);
+    } finally {
+      preparing--;
+      redone = redone.filter((s) => s !== old);
+    }
   }
 
   function unstage(id: string) {
@@ -90,11 +122,12 @@
     if (!ready) return;
     // Ten to an album, like a contact sheet. The text belongs to the first.
     const groups = [];
-    for (let i = 0; i < staged.length; i += 10) groups.push(staged.slice(i, i + 10).map((s) => s.p));
+    for (let i = 0; i < staged.length; i += 10) groups.push(staged.slice(i, i + 10).map((s) => (compress || !s.p.kind ? s.p : plain(s.source))));
     if (groups.length) groups.forEach((g, i) => wrote(send(i ? "" : body, g), g));
     else send(body);
     staged.forEach((s) => URL.revokeObjectURL(s.url));
     staged = [];
+    compress = true;
     text = "";
     picker = false;
     input.focus();
@@ -210,14 +243,22 @@
     {/if}
     {#if staged.length || preparing}
       <ul>
-        {#each staged as { p, url } (p.info.id)}
-          <li title={p.info.name}>
-            {#if url}<img src={url} alt="" style:background-image="url({blur(p.info.thumbhash)})" />{:else}<span class="name">{p.info.name}</span><span class="size">{p.info.duration ? formatDuration(p.info.duration) : formatSize(p.info.size)}</span>{/if}
+        {#each staged as s (s.p.info.id)}
+          {const { p, url } = $derived(s)}
+          {const file = $derived(!compress && !!p.kind)}
+          <li title={file ? s.source.name : p.info.name}>
+            {#if url && !file}
+              <img src={url} alt="" style:background-image={blur(p.info.thumbhash) && `url(${blur(p.info.thumbhash)})`} />
+              {#if p.kind === "photo"}<button class="change" disabled={redone.includes(s)} aria-label="Edit {p.info.name}" title="Crop, rotate, draw or write on it" onclick={() => (changing = s)}><span><Icon name="edit" size={14} /></span></button>{/if}
+            {:else}<span class="name">{file ? s.source.name : p.info.name}</span><span class="size">{p.info.duration && !file ? formatDuration(p.info.duration) : formatSize(file ? s.source.size : p.info.size)}</span>{/if}
             <button aria-label="Remove {p.info.name}" onclick={() => unstage(p.info.id)}><Icon name="close" size={14} /></button>
           </li>
         {/each}
         {#if preparing}<li class="wait">Reading…</li>{/if}
       </ul>
+      {#if photos.length}
+        <label class="compress"><input class="tick" type="checkbox" bind:checked={compress} />Compress images<span>{compress ? (before === after ? "" : `${after} instead of ${before}`) : `Sent as files, ${before}`}</span></label>
+      {/if}
     {/if}
     <div class={["row", { recording }]}>
       <button class={["icon-button", "add", { adding }]} aria-label="Add" aria-haspopup="menu" aria-expanded={!!adding} onclick={(e) => { const r = e.currentTarget.getBoundingClientRect(); adding = { x: r.left, y: r.top - 6 }; }}><Icon name="plus" /></button>
@@ -230,7 +271,7 @@
         {#if picker}<div class="picker" {@attach emoji}></div>{/if}
       {/if}
       {#if recording || !(ready || preparing || text.trim() || ui.editing)}
-        <Memo bind:recording keep={(p) => (staged = [...staged, { p, url: "" }])} />
+        <Memo bind:recording keep={(p) => (staged = [...staged, { p, url: "", original: p.file, source: p.file, clear: false }])} />
       {:else}
       <!-- mousedown would move the focus and close the phone's keyboard -->
       <button class="send" aria-label={ui.editing ? "Save changes" : "Save"} disabled={ui.editing ? !text.trim() && !ui.editing.files.length : !ready} onmousedown={(e) => e.preventDefault()} onclick={submit}>
@@ -240,6 +281,15 @@
     </div>
   </div>
 </footer>
+
+{#if changing}
+  {const s = $derived(changing)}
+  {#await import("./Editor.svelte") then { default: Editor }}
+    {#await import("../lib/edit") then { NONE }}
+      <Editor file={s.original} edits={s.edits ?? NONE} clear={s.clear} done={(result) => changed(s, result)} close={() => (changing = null)} />
+    {/await}
+  {/await}
+{/if}
 
 <style>
   footer { flex: none; background: var(--bar); padding-bottom: env(safe-area-inset-bottom); position: relative; }
@@ -263,6 +313,11 @@
   li img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background-size: cover; }
   li .name { overflow: hidden; overflow-wrap: anywhere; max-height: 3.75em; }
   li .size, .wait { color: var(--quiet); }
+  li .change { inset: 0; width: auto; height: auto; border-radius: 10px; background: none; }
+  .change span { position: absolute; left: 4px; bottom: 4px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: rgb(28 35 38 / 0.7); }
+  .change:focus-visible { outline-offset: -3px; }
+  .compress { display: flex; align-items: center; gap: 9px; width: fit-content; max-width: 100%; min-height: 36px; padding: 0 14px; font-size: 14px; cursor: pointer; }
+  .compress span { color: var(--quiet); }
   li button { position: absolute; top: 4px; right: 4px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: rgb(28 35 38 / 0.7); color: #fff; }
   .picker { position: absolute; right: 8px; bottom: calc(100% + 8px); z-index: 5; border-radius: 12px; overflow: hidden; box-shadow: 0 4px 24px rgb(0 0 0 / 0.25); min-height: 400px; min-width: 340px; background: var(--bar); transform-origin: bottom right; animation: pop 0.12s ease-out; }
   .picker :global(emoji-picker) { --background: var(--bar); --border-color: var(--line); --border-size: 0; --input-font-color: var(--ink); --indicator-color: var(--marigold); --outline-color: var(--link); height: 400px; }

@@ -13,13 +13,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
+import com.noteheim.app.Edits
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Message
 import com.noteheim.app.Repo
 import com.noteheim.app.Shareable
 import com.noteheim.app.Speech
+import com.noteheim.app.Staged
+import com.noteheim.app.edited
 import com.noteheim.app.json
 import com.noteheim.app.prepare
+import com.noteheim.app.stagedFrom
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
 class PairLink(val server: String, val code: String)
@@ -32,7 +37,16 @@ class Ui : ViewModel() {
     /** Without a server: the screen where one is added. */
     var connecting by mutableStateOf(false)
     val text = TextFieldState()
-    val staged = mutableStateListOf<FileInfo>()
+    val staged = mutableStateListOf<Staged>()
+
+    /** Photos whose changes are being made. Opened now, they would still be without them. */
+    val redone = mutableStateListOf<Staged>()
+
+    /** Not stored, so that nobody sends large files forever because of one. */
+    var compress by mutableStateOf(true)
+
+    /** The photo that is being changed before it's sent. */
+    var photo by mutableStateOf<PhotoEditor?>(null)
     var preparing by mutableIntStateOf(0)
         private set
     var editing by mutableStateOf<Message?>(null)
@@ -80,8 +94,8 @@ class Ui : ViewModel() {
         if (restored) return
         restored = true
         text.setTextAndPlaceCursorAtEnd(prefs.getString("draft", null).orEmpty())
-        prefs.getString("staged", null)?.let { staged += json.decodeFromString<List<FileInfo>>(it).filter { f -> Repo.original(f.id).exists() }.map(FileInfo::withKey) }
-        Repo.tidy(staged.map { it.id })
+        prefs.getString("staged", null)?.let { staged += stagedFrom(it).filter { s -> s.ids.all { id -> Repo.original(id).exists() } } }
+        Repo.tidy(staged.flatMap { it.ids })
     }
 
     /** Opens a checklist from the chat, or a new one. */
@@ -134,6 +148,7 @@ class Ui : ViewModel() {
         list = null
         poll = null
         snippet = null
+        photo = null
         edit(null)
         text.setTextAndPlaceCursorAtEnd("")
         staged.toList().forEach(::unstage)
@@ -169,18 +184,48 @@ class Ui : ViewModel() {
             // One after another: decoding many photos at once can exhaust a phone's memory.
             var failed = 0
             for (u in uris) {
-                val f = prepare(context, u)
-                if (f != null) staged += f else failed++
+                val s = prepare(context, u)
+                if (s != null) staged += s else failed++
             }
             preparing--
             if (failed > 0) say(context, if (failed == 1) "A file couldn't be read" else "$failed files couldn't be read")
         }
     }
 
-    fun unstage(f: FileInfo) {
-        staged.remove(f)
-        Repo.original(f.id).delete()
-        Repo.thumbnail(f.id).delete()
+    /** What the editor has made of a photo takes its place. */
+    fun change(context: Context, editor: PhotoEditor) {
+        val old = editor.staged
+        photo = null
+        if (editor.edits == (old.edits ?: Edits())) return
+        preparing++
+        redone += old
+        viewModelScope.launch {
+            val new = try {
+                edited(old, editor.sheet!!, editor.edits)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (_: Throwable) {
+                say(context, "The photo couldn't be changed")
+                null
+            }
+            preparing--
+            redone -= old
+            new ?: return@launch
+            val at = staged.indexOf(old)
+            if (at < 0) return@launch forget(new.ids) // removed in the meantime
+            staged[at] = new
+            forget(old.ids - new.ids)
+        }
+    }
+
+    fun unstage(s: Staged) {
+        staged.remove(s)
+        forget(s.ids)
+    }
+
+    private fun forget(ids: Set<String>) = ids.forEach {
+        Repo.original(it).delete()
+        Repo.thumbnail(it).delete()
     }
 
     /** True if a new message was sent. */
@@ -193,8 +238,15 @@ class Ui : ViewModel() {
         }
         if (!ready) return false
         // Ten to an album, like a contact sheet. The text belongs to the first.
-        if (staged.isEmpty()) Repo.send(body) else staged.chunked(10).forEachIndexed { i, files -> Speech.wrote(Repo.send(if (i == 0) body else "", files), files) }
+        val chosen = staged.map { s ->
+            val f = if (compress) s.file else s.source ?: s.file
+            forget(s.ids - f.id)
+            if (!f.has_thumb) Repo.thumbnail(f.id).delete()
+            f
+        }
+        if (chosen.isEmpty()) Repo.send(body) else chosen.chunked(10).forEachIndexed { i, files -> Speech.wrote(Repo.send(if (i == 0) body else "", files), files) }
         staged.clear()
+        compress = true
         text.setTextAndPlaceCursorAtEnd("")
         return true
     }

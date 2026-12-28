@@ -779,4 +779,67 @@ class LogicTest {
         fun depth(n: org.commonmark.node.Node): Int = 1 + (n.children().maxOfOrNull(::depth) ?: 0)
         for (deep in listOf("> ".repeat(5000) + "a", "- ".repeat(5000) + "a", "*a ".repeat(5000) + "b*".repeat(5000))) assertTrue(parseMarkdown(deep).maxOf(::depth) < 150)
     }
+
+    /** The same as in web/tests/pictures.spec.ts. */
+    @Test
+    fun theCropNeverLeavesThePicture() {
+        val bad = mutableListOf<String>()
+        val random = kotlin.random.Random(1)
+        repeat(3000) {
+            val sheet = Sheet(random.nextInt(20, 5000).toFloat(), random.nextInt(20, 5000).toFloat())
+            var e = Edits(random.nextInt(4), random.nextInt(-90, 91) / 2f)
+            val slack = maxOf(sheet.width, sheet.height) / 500
+            repeat(8) {
+                val from = sheet.cropped(e)
+                val least = minOf(from.w, from.h, 20f)
+                fun by() = (random.nextFloat() - .5f) * 2 * maxOf(sheet.width, sheet.height)
+                e = e.copy(crop = sheet.dragged(e, from, random.nextInt(-1, 2), random.nextInt(-1, 2), by(), by(), least))
+                if (random.nextInt(4) == 0) e = e.turned()
+                val c = sheet.cropped(e)
+                for ((x, y) in listOf(c.x to c.y, c.x + c.w to c.y, c.x to c.y + c.h, c.x + c.w to c.y + c.h)) {
+                    val (a, b) = sheet.toPicture(e, x, y)
+                    if (a < -slack || b < -slack || a > sheet.width + slack || b > sheet.height + slack) bad += "$sheet $e: $a $b"
+                }
+                if (c.w < least / 2 || c.h < least / 2) bad += "$sheet $e is too small: $c"
+            }
+        }
+        assertEquals(emptyList<String>(), bad.take(3))
+        // Four turns are none, and a corner of the picture stays the same one.
+        val e = Edits(crop = Area(-10f, -20f, 5f, 8f))
+        assertEquals(e, e.turned().turned().turned().turned())
+        val sheet = Sheet(100f, 60f)
+        val (x, y) = sheet.fromPicture(e.turned(), 0f, 0f)
+        assertEquals(30f, x, .01f)
+        assertEquals(-50f, y, .01f)
+    }
+
+    /** Written by the previous version, and by this one. */
+    @Test
+    fun aDraftKeepsItsFiles() {
+        val old = FileInfo("a", "p.jpg", "image/jpeg", 9, 4, 3)
+        val new = Staged(old.copy(id = "b"), old, old.copy(id = "c"), Edits(1, 2.5f, null, listOf(Drawn(-1, 3f, listOf(1f, 2f), "hi"))), photo = true)
+        assertEquals(listOf("a"), stagedFrom(json.encodeToString(listOf(old))).flatMap { it.ids })
+        assertTrue(stagedFrom(json.encodeToString(listOf(old))).single().file.key.isNotEmpty())
+        val back = stagedFrom(json.encodeToString(listOf(new))).single()
+        assertEquals(new.copy(file = back.file), back)
+        assertEquals(setOf("a", "b", "c"), back.ids)
+        assertEquals(emptyList<Staged>(), stagedFrom("[]"))
+    }
+
+    /** The same files as in web/tests/pictures.spec.ts. */
+    @Test
+    fun picturesAreKnownByTheirParts() {
+        fun sample(name: String) = java.io.File("../../web/tests/pictures/$name")
+        assertEquals(listOf("moving.webp"), listOf("moving.webp", "clear.png", "clear-lossy.webp", "clear-lossless.webp").filter { animated(sample(it)) })
+        assertTrue(isLossy(sample("clear-lossy.webp")))
+        assertFalse(isLossy(sample("clear-lossless.webp")))
+        val gif = sample("moving.gif").readBytes()
+        val frames = gifFrames(gif)
+        assertTrue(frames.size > 1 && frames.all { it > 0 && gif[it - 2].toInt() == 4 })
+        assertEquals(frames.dropLast(1), gifFrames(gif.copyOf(frames.last() + 4))) // cut off
+        assertEquals("a.b.webp", renamed("a.b.png", "image/webp"))
+        assertEquals("a.jpg", renamed("a", "image/jpeg"))
+        assertTrue(transparent(Base64.getEncoder().encodeToString(byteArrayOf(0, 0, -128))))
+        for (hash in listOf(null, "", "?", Base64.getEncoder().encodeToString(byteArrayOf(0, 0, 127)))) assertFalse(transparent(hash))
+    }
 }

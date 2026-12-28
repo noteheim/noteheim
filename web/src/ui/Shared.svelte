@@ -1,7 +1,7 @@
 <script lang="ts">
   import type { Snippet } from "svelte";
   import { api, ApiError, CLOUD, SITE } from "../lib/api";
-  import { blur, formatSize, loadFile } from "../lib/media";
+  import { blur, forSaving, formatSize, loadFile, movesAlone } from "../lib/media";
   import { isLive, parsePlace, type Place as At } from "../lib/geo";
   import { Notes } from "../lib/crypto";
   import type { Guest, Shared } from "../lib/guest.svelte";
@@ -127,7 +127,7 @@
     setInterval(() => place && !isLive(place) && (stop?.(), over()), 5000);
   }
 
-  let loading: Promise<string> | undefined;
+  let loading: Promise<Blob> | undefined;
   /** The preview and the button use the same download. */
   const load = () =>
     (loading ??= (async () => {
@@ -136,7 +136,8 @@
       try {
         const file = await loadFile(f!, (p) => (part = p), `/api/shares/${token}/file`);
         if (kind === "audio" && !f!.waveform && file.size <= PREVIEW_LIMIT) void measure(file).then((found) => (f = { ...f!, ...found }));
-        return (url = URL.createObjectURL(file));
+        url = URL.createObjectURL(file);
+        return file;
       } catch (e) {
         loading = undefined;
         failed = e instanceof ApiError && e.status === 404 ? gone : "The file couldn't be downloaded. Try again.";
@@ -158,20 +159,22 @@
   async function save() {
     const a = document.createElement("a");
     try {
-      a.href = await load();
+      const { name, file } = await forSaving(f!, await load());
+      a.href = URL.createObjectURL(file);
+      a.download = name;
     } catch {
       return; // the page says so
     }
-    a.download = f!.name;
     a.click();
+    setTimeout(() => URL.revokeObjectURL(a.href), 60_000);
   }
 </script>
 
 {#snippet picture()}<img src={url} alt={f!.name} onerror={() => (broken = true)} />{/snippet}
 <!-- svelte-ignore a11y_media_has_caption -->
-{#snippet video()}<video src={url} controls playsinline onerror={() => (broken = true)}></video>{/snippet}
+{#snippet video()}<video src={url} controls playsinline loop={f!.silent} muted={f!.silent} autoplay={movesAlone(f!)} onerror={() => (broken = true)}></video>{/snippet}
 {#snippet frame(media: Snippet)}
-  <div class="preview" style:background-image={f!.thumbhash && `url("${blur(f!.thumbhash)}")`}><div class={{ sized }} style={sized}>{#if url}{@render media()}{/if}</div></div>
+  <div class="preview" style:background-image={blur(f!.thumbhash) && `url("${blur(f!.thumbhash)}")`}><div class={{ sized }} style={sized}>{#if url}{@render media()}{/if}</div></div>
 {/snippet}
 
 <svelte:window onbeforeunload={(e) => (items?.flush(), guest?.waiting && !guest.over && e.preventDefault())} />

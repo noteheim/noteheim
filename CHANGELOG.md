@@ -16,9 +16,14 @@
 - the pin can be put anywhere before you send it: drag the map, tap it or use the arrow keys, and zoom in or out. A live location always shares where you really are
 - public links to locations, also live ones. Your own server has to be updated first
 - maps come from OpenFreeMap and have the colors of Noteheim, also dark ones. To load them only after a tap, turn off "Show maps right away" in Settings
+- a photo can be changed before you send it. Press it in the text field to crop, turn or straighten it, paint on it or write on it. You can open it again and go on, until the note is saved
+- "Compress images" under the photos you are adding. It's on, so a photo is at most 2560 pixels wide or high and usually several times smaller, and what the camera wrote into it is gone, also where it was taken. Turn it off to send the originals, they show up as files. The next note has it on again
 
 ### Changed
 - a plus replaces the paper clip next to the text field, with files and location under it
+- GIFs are sent as videos without sound, which are usually several times smaller. Transparent ones stay GIFs, and so do all of them where the app or browser can't make a video. To send the original, turn off "Compress images"
+- videos without sound play by themselves in the chat, up to 20 MB and only while you see them. The system's setting for less motion turns it off. Videos you have already saved keep the play button
+- saving a WebP picture gives you a JPEG, or a PNG if it's transparent. It stays a WebP when it moves, when it was sent as a file, or when it's transparent and has already lost quality, because the PNG would only be bigger
 - signing in to Noteheim Cloud shows a check for robots after 5 wrong passwords a day from the same network. Guesses of others can't lock you out anymore
 - the page of a public link shows the file as a note, with a blurred preview while it loads. A picture at the bottom shows what Noteheim is, in Noteheim Cloud there is more about it and about how the server sees the file
 - macOS shows Noteheim with its name and icon under "Open at Login" in System Settings, instead of an "Item from unidentified developer" in the background items. If you have turned it off, it stays off
@@ -35,6 +40,8 @@
 
 ### Fixed
 - very long notes don't slow down search and sync on Android anymore
+- transparent pictures don't have their blurred preview behind them anymore, and black or white ones can be seen when you open them
+- transparent pictures added in Safari don't get a black background in the chat
 - plans in a small window of the macOS and Linux apps don't cover the window buttons anymore
 - the text field grows with a longer note also in older browsers, where it stayed one line high
 - a page in Settings opens at its top, and not where the previous one was scrolled to

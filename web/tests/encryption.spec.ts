@@ -236,7 +236,7 @@ test("a shared picture is shown right away, also on a plain http:// address", as
   await dialog.getByRole("button", { name: "Create link" }).click();
   const visitor = await (await browser.newContext()).newPage();
   await visitor.goto(await dialog.getByRole("textbox").inputValue());
-  await expect.poll(() => visitor.getByRole("img", { name: "icon.png" }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(180);
+  await expect.poll(() => visitor.getByRole("img", { name: /^icon\./ }).evaluate((i: HTMLImageElement) => i.naturalWidth)).toBe(180);
 });
 
 test("notes from version 0.1 are encrypted after the first sign-in", async ({ server, browser }) => {

@@ -26,6 +26,8 @@
     "emoji-picker-element-data": "^1.9.0",
     "hash-wasm": "^4.13.0",
     "marked": "^18.4.4",
+    "mediabunny": "^1.66.8",
+    "omggif": "^1.0.10",
     "svelte": "^5.63.0",
     "svelte-check": "^4.8.2",
     "thumbhash": "^0.1.1",

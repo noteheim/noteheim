@@ -113,6 +113,12 @@ object Icons {
     val home = icon("M3 13 13.5 4M21 13 10.5 4M6 10.5V20h12v-9.5")
     val retry = icon("M19 12a7 7 0 1 1-2-5M19 4v4h-4")
 
+    val crop = icon("M7 2.500V17h14.500M2.500 7H17v14.500")
+    val rotate = icon("M20 12a8 8 0 1 1-2.500-5.800M20 3.500v4.500h-4.500")
+    val brush = icon("M9.500 14.500 19 4.500l1.500 1.500-9.500 10M9.500 14.500c-3 0-3.500 2-3.500 3.500S5 20.500 3.500 20.500c4 1 8 0 7.500-4z")
+    val letters = icon("M5 7V5h14v2M12 5v14M9 19h6")
+    val undo = icon("M8.500 5 4 9.500 8.500 14M4 9.500h10a5.500 5.500 0 0 1 0 11h-4")
+
     private fun icon(path: String, filled: Boolean = false) = lazy(LazyThreadSafetyMode.NONE) {
         val brush = SolidColor(Color.Black)
         ImageVector.Builder(defaultWidth = 24.dp, defaultHeight = 24.dp, viewportWidth = 24f, viewportHeight = 24f)

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { blur, isVideo, loadFile, loadThumb } from "../lib/media";
+  import { blur, isVideo, loadFile, loadThumb, transparent } from "../lib/media";
   import { play, save } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import type { FileInfo } from "../lib/types";
@@ -31,8 +31,15 @@
       return urls.at(-1)!;
     };
     const small = f.has_thumb ? loadThumb(f).then(use) : Promise.resolve(blur(f.thumbhash));
-    small.then((url) => (img.style.backgroundImage = `url("${url}")`), () => {});
-    loadFile(f).then((b) => (img.src = use(b)), () => {});
+    let here = false;
+    small.then((url) => here || (img.style.backgroundImage = `url("${url}"), var(--behind)`), () => {});
+    loadFile(f).then(async (b) => {
+      img.src = use(b);
+      await img.decode();
+      // It could be seen through a transparent picture.
+      here = true;
+      img.style.backgroundImage = "";
+    }).catch(() => {});
     // Not every browser can show every format, HEIC for example. The thumbnail always works.
     img.onerror = () => f.has_thumb && void small.then((url) => (img.src = url), () => {});
     return () => ((gone = true), urls.forEach((u) => URL.revokeObjectURL(u)));
@@ -85,10 +92,10 @@
     {#key f.id}
       {#if isVideo(f)}
         <!-- svelte-ignore a11y_media_has_caption, a11y_autoplay -->
-        <video {@attach play(f)} poster={blur(f.thumbhash) || undefined} controls autoplay playsinline></video>
+        <video {@attach play(f)} poster={blur(f.thumbhash) || undefined} loop={f.silent} controls autoplay playsinline></video>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <img src={empty(f)} alt={f.name} {@attach picture(f)} ondblclick={() => (zoomed = !zoomed)} />
+        <img class={{ clear: transparent(f.thumbhash) }} src={empty(f)} alt={f.name} {@attach picture(f)} ondblclick={() => (zoomed = !zoomed)} />
       {/if}
     {/key}
   </div>
@@ -107,7 +114,9 @@
   .stage { flex: 1; min-height: 0; display: flex; padding-bottom: env(safe-area-inset-bottom); }
   .stage.zoomed { overflow: auto; }
   img, video { margin: auto; max-width: 100%; max-height: 100%; object-fit: contain; }
-  img { width: auto; height: auto; background-size: cover; cursor: zoom-in; }
+  img { --behind: none; width: auto; height: auto; background: none, var(--behind); background-size: cover, 22px 22px; cursor: zoom-in; }
+  /* Something black can be seen on it, and something white too. */
+  .clear { --behind: repeating-conic-gradient(#9aa4a8 0 25%, #8a9498 0 50%); }
   .zoomed img { max-width: none; max-height: none; cursor: zoom-out; }
   video { width: 100%; height: 100%; }
   .side { position: absolute; top: 50%; translate: 0 -50%; background: rgb(28 35 38 / 0.6); }

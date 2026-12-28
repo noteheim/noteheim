@@ -1,6 +1,6 @@
 <script lang="ts">
   import { onMount } from "svelte";
-  import { blur, formatDuration, isVideo, loadFile, loadThumb } from "../lib/media";
+  import { blur, formatDuration, isVideo, loadFile, loadThumb, movesAlone } from "../lib/media";
   import { store } from "../lib/store.svelte";
   import { localFile } from "../lib/sync";
   import type { FileInfo } from "../lib/types";
@@ -26,6 +26,22 @@
     picture().then((blob) => blob && !gone && (src = URL.createObjectURL(blob)), () => {}); // offline: the blurred preview stays
     return () => ((gone = true), URL.revokeObjectURL(src));
   });
+
+  /** It has started. Until then, or where a browser doesn't let it start by itself, it has the button to play. */
+  let moving = $state(false);
+  /** Loaded when it's seen for the first time, and only plays while it is. */
+  const move = (el: HTMLVideoElement) => {
+    let url: Promise<string> | undefined;
+    let seen = false;
+    const screen = new IntersectionObserver((e) => {
+      seen = e.at(-1)!.isIntersecting;
+      if (!seen) return el.pause();
+      url ??= loadFile(f).then((b) => (el.src = URL.createObjectURL(b)));
+      url.then(() => (seen ? el.play() : undefined)).catch(() => {});
+    });
+    screen.observe(el);
+    return () => (screen.disconnect(), void url?.then(URL.revokeObjectURL, () => {}));
+  };
 </script>
 
 <button
@@ -35,23 +51,24 @@
   onclick={onopen}
   style:width={crop ? undefined : `${width}px`}
   style:aspect-ratio={crop ? (wide ? 2 : 1) : ratio}
-  style:background-image={f.thumbhash ? `url(${blur(f.thumbhash)})` : undefined}
+  style:background-image={blur(f.thumbhash) && `url(${blur(f.thumbhash)})`}
 >
   {#if src}<img class={{ loaded }} {src} onload={() => (loaded = true)} alt={f.name} decoding="async" draggable="false" />{/if}
+  {#if movesAlone(f) && !store.removed.has(f.id)}<!-- svelte-ignore a11y_media_has_caption --><video class={{ loaded: moving }} {@attach move} onplaying={() => (moving = true)} muted loop playsinline disablepictureinpicture tabindex="-1"></video>{/if}
   {#if part !== undefined}
     <span class="center" style:--part={part}><span class="ring"></span></span>
   {:else if store.removed.has(f.id)}
     <span class="removed">Removed to make space</span>
-  {:else if isVideo(f)}
+  {:else if isVideo(f) && !moving}
     <span class="center"><Icon name="play" size={26} /></span>
   {/if}
-  {#if f.duration}<span class="duration">{formatDuration(f.duration)}</span>{/if}
+  {#if f.duration && !moving}<span class="duration">{formatDuration(f.duration)}</span>{/if}
 </button>
 
 <style>
   button { position: relative; display: block; min-width: 100%; max-width: 100%; overflow: hidden; background: var(--field) center/cover; }
   .wide { grid-column: span 2; }
-  img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.2s; }
+  img, video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; transition: opacity 0.2s; }
   .loaded { opacity: 1; }
   .center { position: absolute; inset: 0; margin: auto; width: 50px; height: 50px; display: grid; place-items: center; border-radius: 50%; background: rgb(28 35 38 / 0.62); color: #fff; }
   .ring { width: 38px; height: 38px; border-radius: 50%; background: conic-gradient(#fff calc(var(--part) * 360deg), rgb(255 255 255 / 0.25) 0); mask: radial-gradient(circle, transparent 15px, #000 16px); }

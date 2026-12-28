@@ -1,5 +1,6 @@
 package com.noteheim.app.ui
 
+import android.content.Context
 import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
@@ -26,8 +27,13 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.ImageShader
+import androidx.compose.ui.graphics.ShaderBrush
+import androidx.compose.ui.graphics.TileMode
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.text.style.TextOverflow
@@ -37,8 +43,10 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.core.view.WindowCompat
 import androidx.activity.compose.LocalActivity
 import androidx.media3.common.MediaItem
+import androidx.media3.common.Player
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
+import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.ui.PlayerView
@@ -46,10 +54,17 @@ import coil3.compose.AsyncImage
 import coil3.request.ImageRequest
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Repo
+import com.noteheim.app.copyOf
 import com.noteheim.app.fileSource
+import com.noteheim.app.movesAlone
 import com.noteheim.app.saveFile
 import com.noteheim.app.thumbSource
+import com.noteheim.app.transparent
 import me.saket.telephoto.zoomable.coil3.ZoomableAsyncImage
+import me.saket.telephoto.ExperimentalTelephotoApi
+import me.saket.telephoto.zoomable.Viewport
+import me.saket.telephoto.zoomable.rememberZoomableImageState
+import me.saket.telephoto.zoomable.spatial.CoordinateSpace
 
 @Composable
 fun Viewer(files: List<FileInfo>, first: FileInfo, close: () -> Unit) {
@@ -87,20 +102,30 @@ fun save(context: android.content.Context, f: FileInfo) {
     say(context, "Saving to Downloads")
 }
 
+@OptIn(ExperimentalTelephotoApi::class)
 @Composable
 private fun Photo(f: FileInfo, removed: Boolean, tap: () -> Unit) {
     val context = LocalContext.current
     var failed by remember { mutableStateOf(false) }
     // Not every phone can show every format. The thumbnail always works.
     if (failed || removed) return AsyncImage(thumbSource(f), f.name, Modifier.fillMaxSize())
+    val state = rememberZoomableImageState()
     ZoomableAsyncImage(
         ImageRequest.Builder(context).data(fileSource(f))
             .placeholderMemoryCacheKey(if (f.has_thumb) Repo.api.thumb(f) else null)
             .listener(onError = { _, _ -> failed = f.has_thumb }).build(),
         f.name,
-        Modifier.fillMaxSize(),
+        // A black or a white logo without a background would be invisible on one color.
+        if (transparent(f.thumbhash)) Modifier.fillMaxSize().drawBehind { with(state.zoomableState.coordinateSystem) { contentBounds.rectIn(CoordinateSpace.Viewport) }.let { drawRect(checkers, it.topLeft, it.size) } } else Modifier.fillMaxSize(),
+        state = state,
         onClick = { tap() },
     )
+}
+
+private val checkers by lazy(LazyThreadSafetyMode.NONE) {
+    val tile = android.graphics.Bitmap.createBitmap(32, 32, android.graphics.Bitmap.Config.ARGB_8888)
+    for (y in 0 until 32) for (x in 0 until 32) tile.setPixel(x, y, if (x / 16 == y / 16) 0xFF9AA4A8.toInt() else 0xFF8A9498.toInt())
+    ShaderBrush(ImageShader(tile.asImageBitmap(), TileMode.Repeated, TileMode.Repeated))
 }
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
@@ -109,8 +134,11 @@ private fun Video(f: FileInfo, playing: Boolean, first: Boolean, controls: (Bool
     val context = LocalContext.current
     val player = remember(f.id) {
         val source = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, OkHttpDataSource.Factory(Repo.api.http)))
-        ExoPlayer.Builder(context).setMediaSourceFactory(source).build().apply {
-            setMediaItem(MediaItem.fromUri("${fileSource(f)}"))
+        ExoPlayer.Builder(context, decoders(context)).setMediaSourceFactory(source).build().apply {
+            // One that has moved in the chat is on this phone. Another one would be downloaded again for every round.
+            val here = copyOf(context, f).takeIf { f.movesAlone && it.length() == f.size }
+            if (here != null) repeatMode = Player.REPEAT_MODE_ONE
+            setMediaItem(MediaItem.fromUri("${here ?: fileSource(f)}"))
             playWhenReady = first
             prepare()
         }
@@ -131,9 +159,12 @@ private fun Video(f: FileInfo, playing: Boolean, first: Boolean, controls: (Bool
     )
 }
 
+/** A phone has only a few hardware decoders. When they are all taken, the processor does it. */
+fun decoders(context: Context) = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+
 /** White status bar icons on the dark viewer. */
 @Composable
-private fun LightBars() {
+fun LightBars() {
     val view = LocalView.current
     val window = LocalActivity.current!!.window
     DisposableEffect(Unit) {

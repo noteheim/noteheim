@@ -30,6 +30,7 @@ tauri-plugin-updater = "2"
 tauri-plugin-window-state = "2"
 ureq = "2"
 uuid = { version = "1.30.0", features = ["v4"] }
+webp = { version = "0.3", default-features = false } # webviews on macOS can't write it
 
 [target.'cfg(target_os = "linux")'.dependencies]
 arboard = { version = "3", features = ["wayland-data-control"] }
