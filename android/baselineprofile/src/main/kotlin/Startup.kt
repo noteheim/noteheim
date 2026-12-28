@@ -15,12 +15,19 @@ import org.junit.Test
 
 private const val APP = "com.noteheim.app"
 
-/** Records which code runs while opening the app, so that it is compiled ahead of time. Sign in on the device first. */
+/** Records which code runs, so that it is compiled ahead of time. The app has to have some notes on the device first. */
 class ProfileGenerator {
     @get:Rule val rule = BaselineProfileRule()
 
+    /** Only this gets to the beginning of the app's code. With everything in there, it would be the same as nothing. */
     @Test
-    fun generate() = rule.collect(APP, includeInStartupProfile = true) {
+    fun start() = rule.collect(APP, includeInStartupProfile = true) {
+        pressHome()
+        startActivityAndWait()
+    }
+
+    @Test
+    fun scroll() = rule.collect(APP) {
         // An animated picture on the screen would otherwise never count as idle.
         Configurator.getInstance().waitForIdleTimeout = 0
         pressHome()
