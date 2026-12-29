@@ -2,8 +2,8 @@
   import { untrack } from "svelte";
   import { isDesktop } from "../lib/api";
   import { loadFile, loadThumb, play, save } from "../lib/files";
-  import { blur, isVideo, transparent } from "../lib/media";
-  import { invoke } from "../lib/platform";
+  import { blur, forScreen, isVideo, transparent } from "../lib/media";
+  import { invoke, shell } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import type { FileInfo } from "../lib/types";
   import { leave, move, slide, ui } from "../lib/ui.svelte";
@@ -71,10 +71,26 @@
   /** As large as the picture, so that nothing moves when the picture takes its place. */
   const empty = (f: FileInfo) => `data:image/svg+xml,${encodeURIComponent(`<svg xmlns="http://www.w3.org/2000/svg" width="${f.width}" height="${f.height}"/>`)}`;
 
+  /** The address of the original, while a smaller one is shown instead of it. */
+  let original = "";
+  /** Every pixel can be seen only when it's zoomed. It's decoded before it's shown, otherwise the page would wait for it. */
+  async function zoom(img: HTMLImageElement) {
+    if (original) {
+      const whole = new Image();
+      whole.src = original;
+      original = "";
+      await whole.decode().catch(() => {});
+      if (!img.isConnected) return;
+      img.src = whole.src;
+    }
+    zoomed = !zoomed;
+  }
+
   /** The thumbnail is in the background until the original is here. */
   const picture = (f: FileInfo) => (img: HTMLImageElement) => {
     const urls: string[] = [];
     let gone = false;
+    original = "";
     const use = (blob: Blob) => {
       if (gone) throw new Error("closed");
       urls.push(URL.createObjectURL(blob));
@@ -86,7 +102,11 @@
     if (seen) img.style.backgroundImage = `url("${seen}"), var(--behind)`;
     small.then((url) => here || (img.style.backgroundImage = `url("${url}"), var(--behind)`), () => {});
     loadFile(f).then(async (b) => {
-      img.src = use(b);
+      // WebKit decodes and draws a big photo where the page runs. In a browser it can be pinched, so there it needs every pixel.
+      const fitting = shell === "macos" ? await forScreen(f, b) : null;
+      const whole = use(b);
+      if (fitting) original = whole;
+      img.src = fitting ? use(fitting) : whole;
       await img.decode();
       // It could be seen through a transparent picture.
       here = true;
@@ -150,7 +170,7 @@
         <video {@attach play(f)} poster={blur(f.thumbhash) || undefined} loop={f.silent} controls autoplay playsinline></video>
       {:else}
         <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
-        <img class={{ clear: transparent(f.thumbhash) }} src={empty(f)} alt={f.name} {@attach picture(f)} ondblclick={() => (zoomed = !zoomed)} />
+        <img class={{ clear: transparent(f.thumbhash) }} src={empty(f)} alt={f.name} {@attach picture(f)} ondblclick={(e) => zoom(e.currentTarget)} />
       {/if}
     {/key}
   </div>

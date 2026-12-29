@@ -1,4 +1,5 @@
 import { thumbHashToDataURL } from "thumbhash";
+import type { Shrink } from "./shrink";
 import type { FileInfo } from "./types";
 
 export interface Prepared {
@@ -35,6 +36,21 @@ export function blur(hash: string | null) {
     blurs.set(hash, url);
   }
   return url;
+}
+
+/** Photos that were compressed before sending have at most 5 megapixels, and those are quick to draw. */
+const QUICK = 6e6;
+/** A big photo as large as the screen, or null when it should be shown as it is. Other formats can move or be transparent. */
+export async function forScreen(f: FileInfo, photo: Blob) {
+  if (f.width! * f.height! <= QUICK || !/^image\/(jpeg|hei[cf])$/.test(f.mime)) return null;
+  const worker = new Worker(new URL("./shrink.ts", import.meta.url), { type: "module" });
+  const small = await new Promise<Blob | null>((resolve) => {
+    worker.onmessage = (e) => resolve(e.data);
+    worker.onerror = () => resolve(null);
+    worker.postMessage({ photo, width: screen.width * devicePixelRatio, height: screen.height * devicePixelRatio } satisfies Shrink);
+  });
+  worker.terminate();
+  return small;
 }
 
 export const isVisual = (f: FileInfo) => !!f.width && !!f.height && /^(image|video)\//.test(f.mime);

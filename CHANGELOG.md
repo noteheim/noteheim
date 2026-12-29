@@ -16,6 +16,7 @@
 - with animations turned off in the system, everything changes at once
 
 ### Fixed
+- the app for macOS doesn't freeze for a moment when you open a big photo
 - the round button and other raised things on Android don't have a purple tint anymore
 - Enter in a checklist on Android makes another item also when the keyboard corrects the last word. Before, nothing happened
 - On a Mac, the Home key in a list item goes to the start of its text, not in front of its bullet or checkbox
