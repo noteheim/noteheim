@@ -7,7 +7,6 @@
   & :is(button, summary, label, input[type="checkbox"], .calendar input) { cursor: default; }
   & article .bubble { user-select: text; -webkit-user-select: text; }
   & article.selecting .bubble { user-select: none; -webkit-user-select: none; }
-  & :is(#app > header, footer) { background: var(--canvas); }
   & #app > header .column { max-width: none; }
   & .results { border-radius: 0; }
   & dialog:focus-visible, & dialog :is(.items textarea, .cm-content, .title, .page):focus-visible { outline: 0; }
@@ -47,6 +46,9 @@
   --danger: light-dark(#d70015, #ff6961);
   --line: light-dark(rgb(0 0 0 / 0.1), rgb(255 255 255 / 0.1));
   --dim: rgb(0 0 0 / 0.2);
+  /* Liquid Glass: bars and menus float over the notes, which go on under them. */
+  --glass: light-dark(rgb(255 255 255 / 0.6), rgb(58 58 62 / 0.55));
+  --rim: inset 0 0 0 0.5px light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.14)), inset 0 1px 0.5px light-dark(#fff, rgb(255 255 255 / 0.22)), 0 0 0 0.5px rgb(0 0 0 / 0.1), 0 3px 14px light-dark(rgb(0 0 0 / 0.12), rgb(0 0 0 / 0.3));
   font: 13px/1.4 -apple-system, sans-serif;
 
   & :focus-visible { outline: 3px solid color-mix(in srgb, var(--marigold) 60%, transparent); outline-offset: 0; }
@@ -58,55 +60,83 @@
   & :is(.stamp, .count, .size, .site, .badge, .problem, small, dt, time, h2) { font-size: 11px; }
   & :is(code, pre) { font-size: 12px; }
 
+  & .switch { width: 42px; height: 22px; padding: 2px; border-radius: 11px; }
+  & .switch::before { width: 26px; height: 18px; border-radius: 9px; }
+  & [aria-checked="true"] .switch::before { translate: 12px 0; }
+
   /* The system's own buttons are in the first 78 px. */
-  & #app > header .column { min-height: 52px; padding: 0 10px 0 88px; gap: 4px; }
+  & #app > header { position: absolute; inset: 0 0 auto; background: none; }
+  & #app > header .column { min-height: 52px; padding: 0 10px 0 88px; gap: 8px; }
   &.fullscreen #app > header .column { padding-left: 10px; }
-  & #app > header { border-bottom: 1px solid var(--line); }
-  & #app > header.titlebar { border: 0; }
   & #app > header h1 { padding: 0; font-size: 15px; font-weight: 600; gap: 8px; }
   & #app > header h1 img { width: 24px; height: 24px; }
   & #app > header h1 small { font-size: 11px; }
-  & #app > header .field { height: 32px; padding: 0 12px; border-radius: 16px; }
-  &.backdrop #app > header :is(h1, .icon-button) { opacity: 0.5; }
+  & #app > header .field { height: 36px; padding: 0 14px; border-radius: 18px; }
+  & #app > header .icon-button { width: 36px; height: 36px; color: var(--ink); }
+  & #app > header .tools { display: flex; align-items: center; border-radius: 18px; }
+  & #app > header .update { min-height: 36px; margin: 0; border-radius: 18px; font-size: inherit; }
+  & #app > header :is(.tools, .field, .column > .icon-button), & .jump, & .stage h2 span, & footer .column::before {
+    background: var(--glass); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8); box-shadow: var(--rim);
+  }
+  &.backdrop #app > header :is(h1, .icon-button svg) { opacity: 0.5; }
 
-  & .bubble, & .bare .album { border-radius: 16px 16px 4px 16px; }
+  /* The notes fade out towards the edges of the window. */
+  & #app > header:not(.titlebar)::before, & footer::before { content: ""; position: absolute; inset: 0 0 -14px; pointer-events: none; background: linear-gradient(var(--canvas) 20%, transparent); }
+  & #app > header::before { z-index: -1; }
+  & footer::before { inset: 0; background: linear-gradient(transparent, var(--canvas)); }
+  & .scroller { scroll-padding: 52px 0 var(--foot); }
+  & .list { padding: 56px 0 calc(var(--foot) + 4px); }
+  & .list h2 { top: 60px; }
+  & .results { inset: 54px 10px auto; width: auto; max-width: 740px; border-radius: 18px; background: light-dark(rgb(250 250 250 / 0.86), rgb(44 44 46 / 0.86)); -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8); box-shadow: var(--rim); }
+  & .jump { right: 12px; bottom: calc(var(--foot) + 8px); width: 36px; height: 36px; color: var(--ink); }
+
+  & .bubble, & .bare .album { border-radius: 18px 18px 5px 18px; }
   & .big .text { font-size: 44px; }
-  & .stage h2 span { background: none; color: var(--quiet); font-weight: 600; }
+  & .stage h2 span { color: var(--quiet); font-weight: 600; }
 
-  & footer .row { align-items: flex-end; margin: 4px 12px 12px; padding: 3px; border-radius: 20px; background: var(--field); }
+  & footer { position: absolute; inset: auto 0 0; padding-bottom: 12px; background: none; }
+  & footer .column { position: relative; width: calc(100% - 24px); }
+  /* On its own and not on the column, where the menu of the plus couldn't cover the window anymore. */
+  & footer .column::before { content: ""; position: absolute; inset: 0; border-radius: 20px; }
+  & footer .column > * { position: relative; }
+  & footer .row { padding: 4px; }
   & footer textarea { min-height: 32px; padding: 7px 4px; line-height: 18px; }
   & footer textarea:focus-visible { outline: 0; }
   & footer :is(.send, .mic) { width: 32px; height: 32px; }
   & footer :is(.send, .mic) svg { width: 17px; height: 17px; }
-  & footer .bar { inset: auto 38px 3px 3px; height: 32px; }
+  & footer .bar { inset: auto 39px 4px 4px; height: 32px; }
+  & .picker { border-radius: 20px; box-shadow: var(--rim), 0 8px 28px rgb(0 0 0 / 0.2); }
 
   & .menu {
     animation: none; /* like the system's own */
-    min-width: 170px; padding: 5px; border-radius: 13px; background: light-dark(rgb(246 246 246 / 0.82), rgb(44 44 46 / 0.8));
-    -webkit-backdrop-filter: blur(30px) saturate(1.8); backdrop-filter: blur(30px) saturate(1.8);
-    box-shadow: inset 0 0 0 0.5px light-dark(transparent, rgb(255 255 255 / 0.25)), 0 0 0 0.5px rgb(0 0 0 / 0.2), 0 8px 28px rgb(0 0 0 / 0.25);
+    min-width: 170px; padding: 5px; border-radius: 13px; background: light-dark(rgb(250 250 250 / 0.78), rgb(44 44 46 / 0.76));
+    -webkit-backdrop-filter: blur(20px) saturate(1.8); backdrop-filter: blur(20px) saturate(1.8); box-shadow: var(--rim), 0 8px 28px rgb(0 0 0 / 0.2);
     & button { min-height: 24px; padding: 0 9px; gap: 7px; border-radius: 8px; }
     & svg { width: 15px; height: 15px; }
     & button:is(:hover, :focus-visible) { background: var(--marigold); color: var(--on-marigold); }
   }
 
-  & dialog:not([aria-label]) { border-radius: 24px; box-shadow: inset 0 0 0 0.5px light-dark(transparent, rgb(255 255 255 / 0.25)), 0 0 0 0.5px rgb(0 0 0 / 0.25), 0 18px 60px rgb(0 0 0 / 0.35); }
+  & dialog:not([aria-label]) { border-radius: 26px; box-shadow: inset 0 0 0 0.5px light-dark(transparent, rgb(255 255 255 / 0.25)), 0 0 0 0.5px rgb(0 0 0 / 0.25), 0 18px 60px rgb(0 0 0 / 0.35); }
   & dialog::backdrop { background: rgb(0 0 0 / 0.2); }
+  & dialog header .icon-button { background: var(--field); color: var(--ink); }
   & dialog h1 { font-size: 15px; }
   & dialog h2 { font-size: 13px; }
   & dialog nav .row { min-height: 44px; padding: 6px 12px; }
   & dialog[role="alertdialog"] {
     width: min(100% - 32px, 260px); padding: 18px 16px 16px;
     & p { font-weight: 600; }
-    & button { flex: 1; }
+    & button { flex: 1; min-height: 32px; border-radius: 16px; }
   }
-  & dialog .bar { min-height: 52px; padding-left: 88px; }
+  & dialog .bar { min-height: 52px; padding-left: 88px; gap: 8px; }
+  & dialog .bar .icon-button { background: rgb(255 255 255 / 0.14); }
   &.fullscreen dialog .bar { padding-left: 16px; }
 
   & main { background: var(--canvas); }
   & main form { width: min(100%, 260px); gap: 12px; }
   & main h1 { font-size: 22px; font-weight: 700; }
   & .toast { border-radius: 18px; padding: 8px 14px; }
+
+  @media (prefers-contrast: more), (prefers-reduced-transparency: reduce) { --glass: var(--bar); }
 }
 
 /* ---------- Linux, where the header bar is GTK, see desktop/src/linux.rs. The values are from the stylesheet of libadwaita 1.10. ---------- */
@@ -153,6 +183,7 @@
     &:active svg { background: color-mix(in srgb, currentColor 30%, transparent); }
   }
 
+  & :is(#app > header, footer) { background: var(--canvas); }
   & #app > header { box-shadow: 0 1px var(--line); }
   & #app > header .column { min-height: 46px; padding: 6px 7px; gap: 6px; }
   & #app > header h1 {
@@ -262,11 +293,12 @@
   & #app > header, & dialog .bar { app-region: drag; }
   & :is(#app > header, dialog .bar) :is(button, input, label), & dialog, & .menu { app-region: no-drag; }
   /* The window buttons are in the last 138 px, see desktop/src/shell_windows.rs. */
+  & :is(#app > header, footer) { background: var(--canvas); }
   & #app > header .column { min-height: 48px; padding: 0 142px 0 12px; gap: 4px; }
   &.fullscreen #app > header .column { padding-right: 8px; }
   & #app > header h1 { padding: 0; font-size: 14px; font-weight: 600; gap: 10px; }
   & #app > header h1 img { width: 24px; height: 24px; }
-  & #app > header .icon-button:first-child { margin-left: -4px; }
+  & #app > header .column > .icon-button:first-child { margin-left: -4px; }
   &.backdrop #app > header :is(h1, .icon-button), &.backdrop .window-buttons span { opacity: 0.5; }
   & .window-buttons {
     position: fixed; inset: 0 0 auto auto; display: flex; margin: 0; padding: 0; border: 0; background: none; color: inherit;

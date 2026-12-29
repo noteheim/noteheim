@@ -58,7 +58,8 @@ jobs:
       fail-fast: false
       matrix:
         include:
-          - { name: macos, os: macos-15-intel, args: "--target universal-apple-darwin --bundles app,dmg", out: universal-apple-darwin/release }
+          # Built with an older SDK, the window would have the look from before macOS 26.
+          - { name: macos, os: macos-26-intel, args: "--target universal-apple-darwin --bundles app,dmg", out: universal-apple-darwin/release }
           - { name: windows, os: windows-2025, args: --bundles nsis, out: release }
           - { name: linux-amd64, os: ubuntu-24.04, arch: amd64, out: release }
           - { name: linux-arm64, os: ubuntu-24.04-arm, arch: arm64, out: release }
