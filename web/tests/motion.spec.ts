@@ -35,22 +35,31 @@ test("notes slide to their place, unless the system asks for less motion", async
     for (const text of ["one", "two", "three"]) await write(page, `${text} ${reducedMotion}`);
     await expect(page.getByTitle("Saved", { exact: true }).last()).toBeVisible();
     await page.waitForTimeout(400);
-    // The places the last note is drawn at on its way up.
+    // The places the last note is drawn at on its way up, and the slides that got to their end. A slow computer may not
+    // draw any place between the first and the last one.
     await page.evaluate((text) => {
       const w = window as any;
-      const top = () => [...document.querySelectorAll("article")].find((a) => a.textContent!.includes(text))!.getBoundingClientRect().top;
+      const note = [...document.querySelectorAll("article")].find((a) => a.textContent!.includes(text))!;
+      const top = () => note.getBoundingClientRect().top;
       w.tops = [top()];
+      w.slides = [];
+      note.animate = (...how) => {
+        const slide = Element.prototype.animate.apply(note, how);
+        slide.addEventListener("finish", () => w.slides.push(new DOMMatrix((how[0] as Keyframe[])[0].transform as string).f));
+        return slide;
+      };
       const step = () => (w.tops.push(top()), requestAnimationFrame(step));
       requestAnimationFrame(step);
     }, `three ${reducedMotion}`);
     await erase(page, `two ${reducedMotion}`);
     await expect(page.locator("article", { hasText: `two ${reducedMotion}` })).toHaveCount(0);
     await page.waitForTimeout(400);
-    const tops: number[] = await page.evaluate(() => (window as any).tops);
-    const places = new Set(tops.map(Math.round)).size;
+    const { tops, slides }: { tops: number[]; slides: number[] } = await page.evaluate(() => ({ tops: (window as any).tops, slides: (window as any).slides }));
     expect(Math.abs(tops.at(-1)! - tops[0])).toBeGreaterThan(20);
-    if (reducedMotion === "reduce") expect(places).toBe(2);
-    else expect(places).toBeGreaterThan(2);
+    if (reducedMotion === "reduce") {
+      expect(new Set(tops.map(Math.round)).size).toBe(2);
+      expect(slides).toEqual([]);
+    } else expect(slides.length).toBeGreaterThan(0);
   }
 });
 

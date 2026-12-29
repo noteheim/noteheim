@@ -8,6 +8,7 @@
 
 ### Changed
 - the Windows app looks like a Windows 11 app, in light and dark. The window has the Mica background, its buttons are in the bar with the logo and the search, and fields, menus, dialogs and scrollbars look like the system's own
+- the app for macOS has the look of macOS 26: the buttons at the top, the search and the text field are glass that floats over your notes, and menus, switches and dialogs have the new shapes. Older versions of macOS get it too, only the frame of the window stays as the system draws it
 - the Linux app keeps running when you close its window, like on Windows and macOS, so it opens again at once and reminders ring. To end it, choose "Quit" in its menu or press Ctrl+Q
 - a photo or video you open in the desktop apps covers the whole screen, and closing it gives the window its size back
 - things don't jump or blink anymore when they change. A deleted note folds away and the others slide into its place, and bars, photos you are adding, errors and rows in Settings come and go smoothly

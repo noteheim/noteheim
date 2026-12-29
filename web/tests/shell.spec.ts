@@ -134,3 +134,29 @@ for (const system of ["linux", "macos", "windows"] as const)
     expect(dialog.y + dialog.height).toBeLessThan(400);
     expect(dialog.x).toBeGreaterThan(0);
   });
+
+test("on macOS the notes go on under the bars, but the first, the last and a found one aren't covered", async ({ server, browser }) => {
+  const page = await desktop(server, browser, systems.macos, { viewport: { width: 480, height: 500 } });
+  const note = page.getByLabel("Note", { exact: true });
+  for (let i = 0; i < 20; i++) {
+    await note.fill(`note ${i}.`);
+    await note.press("Enter");
+  }
+  const box = async (selector: string) => (await page.locator(selector).boundingBox())!;
+  const free = async (text: string) => {
+    const bubble = (await page.locator(".bubble", { hasText: text }).boundingBox())!;
+    const [header, footer] = [await box("#app > header"), await box("footer")];
+    return bubble.y >= header.y + header.height && bubble.y + bubble.height <= footer.y;
+  };
+  await expect.poll(() => free("note 19.")).toBe(true);
+  // The text field grows and the last note makes room for it.
+  await note.fill("a\nb\nc\nd\ne");
+  await expect.poll(() => free("note 19.")).toBe(true);
+  await page.locator(".scroller").evaluate((e) => e.scrollTo(0, -1e6));
+  await expect.poll(() => free("note 0.")).toBe(true);
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.getByPlaceholder("Search messages and files").fill("note 9.");
+  await page.getByPlaceholder("Search messages and files").press("Enter");
+  await expect.poll(() => free("note 9.")).toBe(true);
+  expect((await box(".scroller")).height).toBe(500);
+});

@@ -292,9 +292,12 @@
     const el = document.getElementById(`m-${m.id}`);
     if (!el) return;
     // In the middle of what the list of matches leaves free. In a long note, the match itself is what counts.
-    const room = scroller.clientHeight - (listing ? (panel?.offsetHeight ?? 0) : 0);
+    // On macOS the bars are over the notes too, see shell.css.
+    const { scrollPaddingTop, scrollPaddingBottom } = getComputedStyle(scroller);
+    const over = listing && panel ? panel.offsetTop + panel.offsetHeight : parseFloat(scrollPaddingTop) || 0;
+    const room = scroller.clientHeight - over - (parseFloat(scrollPaddingBottom) || 0);
     const box = ((el.offsetHeight > room && el.querySelector("mark")) || el).getBoundingClientRect();
-    scroller.scrollTop += box.top - (scroller.getBoundingClientRect().bottom - room) - Math.max(8, (room - box.height) / 2);
+    scroller.scrollTop += box.top - (scroller.getBoundingClientRect().top + over) - Math.max(8, (room - box.height) / 2);
     flash(m.id);
   }
 
@@ -433,8 +436,10 @@
     <div class="column" in:fade>
       <button class="icon-button" aria-label="Cancel selection" onclick={() => (ui.selected = new Set())}><Icon name="close" /></button>
       <h1>{ui.selected.size} selected</h1>
-      <button class="icon-button" aria-label="Copy text" disabled={!chosen} onclick={copySelected}><Icon name="copy" /></button>
-      <button class="icon-button" aria-label="Delete" onclick={deleteSelected}><Icon name="trash" /></button>
+      <div class="tools">
+        <button class="icon-button" aria-label="Copy text" disabled={!chosen} onclick={copySelected}><Icon name="copy" /></button>
+        <button class="icon-button" aria-label="Delete" onclick={deleteSelected}><Icon name="trash" /></button>
+      </div>
     </div>
   {:else if searching}
     <div class="column" in:fade>
@@ -445,9 +450,11 @@
         oninput={() => (listing = true)} onclick={() => (listing = true)} onkeydown={searchKey}
       />
       {#if found.length}
-        <button class="icon-button" aria-label="Older match" disabled={index >= found.length - 1} onclick={() => go(index + 1)}><Icon name="older" /></button>
-        <span class="count" role="status">{index + 1} of {found.length}{store.complete ? "" : "+"}</span>
-        <button class="icon-button" aria-label="Newer match" disabled={index <= 0} onclick={() => go(index - 1)}><Icon name="newer" /></button>
+        <div class="tools">
+          <button class="icon-button" aria-label="Older match" disabled={index >= found.length - 1} onclick={() => go(index + 1)}><Icon name="older" /></button>
+          <span class="count" role="status">{index + 1} of {found.length}{store.complete ? "" : "+"}</span>
+          <button class="icon-button" aria-label="Newer match" disabled={index <= 0} onclick={() => go(index - 1)}><Icon name="newer" /></button>
+        </div>
       {/if}
       <label class={["icon-button", "calendar", { spare: found.length }]}>
         <Icon name="calendar" />
@@ -461,8 +468,10 @@
     <div class="column" in:fade>
       <h1 class="brand"><img src="/icon.svg" alt="" width="30" height="30" />Noteheim{#if status}<small role="status">{status}</small>{/if}</h1>
       {#if ui.update}<button class={["primary", "update", { busy: ui.updating }]} title="Noteheim {ui.update} is here" onclick={installUpdate} disabled={ui.updating}>{ui.updating ? "Updating…" : "Update"}</button>{/if}
-      <button class="icon-button" aria-label="Search" onclick={openSearch}><Icon name="search" /></button>
-      <button class="icon-button" aria-label="Settings" onclick={() => (ui.settings = true)}><Icon name="settings" /></button>
+      <div class="tools">
+        <button class="icon-button" aria-label="Search" onclick={openSearch}><Icon name="search" /></button>
+        <button class="icon-button" aria-label="Settings" onclick={() => (ui.settings = true)}><Icon name="settings" /></button>
+      </div>
     </div>
   {/if}
 </header>
@@ -534,6 +543,7 @@
   /* Only worth mentioning when it takes a while. */
   h1 small { font-size: 14px; font-weight: 400; color: var(--quiet); animation: appear 0.2s 1s both; }
   .update { flex: none; min-height: 34px; margin-right: 6px; padding: 0 14px; font-size: 15px; }
+  .tools { display: contents; }
   .stage { flex: 1; min-height: 0; position: relative; background: var(--canvas); overflow: hidden; }
   /* Five staff lines, the one decoration in the app. */
   .stage::before {

@@ -260,6 +260,13 @@
     return () => (ui.editing = null); // signed out
   });
 
+  /** On macOS the notes go on under it, and shell.css has to know how much of them it covers. */
+  function measure(footer: HTMLElement) {
+    const size = new ResizeObserver(() => document.documentElement.style.setProperty("--foot", `${footer.offsetHeight}px`));
+    size.observe(footer);
+    return () => size.disconnect();
+  }
+
   // The picker and its emoji list are only downloaded when first used.
   const emoji = (host: HTMLElement) => {
     void Promise.all([import("emoji-picker-element"), import("emoji-picker-element-data/en/emojibase/data.json?url")]).then(
@@ -277,7 +284,7 @@
 
 {#if dragging}<div class="drop" out:fade><p>Drop to save</p></div>{/if}
 
-<footer>
+<footer {@attach measure}>
   <div class="column">
     {#if ui.editing}
       <div class="editing" transition:grow>
