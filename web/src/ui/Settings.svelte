@@ -368,7 +368,7 @@
     {:else if page === "plan"}
       {#if account}
         <section>
-          <h2>{plan?.name ?? account.plan}{#if plan && account.plan !== "free"}, {plan.price}{/if}</h2>
+          <h2>{plan?.name ?? account.plan}{#if plan && account.plan !== "free"}, {(account.yearly && plan.year?.price) || plan.price}{/if}</h2>
           <meter min="0" max={account.space} value={account.used} aria-label="Space used"></meter>
           <p>
             {#if account.used > account.space * 0.9 && more}You've used {formatSpace(account.used)} of {formatSpace(account.space)}. {more.name} gives you {more.space} for {more.price}.

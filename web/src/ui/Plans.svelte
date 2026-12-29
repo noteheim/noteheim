@@ -22,12 +22,12 @@
   };
   void load();
 
-  async function get(id: PlanName) {
+  async function get(id: PlanName, yearly?: boolean) {
     if (busy) return;
     busy = true;
     failed = "";
     try {
-      const done = await buy(id);
+      const done = await buy(id, yearly);
       if (done) dialog.close();
       else if (done === false) ui.say("Finish it on the page that has just opened", 8000);
     } catch (e) {
@@ -56,11 +56,17 @@
     {#if failed}<p class="danger" role="alert">{failed}</p>{/if}
     {#if plans}
       {#if ui.plans && plans[ui.plans]}<p class="why">{plans[ui.plans]}</p>{/if}
-      <div class="plans" in:fade style:--rows={plans.rows.length + 4}>
+      <div class="plans" in:fade style:--rows={plans.rows.length + 5}>
         {#each plans.plans as p, i (p.id)}
+          {const yearly = $derived(p.id === mine && store.me?.yearly)}
+          {const [price, billed] = $derived(((yearly && p.year?.price) || p.price).split(", "))}
           <section class={[p.id, { mine: p.id === mine }]} aria-labelledby="plan-{p.id}">
             <svg viewBox="0 0 360 104" aria-hidden="true"><polygon points="0,105 0,98 180,18 360,98 360,105" /><path d="M4 96 204 7M356 96 156 7" /></svg>
-            <h2 id="plan-{p.id}">{p.name}<strong>{p.price.split(" ")[0]} <span>{p.price.split(" ").slice(1).join(" ")}</span></strong></h2>
+            <h2 id="plan-{p.id}">{p.name}<strong>{price.split(" ")[0]} <span>{price.split(" ").slice(1).join(" ")}</span></strong></h2>
+            <div class="billed">
+              {#if p.year && !yearly}{#if plans.soon}{p.year.button}{:else}<button onclick={() => get(p.id, true)} disabled={busy}>{p.year.button}</button>{/if}
+              {:else}{billed}{/if}
+            </div>
             <p>{p.note}</p>
             <div class="action">
               {#if p.id === mine}<Icon name="check" size={20} />Your plan
@@ -111,7 +117,12 @@
   .action { min-height: 60px; padding-bottom: 16px; display: flex; align-items: center; gap: 6px; font-weight: 600; }
   .action button { width: 100%; min-height: 44px; border-radius: 10px; background: #1c2326; color: #fff; font-weight: 600; }
   .power .action button { background: #fff; color: #1c2326; }
-  .action button:disabled { opacity: 0.5; cursor: default; }
+  .billed { font-size: 15px; line-height: 22px; font-weight: 600; }
+  /* Taller than it looks, for fingers. */
+  .billed button { position: relative; padding: 0; background: none; color: inherit; font: inherit; text-align: start; text-decoration: underline; text-decoration-color: var(--soft); text-underline-offset: 3px; }
+  .billed button::after { content: ""; position: absolute; inset: -11px 0; }
+  .billed button:hover { text-decoration-color: currentColor; }
+  :is(.action, .billed) button:disabled { opacity: 0.5; cursor: default; }
   .row { padding-block: 9px; font-size: 15px; font-weight: 500; }
   .row::before { content: ""; display: block; margin-bottom: 9px; border-top: 1px solid var(--rule); }
   small { display: block; font-size: 13px; font-weight: 400; color: var(--soft); }

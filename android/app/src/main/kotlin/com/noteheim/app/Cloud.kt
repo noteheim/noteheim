@@ -22,6 +22,8 @@ data class Account(
     /** Paid until then. */
     val until: Long? = null,
     val renews: Boolean = false,
+    /** Paid by the year, when it could be by the month too. */
+    val yearly: Boolean = false,
     val paid: Boolean = false,
     /** The plan has ended and there is more than fits. The oldest files will be deleted then. */
     val grace: Long? = null,
@@ -36,7 +38,8 @@ suspend fun setFull(full: String) = Repo.api.call<Unit>("PATCH", "/api/account",
  */
 @Serializable
 data class Plans(val plans: List<Plan>, val rows: List<Row>, val notes: List<Note>, val small: String, val links: String, val live: String = "", val lists: String = "", val soon: String = "") {
-    @Serializable data class Plan(val id: String, val name: String, val price: String, val space: String, val note: String, val button: String)
+    @Serializable data class Plan(val id: String, val name: String, val price: String, val space: String, val note: String, val button: String, val year: Year? = null)
+    @Serializable data class Year(val price: String, val button: String)
     @Serializable data class Row(val name: String, val values: List<String>)
     @Serializable data class Note(val title: String, val text: String)
 
@@ -53,7 +56,7 @@ suspend fun getPlans() = plans ?: Repo.api.call<Plans>("GET", "/plans.json").als
 @Serializable data class Confirm(val text: String, val yes: String)
 
 /** The page to pay on, or a question that needs a yes first. Neither when the plan has changed. */
-suspend fun buy(plan: String, agreed: Boolean = false) = Repo.api.call<WebPage>("POST", "/api/checkout", obj("plan" to plan, "agreed" to agreed))
+suspend fun buy(plan: String, agreed: Boolean = false, yearly: Boolean = false) = Repo.api.call<WebPage>("POST", "/api/checkout", obj("plan" to plan, "agreed" to agreed, "yearly" to yearly))
 suspend fun manage() = Repo.api.call<WebPage>("POST", "/api/portal").url
 
 @Serializable data class Space(val files: Int, val bytes: Long, val from: Long = 0, val to: Long = 0)

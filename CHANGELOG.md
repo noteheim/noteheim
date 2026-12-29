@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Power in Noteheim Cloud can be paid by the year, €100 instead of €120. If you already pay by the month, you can switch in Settings, Plan
+
 ### Changed
 - things don't jump or blink anymore when they change. A deleted note folds away and the others slide into its place, and bars, photos you are adding, errors and rows in Settings come and go smoothly
 - menus and dialogs also close with a short animation, and pages in Settings and steps of signing in follow each other without a blank moment
