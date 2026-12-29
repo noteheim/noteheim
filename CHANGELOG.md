@@ -17,6 +17,7 @@
 - the round button and other raised things on Android don't have a purple tint anymore
 - Enter in a checklist on Android makes another item also when the keyboard corrects the last word. Before, nothing happened
 - On a Mac, the Home key in a list item goes to the start of its text, not in front of its bullet or checkbox
+- in Safari and the app for macOS, recordings longer than 15 minutes that another app made in M4A show how loud they are. Before, their waveform could be flat
 
 ## [0.3.0] - 2026-12-28
 

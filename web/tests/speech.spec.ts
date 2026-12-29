@@ -34,7 +34,8 @@ async function device(server: Server, browser: Browser, text: string, waits = fa
   const page = await server.device(browser);
   await page.addInitScript(([text, waits]) => {
     const w = window as any;
-    w.asked = [];
+    // Not through `w`: after a reload that would be the new page, and the old one may still ask something.
+    const asked: object[] = (w.asked = []);
     const gate = waits ? new Promise<void>((r) => (w.go = r)) : Promise.resolve();
     w.Worker = class {
       onmessage?: (e: unknown) => void;
@@ -42,7 +43,7 @@ async function device(server: Server, browser: Browser, text: string, waits = fa
       say(data: unknown) { setTimeout(() => this.onmessage?.({ data })); }
       terminate() { this.onmessage = undefined; }
       postMessage(m: any) {
-        w.asked.push({ type: m.type, langs: m.langs, samples: m.pcm?.length });
+        asked.push({ type: m.type, langs: m.langs, samples: m.pcm?.length });
         if (m.type === "init") this.say({ type: "ready" });
         if (m.type === "listen") void gate.then(() => this.say({ type: "lang", lang: text ? "sk" : "" }));
         if (m.type === "read") this.say({ type: "progress", part: 0.5 }), this.say({ type: "text", text });

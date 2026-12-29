@@ -238,7 +238,11 @@ async function mp4(file: Blob): Promise<Cut> {
 
   const parts = boxes.filter((b) => b.type === "moof");
   if (parts.length) {
-    const id = view(track.trak.tkhd[0]).getUint32(track.trak.tkhd[0][8] ? 28 : 20);
+    const [tkhd] = track.trak.tkhd;
+    const id = view(tkhd).getUint32(tkhd[8] ? 28 : 20);
+    // A recorder writes that the track has no length, and Safari on a Mac doesn't decode that. This means it isn't known.
+    if (tkhd[8]) tkhd.fill(0xff, 36, 44);
+    else tkhd.fill(0xff, 28, 32);
     const usual = inside(all.mvex[0]).trex.map(view).find((t) => t.getUint32(12) === id)!;
     return async (at, share) => {
       const first = Math.floor(at * parts.length);
