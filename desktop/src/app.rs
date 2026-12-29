@@ -256,7 +256,8 @@ pub fn run() {
             std::process::exit(0); // never holds up the installer
         });
     }
-    let remembered = StateFlags::all() - StateFlags::VISIBLE;
+    // Older versions had the frame of the system on Windows, and it would come back.
+    let remembered = StateFlags::all() - StateFlags::VISIBLE - StateFlags::DECORATIONS;
     tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, _, _| show(app)))
         .plugin(tauri_plugin_opener::init())
@@ -288,10 +289,9 @@ pub fn run() {
                 .inner_size(480.0, 760.0)
                 .min_inner_size(320.0, 400.0)
                 .prevent_overflow() // a 768 px high laptop would hide the text field under the taskbar
-                .visible(!warm && !hidden)
+                .visible(!cfg!(windows) && !warm && !hidden)
                 .background_throttling(BackgroundThrottlingPolicy::Disabled) // reminders ring while it's hidden
                 .on_page_load(move |window, page| {
-                    #[cfg(target_os = "macos")]
                     crate::shell::refresh(&window);
                     if warm && page.event() == PageLoadEvent::Finished {
                         window.app_handle().exit(0);
@@ -301,10 +301,33 @@ pub fn run() {
             let window = window.disable_drag_drop_handler();
             #[cfg(target_os = "macos")]
             let window = window.title_bar_style(tauri::TitleBarStyle::Overlay).hidden_title(true);
-            let _window = window.center().build()?;
-            #[cfg(target_os = "macos")]
-            if let Err(e) = crate::shell::dress(&_window) {
+            #[cfg(windows)]
+            let window = window
+                .scroll_bar_style(tauri::webview::ScrollBarStyle::FluentOverlay)
+                .browser_accelerator_keys(false) // F5, Ctrl+P
+                .decorations(false)
+                .min_inner_size(400.0, 400.0); // the window buttons take a third of it
+            // The page is transparent there, see web/src/shell.css. Windows 10 has nothing to put behind it.
+            #[cfg(windows)]
+            let window = if windows_version::OsVersion::current().build >= 22000 {
+                use tauri::window::{Color, Effect, EffectsBuilder};
+                window
+                    .transparent(true)
+                    .background_color(Color(0, 0, 0, 0)) // white without it
+                    .effects(EffectsBuilder::new().effect(Effect::Mica).build())
+                    // Before the page is first painted, which is before its own scripts run.
+                    .initialization_script("new MutationObserver((_, o) => document.documentElement && (document.documentElement.classList.add('mica', 'windows'), o.disconnect())).observe(document, { childList: true })")
+            } else {
+                window
+            };
+            let window = window.center().build()?;
+            if let Err(e) = crate::shell::dress(&window) {
                 eprintln!("The window keeps its plain frame: {e}");
+            }
+            // Only now does it have its material. Until then one could see through it.
+            #[cfg(windows)]
+            if !warm && !hidden {
+                window.show()?;
             }
             #[cfg(feature = "tray")]
             if !warm {
@@ -317,7 +340,6 @@ pub fn run() {
             Ok(())
         })
         .on_window_event(|window, event| match event {
-            #[cfg(target_os = "macos")]
             tauri::WindowEvent::Resized(_) => {
                 if let Some(window) = window.get_webview_window("main") {
                     crate::shell::refresh(&window);

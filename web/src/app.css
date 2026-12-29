@@ -44,8 +44,8 @@ input, textarea { caret-color: var(--link); }
 [aria-checked="true"] .switch::before { translate: 16px 0; }
 button:disabled .switch { opacity: 0.5; }
 .icon-button, .primary, .secondary { transition: background-color 0.12s, opacity 0.12s, scale 0.12s; }
-/* The desktop apps on macOS and Linux have their own way of showing it, see shell.css. */
-:root:not(.macos, .linux) :is(.icon-button, .primary, .secondary):active:not(:disabled) { scale: 0.95; }
+/* The desktop apps have their own way of showing it, see shell.css. */
+:root:not(.macos, .linux, .windows) :is(.icon-button, .primary, .secondary):active:not(:disabled) { scale: 0.95; }
 .field { display: block; width: 100%; height: 44px; padding: 0 12px; border: 0; border-radius: 10px; background: var(--field); }
 @media (hover: hover) {
   .icon-button:hover { background: var(--field); color: var(--ink); }

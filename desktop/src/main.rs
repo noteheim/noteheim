@@ -8,7 +8,8 @@ mod linux;
 #[cfg(not(target_os = "linux"))]
 mod place;
 mod preview;
-#[cfg(target_os = "macos")]
+#[cfg(not(target_os = "linux"))]
+#[cfg_attr(windows, path = "shell_windows.rs")]
 mod shell;
 mod update;
 

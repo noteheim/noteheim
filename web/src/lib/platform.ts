@@ -7,7 +7,7 @@ import { ui } from "./ui.svelte";
 export const invoke = (command: string, args?: object, options?: object): Promise<any> => (window as any).__TAURI__.core.invoke(command, args, options);
 
 /** Whose look the desktop app takes on, see shell.css. */
-export const shell = !isDesktop ? "" : /Mac/.test(navigator.userAgent) ? "macos" : /Linux/.test(navigator.userAgent) ? "linux" : "";
+export const shell = !isDesktop ? "" : /Mac/.test(navigator.userAgent) ? "macos" : /Linux/.test(navigator.userAgent) ? "linux" : "windows";
 /** There the header bar isn't in the page, see desktop/src/linux.rs. */
 export const gtk = shell === "linux";
 

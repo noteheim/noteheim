@@ -12,6 +12,8 @@ if (shell) {
   // Like the system's own bars, the one of a window in the background is dimmed.
   addEventListener("focus", () => root.remove("backdrop"));
   addEventListener("blur", () => root.add("backdrop"));
+  // The webview's own menu has Refresh and Print. In a text field and on a selection it has Copy and Paste.
+  if (shell === "windows") addEventListener("contextmenu", (e) => (e.target as Element).closest("input, textarea, [contenteditable]") || `${getSelection()}` || e.preventDefault());
 }
 // Without a service worker the parts of an older version may be gone from the server.
 addEventListener("vite:preloadError", () => ui.say("Something couldn't be loaded. Open Noteheim again."));
