@@ -26,6 +26,9 @@ val UPGRADE = listOf(
     "INSERT OR REPLACE INTO meta VALUES ('unindexed', 1)",
 )
 
+/** From version 0.3 (4), whose search didn't know emoji and languages without spaces. */
+val REINDEX = UPGRADE.takeLast(1)
+
 /** Never replaces a newer version. */
 const val SAVE = "INSERT OR REPLACE INTO message SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE NOT EXISTS (SELECT 1 FROM message WHERE id = ?1 AND seq >= ?3)"
 
@@ -39,13 +42,13 @@ fun kind(m: Message) = if (parseSnippet(m) != null) SNIPPET else if (m.preview?.
 const val FOUND = 500
 
 /** This device's copy of everything. Rows hold the message as JSON next to the columns that are searched by. */
-class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 4) {
+class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 5) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
 
     override fun onCreate(db: SQLiteDatabase) = SCHEMA.forEach(db::execSQL)
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = UPGRADE.forEach(db::execSQL)
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = (if (from < 4) UPGRADE else REINDEX).forEach(db::execSQL)
 
     /** Fills what [UPGRADE] has added. */
     @Synchronized fun index() {
@@ -120,7 +123,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 4) {
         val wanted = words(query)
         if (wanted.isEmpty() && !snippets) return emptyList()
         index()
-        // Words have only letters and numbers, so there is nothing to escape.
+        // Words have only letters, numbers and emoji, so there is nothing to escape.
         val fits = listOfNotNull(
             "deleted = 0",
             "kind = $SNIPPET".takeIf { snippets },

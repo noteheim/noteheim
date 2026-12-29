@@ -93,7 +93,7 @@
         <legend>Options</legend>
         {#each options as option, i}
           <div class="option">
-            {#if on.quiz}<input class="tick" type="radio" name="right" aria-label="Option {i + 1} is correct" required disabled={!option.trim()} checked={right === i} onchange={() => (right = i)} />{/if}
+            {#if on.quiz}<input class="tick" type="radio" name="right" aria-label="Option {i + 1} is correct" required disabled={!option.trim()} checked={right === i && !!option.trim()} onchange={() => (right = i)} />{/if}
             <input class="field" aria-label="Option {i + 1}" placeholder={i < 2 ? `Option ${i + 1}` : "Add an option"} maxlength={OPTION} required={i < 2} pattern=".*\S.*" title="An option" autocomplete="off"
               bind:value={options[i]} oninput={typed} onkeydown={(e) => onkeydown(e, i)} onpaste={(e) => onpaste(e, i)} />
             {#if options.length > 2 && option.trim()}<button class="icon-button" type="button" aria-label="Remove option {i + 1}" onclick={() => drop(i)}><Icon name="close" size={20} /></button>{/if}

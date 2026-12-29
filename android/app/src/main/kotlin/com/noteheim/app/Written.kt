@@ -1,6 +1,7 @@
 package com.noteheim.app
 
 import com.noteheim.app.ui.address
+import com.noteheim.app.ui.href
 import com.noteheim.app.ui.trimLink
 import org.commonmark.ext.gfm.strikethrough.Strikethrough
 import org.commonmark.ext.gfm.tables.TableBlock
@@ -203,7 +204,7 @@ private class Walk(val text: String) {
                     val raw = text.substring(at, end)
                     if (!linked) for (m in address.each(raw)) {
                         val url = trimLink(raw.substring(m))
-                        add(Draw.Link, at + m.first, at + m.first + url.length, info = if (url.startsWith("www.")) "https://$url" else url)
+                        add(Draw.Link, at + m.first, at + m.first + url.length, info = href(url))
                     }
                     if (n.literal.length < raw.length) {
                         var i = raw.indexOf('\\')

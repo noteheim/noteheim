@@ -358,7 +358,7 @@ private fun Stamp(m: Message, op: Op?, color: Color, background: Color?) {
     ) {
         m.remind_at?.let { at ->
             Icon(Icons.bell.value, "Reminder", Modifier.size(14.dp), color)
-            Text(remember(at) { reminderLabel(context, at) }, Modifier.padding(end = 4.dp), color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
+            Text(remember(at, LocalToday.current) { reminderLabel(context, at) }, Modifier.padding(end = 4.dp), color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
         }
         Text(if (m.edited_at != null) "edited $time" else time, color = color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)
         // Only a change is worth a look, not the ones that scroll by.

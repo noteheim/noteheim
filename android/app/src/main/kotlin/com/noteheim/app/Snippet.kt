@@ -395,7 +395,7 @@ fun indent(all: String, from: Int, to: Int, back: Boolean): Change? {
     return Change(start, end, text, first, max(first, to + text.length - (end - start)))
 }
 
-private val ADDRESS = Regex("""https?://\S+""")
+private val ADDRESS = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 fun isAddress(text: String) = ADDRESS.matches(text)
 
 /** Selected words become a link to [url], and the cursor goes to what is missing. */

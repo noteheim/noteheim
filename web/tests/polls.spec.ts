@@ -184,6 +184,60 @@ test("names that only the author sees, and a correct answer", async ({ server, b
   await results(a).toEqual(["100% Sydney 1 Ann", "0% Canberra 0"]);
 });
 
+test("the correct answer can't be an empty option", async ({ server, browser }) => {
+  const a = await server.device(browser);
+  await create(a, "Capital of Italy?", ["Milan", "Turin", "Rome"], ["Set correct answer"], async () => {
+    const right = (n: number) => a.getByRole("radio", { name: `Option ${n} is correct` });
+    await right(3).check();
+    await a.getByLabel("Option 3", { exact: true }).fill("");
+    await expect(right(3)).not.toBeChecked();
+    await button(a, "Create").click();
+    await expect(a.getByRole("dialog", { name: "New poll" })).toBeVisible();
+    await a.getByLabel("Option 3", { exact: true }).fill("Rome");
+    await expect(right(3)).toBeChecked();
+    await a.getByLabel("Option 3", { exact: true }).fill("");
+    await a.getByLabel("Option 2", { exact: true }).fill("Rome");
+    await right(2).check();
+  });
+  await button(a, "Close").click();
+  await expect(card(a).getByRole("button", { name: "Vote" })).toBeVisible();
+  await expect(card(a)).not.toContainText("#poll");
+});
+
+test("everybody gets the option they have added, also at the same time", async ({ server, browser }) => {
+  const a = await server.device(browser);
+  await create(a, "Toppings", ["Ham", "Olives"], ["Allow multiple answers", "Allow adding options"]);
+  const { write } = await links(a);
+  const [ann, ben] = [await visit(browser, write), await visit(browser, write)];
+  const add = async (p: Page, text: string) => {
+    await button(p, "Add an option").click();
+    await p.keyboard.type(text);
+    await p.keyboard.press("Enter");
+  };
+  // Ben's option reaches Ann before the answer to her own.
+  await ann.route("**/api/shared/**", async (r) => {
+    if (r.request().method() !== "POST") return r.continue();
+    const answer = await r.fetch();
+    await add(ben, "Pineapple");
+    await expect(option(ann, "Pineapple")).toBeVisible();
+    await r.fulfill({ response: answer });
+  });
+  await add(ann, "Corn");
+  await expect(option(ann, "Corn")).toBeChecked();
+  await expect(option(ann, "Pineapple")).not.toBeChecked();
+});
+
+test("a selected poll is copied the way people read it", async ({ server, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium lets a test read the clipboard");
+  const a = await server.device(browser, { permissions: ["clipboard-read", "clipboard-write"] });
+  await create(a, "Where to eat?", ["Pizza", "Sushi"]);
+  await button(a, "Close").click();
+  await card(a).getByText("Where to eat?").click({ button: "right" });
+  await a.getByRole("menuitem", { name: "Select" }).click();
+  await button(a, "Copy text").click();
+  await expect.poll(() => a.evaluate(() => navigator.clipboard.readText())).toBe("Where to eat?\n○ Pizza\n○ Sushi");
+});
+
 test("options can be deleted, and their votes with them", async ({ server, browser }) => {
   const a = await server.device(browser);
   await create(a, "When?", ["Monday", "Tuesday", "Friday"], ["Allow revoting"]);

@@ -29,7 +29,9 @@ export async function sendFile(f: FileInfo, { file, thumb }: Upload, signal: Abo
     }
   }
   if (thumb) {
-    await fetch(`${server.url}/api/files/${f.id}/thumb`, { method: "PUT", headers: headers(), body: await sealThumb(f.key, thumb), signal });
+    const res = await fetch(`${server.url}/api/files/${f.id}/thumb`, { method: "PUT", headers: headers(), body: await sealThumb(f.key, thumb), signal });
+    // Without it the picture is only slower. A proxy that allows only smaller requests would refuse it forever.
+    if (!res.ok && res.status !== 413) throw refusal(res.status, await res.text());
   }
 }
 

@@ -26,6 +26,14 @@
 - Enter in a checklist on Android makes another item also when the keyboard corrects the last word. Before, nothing happened
 - On a Mac, the Home key in a list item goes to the start of its text, not in front of its bullet or checkbox
 - in Safari and the app for macOS, recordings longer than 15 minutes that another app made in M4A show how loud they are. Before, their waveform could be flat
+- text you are writing in a note on Android isn't lost when the system closes the app, when you share something into it, or when the note is deleted on another device
+- when you set a reminder on Android and notifications are turned off, the app tells you and opens the settings. In the web and desktop apps, a reminder in another year shows the year
+- search on Android finds emoji, letters like ł, ø and đ, and words inside a Chinese, Japanese or Thai sentence
+- links don't include the quote, bracket or "…" after them, "Https://" works too, and "Awww..." isn't a link on Android anymore
+- "Today" changes to "Yesterday" on Android also when the app stays open overnight
+- polls - an empty option can't be the correct answer, two people can add an option at the same time, and copying a selected poll leaves out its settings
+- notes deleted on another device disappear from the selection and from search results
+- a photo's small version is sent again if the server didn't take it, and you can delete a new item in a shared checklist also without a connection
 
 ## [0.3.0] - 2026-12-28
 

@@ -109,6 +109,9 @@ object Repo {
 
     /** Something to tell that is too long for a toast. */
     val notice = MutableStateFlow("")
+
+    /** Deleted since the app was started, for a search or a selection that has them from before that. */
+    val gone = MutableStateFlow<Set<String>>(emptySet())
     val signedOut = MutableSharedFlow<Unit>(extraBufferCapacity = 1)
 
     private var cursor = 0L
@@ -452,6 +455,7 @@ object Repo {
     private fun show(incoming: List<Message>) {
         if (incoming.isEmpty()) return
         shown++
+        gone.update { it + incoming.filter { m -> m.deleted }.map { m -> m.id } }
         val have = messages.value
         messages.value = merge(
             have, incoming,
@@ -462,12 +466,14 @@ object Repo {
 
     private fun hide(id: String) {
         shown++
+        gone.update { it + id }
         messages.update { all -> all.filter { it.id != id } }
     }
 
     /** Nothing is known to be on this phone anymore. */
     private fun unload() {
         shown++
+        gone.value = emptySet()
         messages.value = emptyList()
         cursor = 0
         complete.value = false
@@ -741,6 +747,7 @@ object Repo {
     }
 
     fun edit(id: String, body: String) {
+        dequeue(outbox.value.filter { it.id == id && it.kind == Kind.Edit && !it.quiet && it.error != null }) // what was refused would stay in the way
         // A change to a message that is still being sent has to wait for it, in the same lane.
         enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text)
     }
@@ -866,7 +873,18 @@ object Repo {
 
     private suspend fun refused(op: Op, e: ApiException) {
         // Nobody loses what they have written for minutes. In a note that is gone there is nothing to try again though.
-        if (op.kind != Kind.Create && !(op.base != null && e.status != 404 && parseSnippet(op.body) != null)) {
+        val typed = op.kind == Kind.Edit && !op.quiet
+        if (typed && e.status == 404) {
+            val changes = outbox.value.filter { it.id == op.id }
+            val body = changes.last { it.kind == Kind.Edit }.body
+            dequeue(changes)
+            if (body.isNotEmpty()) {
+                notice.value = "This note was deleted on another device. What you wrote is a new note."
+                send(body)
+            }
+            return
+        }
+        if (op.kind != Kind.Create && !((typed || op.base != null && parseSnippet(op.body) != null) && e.status != 404)) {
             dequeue(listOf(op))
             if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
             if (op.base != null) notice.value = "The ${if (parseSnippet(op.body) == null) "checklist" else "snippet"} couldn't be saved. ${e.message}"
@@ -1030,6 +1048,7 @@ object Repo {
             if (now.stored) break
             // Another device has changed the note in the meantime. Again, with what it says now.
         }
+        if (m.deleted && edited && !op.quiet) throw ApiException(404, "This note no longer exists.")
         return m
     }
 

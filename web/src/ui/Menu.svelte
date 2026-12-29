@@ -23,7 +23,7 @@
     const m = message;
     const target = file ?? (m.files.length === 1 ? m.files[0] : undefined);
     const sent = !store.pending(m.id);
-    const [link] = (/https?:\/\/[^\s<>"]+/.exec(m.body) ?? []).map(trimLink);
+    const [link] = (/https?:\/\/[^\s<>"]+/i.exec(m.body) ?? []).map(trimLink);
     const list: Item[] = [];
     const place = current(m);
     const checks = m.files.length ? null : parseList(m.body);

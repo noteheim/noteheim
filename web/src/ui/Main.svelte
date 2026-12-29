@@ -5,6 +5,7 @@
   import { isSnippet, parseSnippet, unmarked } from "../lib/snippet";
   import { copy, gtk, installUpdate, isTouch, onHeader, onReminder, setHeader } from "../lib/platform";
   import { parsePlace, readable } from "../lib/geo";
+  import { parsePoll } from "../lib/poll";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/outbox";
   import { clock, fold, matcher, matches } from "../lib/text";
@@ -222,7 +223,7 @@
     if (!results) return [];
     const here = new Map(store.visible.map((m) => [m.id, m]));
     const oldest = store.messages[0]?.created_at ?? Infinity;
-    return results.flatMap((m) => here.get(m.id) ?? (m.created_at < oldest ? m : []));
+    return results.flatMap((m) => here.get(m.id) ?? (m.created_at < oldest && !store.gone.has(m.id) ? m : []));
   });
   const index = $derived(Math.min(at, found.length - 1));
   const current = $derived<Message | undefined>(found[index]);
@@ -389,8 +390,12 @@
   }
 
   const selected = $derived(store.visible.filter((m) => ui.selected.has(m.id)));
+  // One of them may be deleted on another device.
+  $effect(() => {
+    if (selected.length < ui.selected.size) ui.selected = new Set(selected.map((m) => m.id));
+  });
   /** Files have no text to copy. */
-  const chosen = $derived(selected.map((m) => (parsePlace(m.body) ? readable(m.body) : m.body)).filter(Boolean).join("\n\n"));
+  const chosen = $derived(selected.map((m) => (parsePlace(m.body) || parsePoll(m.body) ? readable(m.body) : m.body)).filter(Boolean).join("\n\n"));
   async function copySelected() {
     await copy(chosen);
     ui.selected = new Set();
