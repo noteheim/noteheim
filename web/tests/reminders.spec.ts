@@ -22,6 +22,7 @@ async function remind(p: Page, at: number, item = "Remind me") {
   await menu(p, item);
   await p.getByRole("dialog").getByLabel("Remind me").fill(await local(p, at));
   await p.getByRole("dialog").getByRole("button", { name: "Save" }).click();
+  await expect(p.getByRole("dialog")).toHaveCount(0); // it fades, with a Save button in it
 }
 
 test("the server hears when a reminder changes, to tell closed phones", async ({ server, browser }) => {
