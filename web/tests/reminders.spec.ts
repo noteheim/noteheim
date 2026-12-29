@@ -73,7 +73,6 @@ test("a reminder set on one device rings on the other one", async ({ server, bro
   await expect(saved(pc)).toHaveCount(1);
   const time = await bell(pc).textContent();
   await phone.context().setOffline(false);
-  await phone.clock.runFor(60_000);
   for (const p of [pc, phone]) {
     await expect(p.locator("article")).toContainText("oat milk");
     await expect(p.getByText("edited")).toHaveCount(1);
@@ -140,7 +139,6 @@ test("a reminder set without a connection rings before there is one", async ({ s
   await expect(rung(page)).toHaveCount(0);
   // Not again when the server hears about it.
   await page.context().setOffline(false);
-  await page.clock.runFor(60_000);
   await expect(saved(page)).toHaveCount(1);
   await page.clock.runFor(6000);
   await expect(rung(page)).toHaveCount(0);

@@ -19,7 +19,8 @@ let loaded = false;
 let renewed = false;
 
 export function track(m: Message) {
-  if (!loaded || (m.remind_at && !m.deleted)) tracked.set(m.id, m);
+  // What the server says can be older than a reminder that is still in the outbox.
+  if (!loaded || (!m.deleted && (m.remind_at || store.reminding(m.id)))) tracked.set(m.id, m);
   else tracked.delete(m.id);
 }
 
@@ -41,6 +42,9 @@ export async function load() {
   store.push = canPush && Notification.permission === "granted" && !!(await subscription());
   loaded = true;
   for (const m of tracked.values()) track(m);
+  // Shows what was missed right away. With push it waits for the next round, which knows whether the server is there.
+  // The first time, ring() also notes since when the device is signed in, and what is due before that doesn't ring.
+  if (!store.push || !localStorage.getItem("rung")) ring();
   void renew();
 }
 
