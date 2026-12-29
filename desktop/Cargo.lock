@@ -2459,6 +2459,8 @@ dependencies = [
  "uuid",
  "webkit6",
  "webp",
+ "windows",
+ "windows-version",
 ]
 
 [[package]]

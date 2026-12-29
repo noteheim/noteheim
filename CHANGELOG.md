@@ -7,6 +7,7 @@
 - "About" in Settings of the web, Windows, macOS and Android apps, with the version, the license and links to the website, the source code and reporting a problem. The Linux app has it in the menu of its window
 
 ### Changed
+- the Windows app looks like a Windows 11 app, in light and dark. The window has the Mica background, its buttons are in the bar with the logo and the search, and fields, menus, dialogs and scrollbars look like the system's own
 - the Linux app keeps running when you close its window, like on Windows and macOS, so it opens again at once and reminders ring. To end it, choose "Quit" in its menu or press Ctrl+Q
 - a photo or video you open in the desktop apps covers the whole screen, and closing it gives the window its size back
 - things don't jump or blink anymore when they change. A deleted note folds away and the others slide into its place, and bars, photos you are adding, errors and rows in Settings come and go smoothly
@@ -17,6 +18,8 @@
 
 ### Fixed
 - the app for macOS doesn't freeze for a moment when you open a big photo
+- F5, Ctrl+P and a right click outside of a note in the Windows app don't do what they do in a browser anymore, like reloading or printing the page
+- Escape closes the emoji picker
 - the round button and other raised things on Android don't have a purple tint anymore
 - Enter in a checklist on Android makes another item also when the keyboard corrects the last word. Before, nothing happened
 - On a Mac, the Home key in a list item goes to the start of its text, not in front of its bullet or checkbox

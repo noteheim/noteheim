@@ -2,7 +2,7 @@
   import { untrack } from "svelte";
   import { key as current, setKey, type SignedIn } from "../lib/account";
   import { api, isDesktop } from "../lib/api";
-  import { checkForUpdate } from "../lib/platform";
+  import { checkForUpdate, shell } from "../lib/platform";
   import "../lib/linked";
   import { resumeLive } from "../lib/live.svelte";
   import { transcribeAll } from "../lib/speech.svelte";
@@ -13,6 +13,7 @@
   import { fade, move, onTop, ui } from "../lib/ui.svelte";
   import Ask from "./Ask.svelte";
   import Main from "./Main.svelte";
+  import WindowButtons from "./WindowButtons.svelte";
 
   let signIn = $state(!store.me || !(current || store.local));
 
@@ -66,6 +67,7 @@
   }
 </script>
 
+{#if shell === "windows"}<WindowButtons />{/if}
 {#if signIn}
   {#await import("./SignIn.svelte") then { default: SignIn }}<SignIn done={signedIn} back={() => (signIn = false)} />{/await}
 {:else}

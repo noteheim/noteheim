@@ -1,6 +1,6 @@
-/* The desktop app on macOS and Linux looks like the other apps there. Browsers and Windows never have these classes. */
+/* The desktop app looks like the other apps of the system. Browsers never have these classes. */
 
-:root:is(.macos, .linux) {
+:root:is(.macos, .linux, .windows) {
   user-select: none;
   -webkit-user-select: none;
 
@@ -201,4 +201,149 @@
   & main h1 { font-size: 20pt; font-weight: 800; }
   & main .primary, & main .secondary { min-height: 44px; border-radius: 9999px; }
   & .toast { border-radius: 150px; padding: 11px 18px; background: #505053; box-shadow: 0 1px 3px 1px rgb(0 0 6 / 0.07), 0 2px 6px 2px rgb(0 0 6 / 0.03); }
+}
+
+/* ---------- Windows, where the page also has the window buttons. The values are from WinUI 3. ---------- */
+
+:root.windows {
+  --canvas: light-dark(#f3f3f3, #202020);
+  --staff: light-dark(rgb(0 0 0 / 0.035), rgb(255 255 255 / 0.035));
+  --layer: light-dark(rgb(255 255 255 / 0.5), rgb(58 58 58 / 0.3));
+  --bar: light-dark(#f9f9f9, #2c2c2c);
+  --dialog: light-dark(#f3f3f3, #202020);
+  --card: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.05));
+  --field: light-dark(rgb(0 0 0 / 0.05), rgb(255 255 255 / 0.06));
+  --control: light-dark(rgb(255 255 255 / 0.7), rgb(255 255 255 / 0.06));
+  --hover: light-dark(rgb(0 0 0 / 0.037), rgb(255 255 255 / 0.06));
+  --pressed: light-dark(rgb(0 0 0 / 0.024), rgb(255 255 255 / 0.042));
+  --stroke: light-dark(rgb(0 0 0 / 0.058), rgb(255 255 255 / 0.07));
+  --edge: light-dark(rgb(0 0 0 / 0.16), rgb(255 255 255 / 0.093));
+  --strong: light-dark(rgb(0 0 0 / 0.446), rgb(255 255 255 / 0.545));
+  --note: light-dark(#fff3c9, #37373a);
+  --note-code: light-dark(#f3dfa0, #29292b);
+  --ink: light-dark(rgb(0 0 0 / 0.896), #ffffff);
+  --quiet: light-dark(rgb(0 0 0 / 0.606), rgb(255 255 255 / 0.786));
+  --quiet-on-note: light-dark(#7a6420, rgb(255 255 255 / 0.7));
+  --danger: light-dark(#c42b1c, #ff99a4);
+  --line: light-dark(rgb(0 0 0 / 0.08), rgb(255 255 255 / 0.084));
+  --dim: rgb(0 0 0 / 0.3);
+  font: 14px/20px "Segoe UI Variable Text", "Segoe UI", "Segoe UI Emoji", sans-serif;
+
+  /* The window has its material behind the page. */
+  &.mica { --canvas: transparent; }
+
+  & :focus-visible { outline: 2px solid var(--ink); outline-offset: 1px; }
+  & .icon-button { width: 36px; height: 36px; border-radius: 4px; color: inherit; transition: background 83ms; }
+  & .icon-button svg { width: 20px; height: 20px; stroke-width: 1.5; }
+  & .icon-button:hover { background: var(--hover); color: inherit; }
+  & .icon-button:active { background: var(--pressed); color: var(--quiet); }
+  & :is(.primary, .secondary) { min-height: 32px; padding: 0 11px; border-radius: 4px; font-weight: 400; transition: background 83ms; }
+  & .primary { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.08), inset 0 -1px rgb(0 0 0 / 0.2); }
+  & .primary:hover:enabled { background: color-mix(in srgb, var(--marigold) 90%, transparent); }
+  & .primary:active:enabled { background: color-mix(in srgb, var(--marigold) 80%, transparent); }
+  & .secondary { background: var(--control); box-shadow: inset 0 0 0 1px var(--stroke), inset 0 -1px var(--stroke); }
+  & .secondary:hover:enabled { background: light-dark(rgb(249 249 249 / 0.5), rgb(255 255 255 / 0.084)); }
+  & .secondary:active:enabled { background: light-dark(rgb(249 249 249 / 0.3), rgb(255 255 255 / 0.033)); color: var(--quiet); }
+  & .field {
+    height: 32px; padding: 0 11px; border-radius: 4px; background: var(--control);
+    box-shadow: inset 0 0 0 1px var(--stroke), inset 0 -1px var(--strong);
+    &:is(input, textarea):focus { outline: 0; background: light-dark(#ffffff, rgb(30 30 30 / 0.7)); box-shadow: inset 0 0 0 1px var(--stroke), inset 0 -2px var(--marigold); }
+  }
+  & .switch { width: 40px; height: 20px; padding: 4px; border-radius: 10px; background: none; box-shadow: inset 0 0 0 1px var(--strong); }
+  & .switch::before { width: 12px; height: 12px; background: var(--quiet); box-shadow: none; }
+  & [aria-checked="true"] .switch { background: var(--marigold); box-shadow: none; }
+  & [aria-checked="true"] .switch::before { translate: 20px 0; background: var(--on-marigold); }
+  & .tick { border-width: 1px; border-radius: 4px; }
+  & .tick[type="radio"] { border-radius: 50%; }
+  & :is(.stamp, .count, .size, .site, .badge, .problem, small, dt, time, .stage h2) { font-size: 12px; line-height: 16px; }
+  & :is(code, pre) { font: 13px/1.45 "Cascadia Mono", Consolas, monospace; }
+
+  /* The window is moved by what isn't a button in it. */
+  & #app > header, & dialog .bar { app-region: drag; }
+  & :is(#app > header, dialog .bar) :is(button, input, label), & dialog, & .menu { app-region: no-drag; }
+  /* The window buttons are in the last 138 px, see desktop/src/shell_windows.rs. */
+  & #app > header .column { min-height: 48px; padding: 0 142px 0 12px; gap: 4px; }
+  &.fullscreen #app > header .column { padding-right: 8px; }
+  & #app > header h1 { padding: 0; font-size: 14px; font-weight: 600; gap: 10px; }
+  & #app > header h1 img { width: 24px; height: 24px; }
+  & #app > header .icon-button:first-child { margin-left: -4px; }
+  &.backdrop #app > header :is(h1, .icon-button), &.backdrop .window-buttons span { opacity: 0.5; }
+  & .window-buttons {
+    position: fixed; inset: 0 0 auto auto; display: flex; margin: 0; padding: 0; border: 0; background: none; color: inherit;
+    & button { width: 46px; height: 48px; font: 10px/1 "Segoe Fluent Icons", "Segoe MDL2 Assets"; transition: background 83ms; }
+  }
+  &.fullscreen .window-buttons { display: none; }
+  /* The photo editor is always dark. */
+  &:has(dialog[open] > .bar) .window-buttons { color-scheme: dark; color: #ffffff; }
+  &[data-button^="minimize"] .minimize, &[data-button^="maximize"] .maximize { background: var(--hover); }
+  &[data-button="minimize pressed"] .minimize, &[data-button="maximize pressed"] .maximize { background: var(--pressed); color: var(--quiet); }
+  &[data-button^="close"] .window-buttons .close { background: #c42b1c; color: #ffffff; }
+  &[data-button="close pressed"] .window-buttons .close { background: rgb(196 43 28 / 0.9); color: rgb(255 255 255 / 0.7); }
+  & .results { background: var(--bar); border-radius: 0 0 8px 8px; box-shadow: 0 0 0 1px var(--stroke), 0 8px 16px rgb(0 0 0 / 0.14); }
+  & .results button { border-radius: 4px; }
+
+  /* The content is a layer on the material, with a line around it. */
+  & #app > .stage { background: var(--layer); box-shadow: 0 -1px var(--stroke), 0 1px var(--stroke); }
+  & .stage h2 span { border-radius: 4px; background: var(--bar); box-shadow: 0 0 0 1px var(--stroke); color: var(--quiet); font-weight: 600; }
+  & .bubble, & .bare .album { border-radius: 8px 8px 4px 8px; }
+  & .bubble { box-shadow: 0 0 0 1px var(--stroke); }
+  & .bubble:is(.big, .bare) { box-shadow: none; }
+  & .badge { border-radius: 4px; }
+  & .jump { border-radius: 50%; background: var(--bar); box-shadow: 0 0 0 1px var(--stroke), 0 4px 8px rgb(0 0 0 / 0.14); }
+
+  & footer .row { gap: 4px; padding: 8px; }
+  & footer textarea {
+    min-height: 36px; padding: 8px 11px; line-height: 20px; border-radius: 4px; background: var(--control);
+    box-shadow: inset 0 0 0 1px var(--stroke), inset 0 -1px var(--strong);
+    &:focus { background: light-dark(#ffffff, rgb(30 30 30 / 0.7)); box-shadow: inset 0 0 0 1px var(--stroke), inset 0 -2px var(--marigold); }
+    &:focus-visible { outline: 0; }
+  }
+  & footer :is(.send, .mic) { width: 36px; height: 36px; border-radius: 4px; }
+  & footer :is(.send, .mic) svg { width: 18px; height: 18px; }
+  & footer .bar { inset: auto 48px 8px 8px; height: 36px; }
+
+  /* Flyouts */
+  & .menu, & .picker { border-radius: 8px; background: var(--bar); box-shadow: 0 0 0 1px var(--stroke), 0 8px 16px rgb(0 0 0 / 0.14); }
+  & emoji-picker { width: 100%; --num-columns: 9; --input-border-color: var(--strong); --input-border-radius: 4px; --input-placeholder-color: var(--quiet); --button-hover-background: var(--hover); --button-active-background: var(--pressed); }
+  & .menu {
+    min-width: 160px; padding: 4px;
+    & button { min-height: 32px; padding: 0 11px; gap: 12px; border-radius: 4px; font-size: 14px; }
+    & svg { width: 16px; height: 16px; }
+    & button:is(:hover, :focus-visible) { background: var(--hover); }
+    & button:active { background: var(--pressed); }
+  }
+
+  & dialog:not([aria-label]) { border-radius: 8px; background: var(--dialog); box-shadow: 0 0 0 1px light-dark(rgb(117 117 117 / 0.4), rgb(117 117 117 / 0.4)), 0 32px 64px rgb(0 0 0 / 0.19), 0 2px 21px rgb(0 0 0 / 0.15); }
+  & dialog::backdrop { background: rgb(0 0 0 / 0.3); }
+  & dialog h1 { font: 600 20px/28px "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+  & dialog h2 { font-size: 14px; font-weight: 600; }
+  &:root dialog[aria-labelledby="settings-title"] nav { border-radius: 4px; box-shadow: 0 0 0 1px var(--stroke); }
+  & dialog nav .row { min-height: 56px; padding: 8px 16px; }
+  & dialog nav .row:hover { background: var(--hover); }
+  & dialog[role="alertdialog"] {
+    padding: 24px;
+    & p { margin-bottom: 16px; }
+    & button { flex: 1; }
+    & .danger { background: light-dark(#c42b1c, #ff99a4); color: light-dark(#ffffff, #000000); font-weight: 400; }
+    & .danger:hover:enabled { background: color-mix(in srgb, light-dark(#c42b1c, #ff99a4) 90%, transparent); }
+  }
+
+  /* None of them gets under the window buttons. What fills a narrow window has an empty bar there. */
+  & dialog:not([aria-label], [aria-labelledby="settings-title"], [aria-labelledby="plans-title"]) { --top: clamp(52px, 8dvh, 70px); max-height: calc(100% - 104px); }
+  & dialog[aria-label]:has(> header) { height: calc(100dvh - 104px); }
+  & dialog .bar { min-height: 48px; padding-right: 142px; }
+  &.fullscreen dialog .bar { padding-right: 8px; }
+  @media (max-width: 700px) {
+    & dialog[aria-label]:has(> header) { height: 100dvh; }
+    & dialog[aria-label]:has(> header)::before { content: ""; flex: none; height: 48px; app-region: drag; }
+  }
+  @media (max-width: 600px) {
+    & dialog:is([aria-labelledby="list-title"], [aria-labelledby="poll-title"]) { max-height: none; }
+    & dialog:is([aria-labelledby="list-title"], [aria-labelledby="poll-title"])::before { content: ""; display: block; flex: none; height: 48px; app-region: drag; }
+  }
+
+  & main { background: var(--canvas); }
+  & main form { width: min(100%, 320px); }
+  & main h1 { font: 600 28px/36px "Segoe UI Variable Display", "Segoe UI", sans-serif; }
+  & .toast { border-radius: 8px; padding: 10px 16px; font-size: 14px; background: light-dark(#2c2c2c, #3a3a3a); box-shadow: 0 8px 16px rgb(0 0 0 / 0.14); }
 }

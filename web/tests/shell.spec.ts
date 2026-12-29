@@ -27,9 +27,32 @@ async function desktop(server: Server, browser: Browser, ua: string, options = {
 for (const [system, ua] of Object.entries(systems))
   test(`the desktop app on ${system} has the right header bar`, async ({ server, browser }) => {
     const page = await desktop(server, browser, ua);
-    await expect(page.locator("html")).toHaveClass({ linux: /\blinux\b/, macos: /\bmacos\b/, windows: /^(?!.*\b(linux|macos)\b)/ }[system]!);
+    await expect(page.locator("html")).toHaveClass({ linux: /\blinux\b/, macos: /\bmacos\b/, windows: /\bwindows\b/ }[system]!);
     const logo = page.locator("header h1 img");
-    if (system !== "linux") return void (await expect(logo).toBeVisible());
+    if (system === "macos") return void (await expect(logo).toBeVisible());
+    if (system === "windows") {
+      await expect(logo).toBeVisible();
+      // The window buttons are in it, in the corner.
+      const box = async (name: string) => (await page.locator(`[aria-label="${name}"]`).first().boundingBox())!;
+      const [settings, minimize, close] = [await box("Settings"), await box("Minimize"), await box("Close window")];
+      expect(settings.x + settings.width).toBeLessThanOrEqual(minimize.x);
+      expect([close.x + close.width, close.y]).toEqual([page.viewportSize()!.width, 0]);
+      // A checklist fills a narrow window, but not that corner.
+      await page.setViewportSize({ width: 480, height: 700 });
+      await page.locator("footer button").first().click();
+      await page.getByRole("menuitem", { name: "Checklist" }).click();
+      expect((await page.getByRole("button", { name: "Done" }).boundingBox())!.y).toBeGreaterThanOrEqual(close.height);
+      await page.keyboard.press("Escape");
+      // The webview's own menu has Refresh and Print in it.
+      const menu = (selector: string) => page.locator(selector).evaluate((e) => e.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true })));
+      expect(await menu("#app > header")).toBe(false);
+      expect(await menu("footer textarea")).toBe(true);
+      await page.getByRole("button", { name: "Emoji" }).click();
+      await expect(page.locator("emoji-picker")).toBeVisible();
+      await page.keyboard.press("Escape");
+      await expect(page.locator("emoji-picker")).toHaveCount(0);
+      return;
+    }
     // It's a part of the window there, which tells the page what was chosen in it.
     await expect(page.locator("#app > header")).toHaveCount(0);
     await expect.poll(() => page.evaluate(() => (window as any).header)).toMatchObject({ chat: true, status: "" });
@@ -87,7 +110,7 @@ test("a big photo in the app for macOS is shown as large as the screen, and whol
   await expect(page.locator(".stage.zoomed")).toHaveCount(1);
 });
 
-for (const system of ["linux", "macos"] as const)
+for (const system of ["linux", "macos", "windows"] as const)
   test(`plans on ${system} don't cover the window buttons`, async ({ server, browser }) => {
     const page = await desktop(server, browser, systems[system], { viewport: { width: 480, height: 400 } });
     await page.context().route("**/api/me", async (r) => r.fulfill({ json: { ...(await (await r.fetch()).json()), plan: "free" } }));

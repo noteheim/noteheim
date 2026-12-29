@@ -221,6 +221,7 @@
 
   // Typing anywhere starts a note.
   function typeAnywhere(e: KeyboardEvent) {
+    if (e.key === "Escape" && picker && !elsewhere()) return (picker = false), input.focus();
     if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey || elsewhere() || recording || adding || ui.menu || ui.selected.size) return;
     if (e.key === " " && document.activeElement?.matches("button, a, audio, video")) return;
     input.focus();
