@@ -1,4 +1,6 @@
 import { expect, type Browser } from "@playwright/test";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
 import { test, type Server } from "./server";
 
 const systems = { linux: "X11; Linux x86_64", macos: "Macintosh; Intel Mac OS X 10_15_7", windows: "Windows NT 10.0; Win64; x64" };
@@ -11,7 +13,7 @@ async function desktop(server: Server, browser: Browser, ua: string, options = {
     w.header = null;
     w.listeners = {};
     w.__TAURI__ = {
-      core: { invoke: async (command: string, args: object) => (command === "header" && (w.header = args), null) },
+      core: { invoke: async (command: string, args: object) => (command === "header" && (w.header = args), command === "fullscreen" && (w.full = args), null) },
       event: { listen: async (name: string, f: Function) => ((w.listeners[name] = f), () => {}) },
     };
   });
@@ -38,6 +40,24 @@ for (const [system, ua] of Object.entries(systems))
     await choose("settings");
     await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
   });
+
+test("a photo in the desktop app covers the whole screen, and the chat stays as it was", async ({ server, browser }) => {
+  const page = await desktop(server, browser, systems.linux, { viewport: { width: 480, height: 600 } });
+  const full = () => page.evaluate(() => (window as any).full);
+  const chat = page.locator("#app");
+  const sample = readFileSync(join(import.meta.dirname, "../public/icon-512.png"));
+  await page.locator("input[type=file]").first().setInputFiles({ name: "a.png", mimeType: "image/png", buffer: sample });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: /^Open / }).click();
+  await expect.poll(full).toEqual({ on: true });
+  await page.setViewportSize({ width: 1280, height: 800 });
+  expect(await page.getByRole("dialog").boundingBox()).toEqual({ x: 0, y: 0, width: 1280, height: 800 });
+  expect(await chat.evaluate((e: HTMLElement) => [e.offsetWidth, e.offsetHeight])).toEqual([480, 600]);
+  await page.keyboard.press("Escape");
+  await expect.poll(full).toEqual({ on: false });
+  await expect(page.getByRole("dialog")).toHaveCount(0);
+  await expect.poll(() => chat.evaluate((e: HTMLElement) => [e.offsetWidth, e.offsetHeight])).toEqual([1280, 800]);
+});
 
 for (const system of ["linux", "macos"] as const)
   test(`plans on ${system} don't cover the window buttons`, async ({ server, browser }) => {

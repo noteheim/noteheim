@@ -167,7 +167,10 @@ fn web_view(key: &str) -> webkit::WebView {
         }
         menu.n_items() == 0
     });
-    web.connect_web_process_terminated(|web, _| web.load_uri(PAGE));
+    web.connect_web_process_terminated(|web, _| {
+        app().window.view(false);
+        web.load_uri(PAGE);
+    });
     web
 }
 
@@ -259,6 +262,7 @@ async fn answer(request: &webkit::URISchemeRequest, command: &str) -> Result<Rep
             app.covered.set(args["on"] == true);
             app.window.cover(app.covered.get());
         }
+        "fullscreen" => app.window.view(args["on"] == true),
         "save_file" | "open_file" => {
             let file: Source = serde_json::from_value(args["file"].clone()).map_err(text)?;
             let open = command == "open_file" && opens_safely(&file.name);

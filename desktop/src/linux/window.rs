@@ -25,6 +25,8 @@ pub struct Window {
     /// They need the chat, and no dialog over it.
     actions: [gio::SimpleAction; 2],
     chat: std::cell::Cell<bool>,
+    /// It's in full screen only because a picture is open in it.
+    viewing: std::cell::Cell<bool>,
 }
 
 pub fn load_style() {
@@ -77,7 +79,7 @@ impl Window {
         add("quit", &["<Control>q"], quit);
         gtk.set_accels_for_action("window.close", &["<Control>w"]);
         let actions = [add("search", &["<Control>f"], || tell("search")), add("settings", &["<Control>comma"], || tell("settings"))];
-        let window = Window { window, everything, title, banner, actions, chat: Default::default() };
+        let window = Window { window, everything, title, banner, actions, chat: Default::default(), viewing: Default::default() };
         window.cover(false);
         window
     }
@@ -90,6 +92,17 @@ impl Window {
         self.banner.set_revealed(!header.update.is_empty());
         self.chat.set(header.chat);
         self.cover(app().covered.get());
+    }
+
+    /// A picture covers the whole screen. A window that was in full screen before stays there.
+    pub fn view(&self, on: bool) {
+        self.everything.set_reveal_top_bars(!on);
+        if on && !self.window.is_fullscreen() {
+            self.viewing.set(true);
+            self.window.fullscreen();
+        } else if !on && self.viewing.take() {
+            self.window.unfullscreen();
+        }
     }
 
     /// A dialog of the page dims the notes, so the bar above them is dimmed too.

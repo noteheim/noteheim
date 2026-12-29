@@ -1,6 +1,6 @@
 //! The window's frame on macOS. The page draws the bar at the top itself, its look is in web/src/shell.css.
 
-use tauri::WebviewWindow;
+use tauri::{Manager, WebviewWindow};
 
 type Result = std::result::Result<(), Box<dyn std::error::Error>>;
 
@@ -22,7 +22,8 @@ pub fn dress(window: &WebviewWindow) -> Result {
 
 /// In full screen there are no window buttons to leave room for, and the empty toolbar would cover the page's own bar.
 pub fn refresh(window: &WebviewWindow) {
-    let full = window.is_fullscreen().unwrap_or(false);
+    let viewing = window.state::<crate::app::Viewing>().0.load(std::sync::atomic::Ordering::Relaxed);
+    let full = viewing || window.is_fullscreen().unwrap_or(false);
     if let Ok(ns) = window.ns_window() {
         // SAFETY: as above. Window events arrive on the main thread.
         let ns: &objc2_app_kit::NSWindow = unsafe { &*ns.cast() };

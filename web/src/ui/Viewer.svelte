@@ -1,7 +1,9 @@
 <script lang="ts">
   import { untrack } from "svelte";
+  import { isDesktop } from "../lib/api";
   import { loadFile, loadThumb, play, save } from "../lib/files";
   import { blur, isVideo, transparent } from "../lib/media";
+  import { invoke } from "../lib/platform";
   import { store } from "../lib/store.svelte";
   import type { FileInfo } from "../lib/types";
   import { leave, move, slide, ui } from "../lib/ui.svelte";
@@ -21,8 +23,19 @@
   }
   const show = (d: HTMLDialogElement) => {
     d.showModal();
-    untrack(() => fly(true));
+    if (isDesktop) cover(true);
+    else untrack(() => fly(true));
   };
+
+  /** In the desktop app the picture has the whole screen. The chat keeps its size under it, otherwise it would scroll elsewhere. */
+  function cover(on: boolean) {
+    if (on) chat.style.width ||= `${chat.offsetWidth}px`;
+    if (on) chat.style.height ||= `${chat.offsetHeight}px`;
+    void invoke("fullscreen", { on });
+  }
+  const chat = document.getElementById("app")!;
+  /** Not when another one was opened before this one has faded. */
+  const uncover = () => ui.viewing || (chat.style.width = chat.style.height = "");
 
   /** Where the picture is in the chat, if it can be seen there. */
   function origin() {
@@ -49,7 +62,8 @@
     move(img, out ? [small, large] : [large, small], 220);
   }
   function land(dialog: HTMLDialogElement) {
-    fly(false);
+    if (isDesktop) cover(false);
+    else fly(false);
     const { duration } = leave(dialog);
     return { duration: duration && 220 };
   }
@@ -115,6 +129,7 @@
   aria-label={f.name}
   {@attach show}
   out:land|global
+  onoutroend={uncover}
   onclose={() => (ui.viewing = null)}
   onkeydown={(e) => (e.key === "ArrowLeft" ? go(-1) : e.key === "ArrowRight" && go(1))}
   ontouchstart={(e) => (start = e.touches.length === 1 ? e.touches[0] : undefined)}
@@ -122,7 +137,7 @@
   {ontouchend}
   ontouchcancel={() => (stage.style.translate = "")}
 >
-  <div class="bar" data-tauri-drag-region="deep">
+  <div class="bar">
     <span>{f.name}{#if store.removed.has(f.id)}<small>Removed to make space, this is only its preview</small>{/if}</span>
     <button class="icon-button" aria-label="Save file" onclick={() => save(f)}><Icon name="download" /></button>
     <button class="icon-button" aria-label="Close" onclick={() => (ui.viewing = null)}><Icon name="close" /></button>

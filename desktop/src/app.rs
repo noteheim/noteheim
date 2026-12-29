@@ -9,6 +9,7 @@ use crate::{
 use std::{
     io::Write,
     path::PathBuf,
+    sync::atomic::{AtomicBool, Ordering},
     time::{Duration, Instant},
 };
 use tauri::{
@@ -22,6 +23,10 @@ use tauri_plugin_opener::OpenerExt;
 use tauri_plugin_window_state::StateFlags;
 
 struct Started(Instant);
+
+/// The window is in full screen only because a picture is open in it.
+#[derive(Default)]
+pub struct Viewing(pub AtomicBool);
 
 /// Plays a video or a sound while it is downloading. The page puts the Source as JSON in the address.
 fn stream(request: Request<Vec<u8>>) -> Result<HttpResponse<Vec<u8>>> {
@@ -123,6 +128,23 @@ fn ready(started: State<Started>) {
     if std::env::var_os("NOTEHEIM_TIMING").is_some() {
         println!("messages on screen after {} ms", started.0.elapsed().as_millis());
     }
+}
+
+#[tauri::command]
+fn fullscreen(app: AppHandle, on: bool) {
+    view(&app, on);
+}
+
+/// Covers the screen for a picture, and gives the window its size back. On a Mac without a space of its own, which takes
+/// long to open. A window that was in full screen before stays there.
+fn view(app: &AppHandle, on: bool) {
+    let Some(w) = app.get_webview_window("main") else { return };
+    let viewing = &app.state::<Viewing>().0;
+    if on == viewing.load(Ordering::Relaxed) || on && w.is_fullscreen().unwrap_or(false) {
+        return;
+    }
+    viewing.store(on, Ordering::Relaxed);
+    let _ = w.set_simple_fullscreen(on);
 }
 
 fn show(app: &AppHandle) {
@@ -241,8 +263,9 @@ pub fn run() {
         .plugin(tauri_plugin_updater::Builder::new().build())
         .plugin(tauri_plugin_window_state::Builder::default().with_state_flags(remembered).build())
         .manage(started)
+        .manage(Viewing::default())
         .manage(update::Found::default())
-        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, encode_webp, ready, notify, place::locate, update::updates, update::set_updates, update::check_update, update::install_update])
+        .invoke_handler(tauri::generate_handler![save_file, open_file, local_file, open_link, preview, encode_webp, ready, fullscreen, notify, place::locate, update::updates, update::set_updates, update::check_update, update::install_update])
         // The system still asks where it has its own question.
         .on_permission_request(|_, kind| match kind {
             PermissionKind::Microphone | PermissionKind::Geolocation => PermissionResponse::Allow,
@@ -304,16 +327,18 @@ pub fn run() {
             #[cfg(any(target_os = "macos", feature = "tray"))]
             tauri::WindowEvent::CloseRequested { api, .. } => {
                 api.prevent_close();
+                view(window.app_handle(), false);
                 let _ = window.hide();
             }
             _ => {}
         })
         .build(tauri::generate_context!())
         .expect("Noteheim could not start")
-        .run(|_app, _event| {
+        .run(|app, event| match event {
+            // Otherwise the next start would have the size of the screen.
+            tauri::RunEvent::ExitRequested { .. } => view(app, false),
             #[cfg(target_os = "macos")]
-            if let tauri::RunEvent::Reopen { .. } = _event {
-                show(_app);
-            }
+            tauri::RunEvent::Reopen { .. } => show(app),
+            _ => {}
         });
 }
