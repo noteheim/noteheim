@@ -122,8 +122,9 @@ export function deviceName() {
   const os =
     /iPhone|iPad/.exec(ua)?.[0] ?? /Android|Windows|Mac|Linux/.exec(ua)?.[0] ?? "Unknown device";
   if (isDesktop) return `${os} app`;
-  const browser = /Edg|Firefox|OPR|Chrome|Safari/.exec(ua)?.[0] ?? "browser";
-  return `${os}, ${{ Edg: "Edge", OPR: "Opera" }[browser] ?? browser}`;
+  // Edge and Opera say that they are Chrome too, and Chrome says that it's Safari.
+  const [browser] = Object.entries({ Edge: /Edg/, Opera: /OPR|OPT/, Firefox: /Firefox|FxiOS/, Chrome: /Chrome|CriOS/, Safari: /Safari/ }).find(([, is]) => is.test(ua)) ?? ["browser"];
+  return `${os}, ${browser}`;
 }
 
 /** UUIDv7. Not crypto.randomUUID, which doesn't exist on plain http:// addresses. */

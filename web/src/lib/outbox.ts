@@ -63,6 +63,7 @@ export function send(body: string, prepared: Prepared[] = [], id = uuid()) {
 }
 
 export function edit(id: string, body: string) {
+  dequeue(store.outbox.filter((o) => o.id === id && o.kind === "edit" && !o.quiet && o.error)); // what was refused would stay in the way
   // A change to a message that is still being sent has to wait for it, in the same lane.
   enqueue({ kind: "edit", id, body, files: [], lane: store.pending(id)?.lane ?? "text" });
 }
@@ -115,6 +116,8 @@ export function amend(id: string, body: string) {
 
 /** Null removes the reminder. */
 export function remind(id: string, remind_at: number | null) {
+  const m = store.messages.find((m) => m.id === id);
+  if (m) reminders.follow(m);
   enqueue({ kind: "remind", id, body: "", files: [], remind_at, lane: store.pending(id)?.lane ?? "text" });
 }
 
@@ -199,9 +202,18 @@ function refuse(lost: [Op, ApiError][]) {
   const failed = new Map<number, Op>();
   for (const [op, { message, status, extra }] of lost) {
     // Nobody loses what they have written for minutes. In a note that is gone there is nothing to try again though.
-    if (op.kind === "create" || (op.base !== undefined && isSnippet(op.body) && status !== 404)) {
+    const typed = op.kind === "edit" && !op.quiet;
+    if (op.kind === "create" || ((typed || (op.base !== undefined && isSnippet(op.body))) && status !== 404)) {
       failed.set(op.n, { ...op, error: message, ...(extra.full && { need: extra.need }), ...(extra.big && { big: true }) });
       if (extra.full && !document.hidden && !document.querySelector("dialog[open]")) ui.full = true;
+      continue;
+    }
+    if (typed) {
+      const changes = store.outbox.filter((o) => o.id === op.id);
+      const { body } = changes.findLast((o) => o.kind === "edit")!;
+      dequeue(changes);
+      if (body) ui.say("This note was deleted on another device. What you wrote is a new note.", 8000);
+      send(body);
       continue;
     }
     dequeue([op]);
@@ -278,6 +290,7 @@ async function create(ops: Op[], saved: Message[]): Promise<unknown[]> {
     const m = { ...a, ...contents[i] };
     reminders.track(m);
     saved.push(m);
+    addPreviews([m]);
   });
 }
 
@@ -322,6 +335,8 @@ export async function change(op: Op) {
     store.merge([m]);
     await db.saveMessages([m], op.n ? { cursor } : {});
   }
+  if (m.deleted && edited && !op.quiet) throw new ApiError(404, "This note no longer exists.");
+  addPreviews([m]);
   return m;
 }
 

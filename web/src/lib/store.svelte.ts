@@ -86,6 +86,10 @@ class Store {
   pending(id: string): Op | undefined {
     return this.ops.get(id)?.[0];
   }
+  /** A change of its reminder is still in the outbox. */
+  reminding(id: string) {
+    return !!this.ops.get(id)?.some((o) => o.kind === "remind");
+  }
   /** It's still in the outbox. */
   waits(op: Op) {
     return !!this.ops.get(op.id)?.includes(op);

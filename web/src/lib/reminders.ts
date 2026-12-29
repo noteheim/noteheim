@@ -19,9 +19,13 @@ let loaded = false;
 let renewed = false;
 
 export function track(m: Message) {
-  if (!loaded || (m.remind_at && !m.deleted)) tracked.set(m.id, m);
+  // What the server says can be older than a reminder that is still in the outbox.
+  if (!loaded || (!m.deleted && (m.remind_at || store.reminding(m.id)))) tracked.set(m.id, m);
   else tracked.delete(m.id);
 }
+
+/** Its reminder was changed here, and that is still in the outbox. ring() puts it on top. */
+export const follow = (m: Message) => void tracked.set(m.id, m);
 
 /** This browser can be woken up. Not on plain http://, and on an iPhone only from the Home Screen. */
 export const canPush = import.meta.env.PROD && !isDesktop && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
@@ -38,6 +42,9 @@ export async function load() {
   store.push = canPush && Notification.permission === "granted" && !!(await subscription());
   loaded = true;
   for (const m of tracked.values()) track(m);
+  // Shows what was missed right away. With push it waits for the next round, which knows whether the server is there.
+  // The first time, ring() also notes since when the device is signed in, and what is due before that doesn't ring.
+  if (!store.push || !localStorage.getItem("rung")) ring();
   void renew();
 }
 
@@ -60,7 +67,8 @@ function ring() {
   for (const m of due) rung.done[m.id] = m.remind_at!;
   const after = JSON.stringify(rung);
   if (after !== before) localStorage.setItem("rung", after);
-  if (!store.push) for (const m of due) void notify(m.id, summary(m)); // otherwise the service worker does it
+  // Otherwise the service worker does it. Both say it in the same notification.
+  if (!store.push || !store.online) for (const m of due) void notify(m.id, summary(m));
 }
 setInterval(ring, 5000);
 

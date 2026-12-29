@@ -71,12 +71,18 @@
     return groups;
   });
 
+  const midnight = () => new Date().setHours(0, 0, 0, 0);
+  let today = $state(midnight());
+  onMount(() => {
+    const timer = setInterval(() => (today = midnight()), 10_000);
+    return () => clearInterval(timer);
+  });
   function label(at: number) {
     const d = new Date(at);
-    const days = Math.round((new Date().setHours(0, 0, 0, 0) - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
+    const days = Math.round((today - new Date(at).setHours(0, 0, 0, 0)) / 864e5);
     if (days === 0) return "Today";
     if (days === 1) return "Yesterday";
-    const year = d.getFullYear() === new Date().getFullYear() ? undefined : ("numeric" as const);
+    const year = d.getFullYear() === new Date(today).getFullYear() ? undefined : ("numeric" as const);
     return d.toLocaleDateString([], { day: "numeric", month: "long", year });
   }
 
@@ -380,8 +386,10 @@
   }
 
   const selected = $derived(store.visible.filter((m) => ui.selected.has(m.id)));
+  /** Files have no text to copy. */
+  const chosen = $derived(selected.map((m) => (parsePlace(m.body) ? readable(m.body) : m.body)).filter(Boolean).join("\n\n"));
   async function copySelected() {
-    await copy(selected.map((m) => (parsePlace(m.body) ? readable(m.body) : m.body)).filter(Boolean).join("\n\n"));
+    await copy(chosen);
     ui.selected = new Set();
     ui.say("Copied");
   }
@@ -425,7 +433,7 @@
     <div class="column" in:fade>
       <button class="icon-button" aria-label="Cancel selection" onclick={() => (ui.selected = new Set())}><Icon name="close" /></button>
       <h1>{ui.selected.size} selected</h1>
-      <button class="icon-button" aria-label="Copy text" onclick={copySelected}><Icon name="copy" /></button>
+      <button class="icon-button" aria-label="Copy text" disabled={!chosen} onclick={copySelected}><Icon name="copy" /></button>
       <button class="icon-button" aria-label="Delete" onclick={deleteSelected}><Icon name="trash" /></button>
     </div>
   {:else if searching}

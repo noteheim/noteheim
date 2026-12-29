@@ -376,6 +376,7 @@ export async function stop() {
   setKey("");
   reminders.forget();
   localStorage.removeItem("live");
+  localStorage.removeItem("edit");
   localStorage.removeItem("snippet");
   localStorage.removeItem("transcribe");
   localStorage.removeItem("wakes");

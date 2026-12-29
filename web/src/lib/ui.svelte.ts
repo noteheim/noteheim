@@ -37,6 +37,8 @@ class Ui {
   updating = $state(false);
   /** A new object each time, so that the same words said twice are seen twice. */
   toast = $state.raw<{ text: string } | null>(null);
+  /** Reminders that have just rung. What the app says about something else doesn't replace them. */
+  rung = $state.raw<{ text: string }[]>([]);
   highlight = $state("");
   asking = $state.raw<{ text: string; yes: string; danger: boolean; answer: (ok: boolean) => void } | null>(null);
 
@@ -57,6 +59,11 @@ class Ui {
     this.toast = { text };
     clearTimeout(this.timer);
     this.timer = window.setTimeout(() => (this.toast = null), ms);
+  }
+
+  ring(text: string) {
+    this.rung = [...this.rung, { text }];
+    setTimeout(() => (this.rung = this.rung.slice(1)), 60_000);
   }
 
   /** Instead of confirm(), which the macOS app's webview answers with "no" without showing anything. */
@@ -95,15 +102,22 @@ export const shift = (el: Element, at: { from: DOMRect; to: DOMRect }) => flip(e
 /** A transition for what is over other things or takes the place of something. */
 export const fade = (_: Element) => ({ duration: still.matches ? 0 : 130, css: (t: number) => `opacity: ${t}` });
 
-/** An open dialog covers everything outside of it, so the toast has to be inside. */
-export const onTop = (toast: Element) => ([...document.querySelectorAll("dialog[open]")].at(-1) ?? document.getElementById("app")!).append(toast);
+/** An open dialog covers everything outside of it, so the toasts have to be inside. */
+export function onTop(toasts: Element) {
+  const top = [...document.querySelectorAll("dialog[open]")].at(-1) ?? document.getElementById("app")!;
+  // Moving starts the animations again, so only when it's somewhere else.
+  if (toasts.parentNode !== top) top.append(toasts);
+}
 
 /** The transition of every dialog, as `out:leave|global`. It's closed at once, and app.css fades what is left of it. */
 export function leave(dialog: HTMLDialogElement) {
   if (dialog.open) dialog.close();
   dialog.setAttribute("aria-hidden", "true");
-  const toast = dialog.querySelector<HTMLElement>(".toast");
-  if (toast) ((toast.style.animation = "none"), onTop(toast));
+  const toasts = dialog.querySelector(".toasts");
+  if (toasts) {
+    for (const t of toasts.querySelectorAll<HTMLElement>(".toast")) t.style.animation = "none";
+    onTop(toasts);
+  }
   return { duration: still.matches ? 0 : 140 };
 }
 

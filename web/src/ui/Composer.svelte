@@ -7,6 +7,7 @@
   import { parseList } from "../lib/list";
   import { parsePoll } from "../lib/poll";
   import { formatSnippet, isLong, isSnippet, toSnippet } from "../lib/snippet";
+  import { getMessage } from "../lib/db";
   import { store } from "../lib/store.svelte";
   import { wrote } from "../lib/speech.svelte";
   import { edit, send } from "../lib/outbox";
@@ -37,6 +38,8 @@
   let tools: typeof import("../lib/prepare");
   let chooser: HTMLInputElement;
   let draft = "";
+  /** The change that was being written when the app was closed. */
+  let unfinished: { id: string; text: string } | null = JSON.parse(localStorage.getItem("edit") ?? "null");
 
   const photos = $derived(staged.filter((s) => s.p.kind));
   const total = (sizes: number[]) => formatSize(sizes.reduce((a, b) => a + b, 0));
@@ -51,7 +54,8 @@
   const ready = $derived(!preparing && (!!text.trim() || staged.length > 0));
 
   $effect(() => {
-    if (!ui.editing) localStorage.setItem("draft", text);
+    if (ui.editing) localStorage.setItem("edit", JSON.stringify({ id: ui.editing.id, text }));
+    else localStorage.setItem("draft", text);
   });
 
   // Older browsers don't know field-sizing, and the text would scroll in a single line.
@@ -77,17 +81,34 @@
     if (m && m.id !== editingId) {
       if (!editingId) draft = text;
       editingId = m.id;
-      text = m.body;
+      text = unfinished?.id === m.id ? unfinished.text : m.body;
+      unfinished = null;
       void tick().then(() => (input.focus(), input.setSelectionRange(text.length, text.length)));
     } else if (!m && editingId) {
       editingId = "";
       text = draft;
+      localStorage.removeItem("edit");
     }
   });
 
+  const join = (a: string, b: string) => (a ? `${a}\n${b}` : b);
+  async function goOn() {
+    if (!unfinished) return;
+    const { id, text: body } = unfinished;
+    const old = store.visible.find((m) => m.id === id) ?? (await getMessage(id));
+    const m = store.overlay(old && !old.deleted ? [old] : []).find((m) => m.id === id);
+    if (m && m.body !== body.trim()) ui.editing = m;
+    else {
+      unfinished = null;
+      localStorage.removeItem("edit");
+      if (!m && body.trim()) text = join(text, body); // it was deleted meanwhile
+    }
+    await tick();
+  }
+
   async function add(files: File[]) {
     if (!files.length) return;
-    ui.editing = null;
+    if (ui.editing) ui.say("Files go in a new note, after you save or cancel this change", 5000);
     preparing++;
     try {
       // One after another: decoding many photos at once can exhaust a phone's memory.
@@ -205,16 +226,18 @@
     input.focus();
   }
 
+  /** Text that is moved inside of a text field. The browser does that by itself. */
+  let moving = false;
   const carriesFiles = (e: DragEvent) => !!e.dataTransfer?.types.some((t) => t === "Files" || t === "text/plain" || t === "text/uri-list");
   function ondragover(e: DragEvent) {
-    if (!carriesFiles(e) || document.querySelector("dialog[open]")) return;
+    if (moving || !carriesFiles(e) || document.querySelector("dialog[open]")) return;
     e.preventDefault();
     e.dataTransfer!.dropEffect = "copy";
     dragging = true;
   }
   function ondrop(e: DragEvent) {
     dragging = false;
-    if (!e.dataTransfer || document.querySelector("dialog[open]")) return;
+    if (moving || !e.dataTransfer || document.querySelector("dialog[open]")) return;
     e.preventDefault();
     const folders = [...e.dataTransfer.items].filter((i) => i.webkitGetAsEntry?.()?.isDirectory).length;
     const names = [...e.dataTransfer.items].filter((i) => i.kind === "file").map((i) => !i.webkitGetAsEntry?.()?.isDirectory);
@@ -227,11 +250,13 @@
   onMount(() => {
     if (!isTouch) input.focus();
     void onNativeFiles(add, (over) => (dragging = over), insert);
-    void sharedContent().then((s) => {
+    void goOn().then(sharedContent).then((s) => {
       if (!s) return;
-      if (s.text) text = text ? `${text}\n${s.text}` : s.text;
+      if (s.text && ui.editing) localStorage.setItem("draft", (draft = join(draft, s.text)));
+      else if (s.text) text = join(text, s.text);
       void add(s.files);
     });
+    return () => (ui.editing = null); // signed out
   });
 
   // The picker and its emoji list are only downloaded when first used.
@@ -247,7 +272,7 @@
 </script>
 
 <svelte:window {onpaste} onkeydown={typeAnywhere} />
-<svelte:document {ondragover} {ondrop} ondragleave={(e) => !e.relatedTarget && (dragging = false)} />
+<svelte:document ondragstart={(e) => (moving = !!(e.target as Element).matches?.("input, textarea"))} ondragend={() => (moving = false)} {ondragover} {ondrop} ondragleave={(e) => !e.relatedTarget && (dragging = false)} />
 
 {#if dragging}<div class="drop" out:fade><p>Drop to save</p></div>{/if}
 
