@@ -52,6 +52,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -101,15 +102,15 @@ fun PlansDialog(why: String, close: () -> Unit) {
         }
     }
     var ask by remember { mutableStateOf<Question?>(null) }
-    fun get(id: String, agreed: Boolean = false) {
+    fun get(id: String, yearly: Boolean, agreed: Boolean = false) {
         if (busy) return
         busy = true
         failed = ""
         scope.launch {
             try {
-                val page = buy(id, agreed)
+                val page = buy(id, agreed, yearly)
                 val confirm = page.confirm
-                if (confirm != null) ask = Question(confirm.text, confirm.yes, danger = false) { get(id, true) }
+                if (confirm != null) ask = Question(confirm.text, confirm.yes, danger = false) { get(id, yearly, true) }
                 else page.url?.let(uri::openUri) ?: close()
             } catch (e: Exception) {
                 failed = explain(e)
@@ -144,7 +145,7 @@ fun PlansDialog(why: String, close: () -> Unit) {
                 if (reason.isNotEmpty()) Text(reason, color = c.ink)
                 // The offers first, the plan they have is only there to compare.
                 all.plans.withIndex().sortedBy { it.value.id == me?.plan }.forEach { (i, p) ->
-                    House(p, all.rows.map { it.name to it.values.getOrElse(i) { "" } }, p.id == me?.plan, all.soon, busy) { get(p.id) }
+                    House(p, all.rows.map { it.name to it.values.getOrElse(i) { "" } }, p.id == me?.plan, me?.yearly == true, all.soon, busy) { get(p.id, it) }
                 }
                 Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                     for (n in all.notes) Text(
@@ -164,7 +165,7 @@ fun PlansDialog(why: String, close: () -> Unit) {
 
 /** The logo's roof over every plan, because what it gives you is space. */
 @Composable
-private fun House(p: Plans.Plan, rows: List<Pair<String, String>>, mine: Boolean, soon: String, busy: Boolean, get: () -> Unit) {
+private fun House(p: Plans.Plan, rows: List<Pair<String, String>>, mine: Boolean, yearly: Boolean, soon: String, busy: Boolean, get: (yearly: Boolean) -> Unit) {
     val c = LocalPalette.current
     val night = c.bar.luminance() < 0.5f
     val (wall, ink, soft) = when (p.id) {
@@ -172,6 +173,9 @@ private fun House(p: Plans.Plan, rows: List<Pair<String, String>>, mine: Boolean
         "power" -> Triple(if (night) Color(0xFF2F3A3F) else OnMarigold, Color.White, Color(0xFFA9B5B9))
         else -> Triple(c.bar, c.ink, c.quiet)
     }
+    // "€0.83 a month, billed €10 a year"
+    val price = (p.year?.price?.takeIf { mine && yearly } ?: p.price).substringBefore(", ")
+    val billed = p.price.substringAfter(", ", "")
     Column {
         Canvas(Modifier.fillMaxWidth().aspectRatio(360f / 104)) {
             val u = size.width / 360
@@ -189,17 +193,21 @@ private fun House(p: Plans.Plan, rows: List<Pair<String, String>>, mine: Boolean
             Text(p.name, Modifier.semantics { heading() }, ink, fontSize = 18.sp, fontWeight = FontWeight.SemiBold)
             Text(
                 buildAnnotatedString {
-                    append(p.price.substringBefore(' '))
-                    withStyle(SpanStyle(fontSize = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)) { append(p.price.removePrefix(p.price.substringBefore(' '))) }
+                    append(price.substringBefore(' '))
+                    withStyle(SpanStyle(fontSize = 17.sp, fontWeight = FontWeight.Medium, letterSpacing = 0.sp)) { append(price.removePrefix(price.substringBefore(' '))) }
                 },
                 color = ink, fontSize = 42.sp, lineHeight = 48.sp, fontWeight = FontWeight.Bold, letterSpacing = (-1.5).sp,
             )
+            if (p.year != null && !(mine && yearly)) Text(
+                p.year.button, if (soon.isEmpty()) Modifier.clickable(!busy, role = Role.Button) { get(true) } else Modifier,
+                ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textDecoration = if (soon.isEmpty()) TextDecoration.Underline else null,
+            ) else if (billed.isNotEmpty()) Text(billed, color = ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
             Text(p.note, Modifier.padding(top = 4.dp, bottom = 14.dp), soft, fontSize = 15.sp, lineHeight = 20.sp)
             if (mine || p.id != "free" && soon.isNotEmpty()) Row(Modifier.padding(bottom = 14.dp), Arrangement.spacedBy(6.dp), Alignment.CenterVertically) {
                 Icon((if (mine) Icons.check else Icons.clock).value, null, Modifier.size(20.dp), ink)
                 Text(if (mine) "Your plan" else soon, color = ink, fontWeight = FontWeight.SemiBold)
             } else if (p.id != "free") Button(
-                get, Modifier.fillMaxWidth().padding(bottom = 14.dp).heightIn(min = 48.dp), !busy, RoundedCornerShape(12.dp),
+                { get(false) }, Modifier.fillMaxWidth().padding(bottom = 14.dp).heightIn(min = 48.dp), !busy, RoundedCornerShape(12.dp),
                 if (p.id == "power") ButtonDefaults.buttonColors(Color.White, OnMarigold) else ButtonDefaults.buttonColors(OnMarigold, Color.White),
             ) { Text(p.button, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
             for ((name, value) in rows) {

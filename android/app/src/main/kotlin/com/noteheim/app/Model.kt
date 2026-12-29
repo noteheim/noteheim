@@ -124,6 +124,8 @@ data class Op(
     val is_admin: Boolean = false,
     /** Only in the cloud: free, plus or power. */
     val plan: String? = null,
+    /** The plan is paid by the year, when it could be by the month too. */
+    val yearly: Boolean = false,
 )
 
 /** Whoever uses the app without a server. This phone has the only copy of the notes. */

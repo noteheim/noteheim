@@ -81,6 +81,8 @@ export interface Me {
   is_admin?: boolean;
   /** Only in the cloud. */
   plan?: PlanName;
+  /** The plan is paid by the year, when it could be by the month too. */
+  yearly?: boolean;
 }
 export type PlanName = "free" | "plus" | "power";
 

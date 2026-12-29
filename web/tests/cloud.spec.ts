@@ -218,7 +218,7 @@ test("plans open from what the free one doesn't have @phone", async ({ server, b
   await expect(page.getByRole("alert").filter({ hasText: "The plans can't be loaded" })).toBeVisible();
   await page.context().unroute("**/plans.json");
   await button(page, "Try again").last().click();
-  await expect(page.getByRole("heading", { name: /^Plus/ })).toContainText("€10 a year");
+  await expect(page.getByRole("region", { name: /^Plus/ })).toContainText("€10 a year");
   await button(page, "Close").click();
 
   await attach(page, "small.txt", 5);
@@ -477,4 +477,29 @@ test("deletes the account and signs out everywhere", async ({ server, browser })
   await other.getByLabel("Password").waitFor();
   await server.signIn(other);
   await expect(other.getByRole("alert")).toBeVisible();
+});
+
+test("Power is paid by the month or by the year @phone", async ({ server, browser }) => {
+  const page = await server.device(browser, plain);
+  await server.pay("power");
+  const sent: unknown[] = [];
+  await page.context().route("**/api/checkout", (r) => {
+    sent.push(r.request().postDataJSON());
+    return r.fulfill({ json: sent.length < 2 ? { confirm: { text: "You pay €95 now", yes: "Pay €95 and switch" } } : { changed: true } });
+  });
+  await settings(page, "Plan");
+  await expect(page.getByRole("heading", { name: "Power, €10 a month" })).toBeVisible();
+  await button(page, "See plans").click();
+  await button(page, "or €100 a year, 2 months free").click();
+  await button(page, "Pay €95 and switch").click();
+  await expect(page.getByRole("heading", { name: "Plans" })).toHaveCount(0);
+  expect(sent).toEqual([{ plan: "power", yearly: true }, { plan: "power", yearly: true, agreed: true }]);
+
+  await server.pay("power_year");
+  await page.reload();
+  await settings(page, "Plan");
+  await expect(page.getByRole("heading", { name: "Power, €100 a year" })).toBeVisible();
+  await button(page, "See plans").click();
+  await expect(page.locator("#plan-power")).toContainText("€100 a year");
+  await expect(button(page, "or €100 a year, 2 months free")).toHaveCount(0);
 });

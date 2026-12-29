@@ -15,6 +15,8 @@ export interface Account {
   /** Paid until then. */
   until: number | null;
   renews: boolean;
+  /** Paid by the year, when it could be by the month too. */
+  yearly?: boolean;
   paid: boolean;
   /** The plan has ended and there is more than fits. The oldest files will be deleted then. */
   grace: number | null;
@@ -24,7 +26,7 @@ export const setFull = (full: Account["full"]) => api("PATCH", "/api/account", {
 
 /** Everything people read about the plans comes from here, so prices and texts change without a new version of the apps. */
 export interface Plans {
-  plans: { id: PlanName; name: string; price: string; space: string; note: string; button: string }[];
+  plans: { id: PlanName; name: string; price: string; space: string; note: string; button: string; year?: { price: string; button: string } }[];
   rows: { name: string; values: string[] }[];
   notes: { title: string; text: string }[];
   small: string;
@@ -46,17 +48,17 @@ export const nextPlan = (p: Plans, plan: PlanName) => p.plans.find((_, i) => p.p
 
 type Page = { url?: string; confirm?: { text: string; yes: string } };
 /** True when the plan has changed at once, false when there is a page to pay on, null when they changed their mind. */
-export async function buy(plan: PlanName) {
+export async function buy(plan: PlanName, yearly?: boolean) {
   let { confirm }: Page = {};
   const changed = await openTab(async () => {
-    const page = await api<Page>("POST", "/api/checkout", { plan });
+    const page = await api<Page>("POST", "/api/checkout", { plan, yearly });
     confirm = page.confirm;
     return page.url;
   });
   if (!confirm) return changed;
   // The saved card pays, so this is the only place where they see how much.
   if (!(await ui.ask(confirm.text, confirm.yes, false))) return null;
-  await api("POST", "/api/checkout", { plan, agreed: true });
+  await api("POST", "/api/checkout", { plan, yearly, agreed: true });
   return true;
 }
 export const manage = () => openTab(async () => (await api<Page>("POST", "/api/portal")).url);

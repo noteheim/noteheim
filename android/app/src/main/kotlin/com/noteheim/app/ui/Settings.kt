@@ -432,7 +432,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         } else Column(arriving()) {
                             val plan = plans?.find(a.plan)
                             val more = plans?.after(a.plan)
-                            Section(if (plan == null) a.plan else if (a.plan == "free") plan.name else "${plan.name}, ${plan.price}") {
+                            Section(if (plan == null) a.plan else if (a.plan == "free") plan.name else "${plan.name}, ${plan.year?.price?.takeIf { a.yearly } ?: plan.price}") {
                                 LinearProgressIndicator({ (a.used.toFloat() / a.space).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(8.dp), if (a.used > a.space * .9) c.danger else Marigold, c.field, drawStopIndicator = {})
                                 if (a.used > a.space * .9 && more != null) Quiet("You've used ${formatSpace(a.used)} of ${formatSpace(a.space)}. ${more.name} gives you ${more.space} for ${more.price}.")
                                 else Quiet("${formatSize(a.used)} of ${formatSpace(a.space)} used")

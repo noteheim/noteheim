@@ -68,7 +68,7 @@ export class Server {
     await fetch(`${this.url}/api/logout`, { method: "POST", headers: { Authorization: `Bearer ${token}` } });
   }
   /** What Paddle sends after a payment. Public links need it, and on a server of your own nothing. */
-  async pay(plan: "plus" | "power" | "free" = "plus") {
+  async pay(plan: "plus" | "power" | "power_year" | "free" = "plus") {
     if (!CLOUD) return;
     const data = {
       id: `sub_${this.name}`, status: plan === "free" ? "canceled" : "active", customer_id: "ctm_1", custom_data: { account: String(this.account) },
