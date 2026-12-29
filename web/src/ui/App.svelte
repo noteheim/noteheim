@@ -73,11 +73,22 @@
 {/if}
 <!-- With a key, or the next one would get a dialog that is still closing. -->
 {#key ui.asking}{#if ui.asking}<Ask {...ui.asking} />{/if}{/key}
-{#key ui.toast}{#if ui.toast}<div class="toast" role="status" {@attach onTop} out:fade>{ui.toast.text}</div>{/if}{/key}
+<!-- Always there, so that the last toast can fade. -->
+<div class="toasts" {@attach (el) => void ((ui.toast || ui.rung.length) && onTop(el))}>
+  {#each ui.rung as r (r)}<div class="toast" role="status" out:fade>{r.text}</div>{/each}
+  <!-- One place for both, while the old words fade and the new ones come. -->
+  <div class="said">{#key ui.toast}{#if ui.toast}<div class="toast" role="status" out:fade>{ui.toast.text}</div>{/if}{/key}</div>
+</div>
 
 <style>
-  .toast {
+  .toasts {
     position: fixed; left: 50%; bottom: calc(84px + env(safe-area-inset-bottom)); translate: -50% 0; z-index: 30;
-    max-width: calc(100% - 32px); padding: 10px 16px; border-radius: 10px; background: #1c2326; color: #fff; font-size: 15px; width: max-content; animation: rise 0.2s cubic-bezier(0.2, 0.9, 0.3, 1);
+    width: max-content; max-width: calc(100% - 32px); max-height: 50vh; overflow-y: auto; display: flex; flex-direction: column; align-items: center; gap: 8px;
   }
+  .toast {
+    flex: none; max-width: 100%; padding: 10px 16px; border-radius: 10px; background: #1c2326; color: #fff; font-size: 15px; animation: rise 0.2s cubic-bezier(0.2, 0.9, 0.3, 1);
+  }
+  .said { flex: none; max-width: 100%; display: grid; justify-items: center; }
+  .said > .toast { grid-area: 1 / 1; }
+  .said:empty { display: none; }
 </style>

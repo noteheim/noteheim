@@ -23,6 +23,9 @@ export function track(m: Message) {
   else tracked.delete(m.id);
 }
 
+/** Its reminder was changed here, and that is still in the outbox. ring() puts it on top. */
+export const follow = (m: Message) => void tracked.set(m.id, m);
+
 /** This browser can be woken up. Not on plain http://, and on an iPhone only from the Home Screen. */
 export const canPush = import.meta.env.PROD && !isDesktop && "serviceWorker" in navigator && "PushManager" in window && "Notification" in window;
 const subscription = async () => (await navigator.serviceWorker.getRegistration())?.pushManager.getSubscription();
@@ -60,7 +63,8 @@ function ring() {
   for (const m of due) rung.done[m.id] = m.remind_at!;
   const after = JSON.stringify(rung);
   if (after !== before) localStorage.setItem("rung", after);
-  if (!store.push) for (const m of due) void notify(m.id, summary(m)); // otherwise the service worker does it
+  // Otherwise the service worker does it. Both say it in the same notification.
+  if (!store.push || !store.online) for (const m of due) void notify(m.id, summary(m));
 }
 setInterval(ring, 5000);
 

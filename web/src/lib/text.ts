@@ -1,6 +1,6 @@
 export type Part = { kind: "text" | "code" | "block"; text: string } | { kind: "link"; text: string; url: string };
 
-const TOKEN = /```(?:[\w+-]*\n)?([\s\S]+?)```|`([^`\n]+)`|((?:https?:\/\/|www\.)[^\s<>"]+)/g;
+const TOKEN = /```(?:[\w+-]*\n)?([\s\S]+?)```|`([^`\n]+)`|((?:https?:\/\/|(?<![\p{L}\p{N}_])www\.(?=[\p{L}\p{N}]))[^\s<>"]+)/gu;
 
 /** Splits a message into plain text, code and links. The result is rendered as elements, never as HTML. */
 export function parse(body: string): Part[] {
@@ -25,7 +25,7 @@ export function parse(body: string): Part[] {
 }
 
 /** "(see https://a.b/c)." links to https://a.b/c, while https://a.b/x_(y) keeps its bracket. */
-function trimLink(url: string) {
+export function trimLink(url: string) {
   for (;;) {
     const last = url.at(-1)!;
     if (/[.,;:!?'"*]/.test(last) || (last === ")" && url.split(")").length > url.split("(").length)) url = url.slice(0, -1);
@@ -36,7 +36,7 @@ function trimLink(url: string) {
 /** The address, when the message is a single link and nothing else. */
 export function onlyLink(body: string) {
   const url = body.trim();
-  if (!/^(https?:\/\/|www\.)[^\s<>"]+$/.test(url) || trimLink(url) !== url) return null;
+  if (!/^(https?:\/\/|www\.(?=[\p{L}\p{N}]))[^\s<>"]+$/u.test(url) || trimLink(url) !== url) return null;
   return url.startsWith("www.") ? `https://${url}` : url;
 }
 
@@ -69,13 +69,21 @@ export function isBigEmoji(body: string) {
   return [...new Intl.Segmenter().segment(s.replace(/\s/g, ""))].length <= 3;
 }
 
-export const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase();
-const WORD = /[\p{L}\p{N}\p{M}]+/gu;
+/** Letters with a stroke have no accent that could be taken away. */
+const PLAIN: Record<string, string> = { đ: "d", ħ: "h", ı: "i", ł: "l", ø: "o", ŧ: "t" };
+export const fold = (s: string) => s.normalize("NFD").replace(/\p{M}/gu, "").toLowerCase().replace(/[đħıłøŧ]/g, (c) => PLAIN[c]);
+/** Written without spaces, so a word can begin anywhere. */
+const DENSE = "\\p{sc=Han}\\p{sc=Hiragana}\\p{sc=Katakana}\\p{sc=Thai}\\p{sc=Lao}\\p{sc=Khmer}\\p{sc=Myanmar}";
+const dense = new RegExp(`^[${DENSE}]`, "u");
+const hasDense = new RegExp(`[${DENSE}]`, "u");
+const EMOJI = "\\p{Extended_Pictographic}|\\p{Regional_Indicator}{2}";
+const WORD = new RegExp(`[\\p{L}\\p{N}\\p{M}]+|${EMOJI}`, "gu");
 const words = (s: string) => (s.match(WORD) ?? []).map(fold).filter(Boolean);
+const anywhere = new RegExp(`^(?:[${DENSE}]|${EMOJI})`, "u");
 
 /** Every word has to be the beginning of some word in the text, without accents: "zlt ko" finds "Žltý kôň". The text has to be folded. */
 export function matcher(query: string) {
-  const wanted = words(query).map((w) => new RegExp(`(?:^|[^\\p{L}\\p{N}\\p{M}])${w}`, "u"));
+  const wanted = words(query).map((w) => new RegExp(anywhere.test(w) ? w : `(?:^|[^\\p{L}\\p{N}\\p{M}]|[${DENSE}])${w}`, "u"));
   return (folded: string) => wanted.length > 0 && wanted.every((w) => w.test(folded));
 }
 
@@ -83,12 +91,22 @@ export function matcher(query: string) {
 export function matches(text: string, query: string): [number, number][] {
   const terms = words(query).sort((a, b) => b.length - a.length);
   const found: [number, number][] = [];
+  if (!terms.length) return found;
+  const most = terms[0].length * 4; // with accents that are characters of their own
   for (const { 0: word, index } of text.matchAll(WORD)) {
-    const term = terms.find((t) => fold(word).startsWith(t));
-    if (!term) continue;
-    let end = word.length;
-    while (fold(word.slice(0, end)).length > term.length) end--;
-    found.push([index, index + end]);
+    const starts = hasDense.test(word) ? word.length : 1; // otherwise only at the beginning
+    for (let at = 0; at < starts; ) {
+      const rest = word.slice(at, at + most);
+      const term = (!at || dense.test(rest) || dense.test(word[at - 1])) && terms.find((t) => fold(rest).startsWith(t));
+      if (!term) {
+        at++;
+        continue;
+      }
+      let end = rest.length;
+      while (end > 1 && fold(rest.slice(0, end)).length > term.length) end--;
+      found.push([index + at, index + at + end]);
+      at += end;
+    }
   }
   return found;
 }

@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { FRAME, Notes, openFile, openFrames, SEALED_FRAME, sealedSize, sealPart, unwrapKey, wrapKey } from "../src/lib/crypto";
 import { fromPassword } from "../src/lib/password";
-import { fold, matcher } from "../src/lib/text";
+import { fold, matcher, matches, parse } from "../src/lib/text";
 
 const key = "07".repeat(32);
 const id = "00000000-0000-7000-8000-000000000001";
@@ -67,4 +67,23 @@ test("search ignores accents and matches the beginning of words", () => {
   expect(matcher("fakt")(fold("text\nFaktúra 2026.pdf"))).toBe(true);
   expect(matcher("ltý")(fold("Žltý kôň"))).toBe(false);
   expect(matcher('"*()')(fold("anything"))).toBe(false);
+});
+
+test("search finds letters with a stroke, languages without spaces and emoji, and marks them", () => {
+  const found = (text: string, query: string) => (matcher(query)(fold(text)) ? matches(text, query).map(([a, b]) => text.slice(a, b)) : null);
+  expect(found("100 złoty", "zloty")).toEqual(["złoty"]);
+  expect(found("Trip to Tromsø", "tromso")).toEqual(["Tromsø"]);
+  expect(found("Đà Nẵng hotel", "da nang")).toEqual(["Đà", "Nẵng"]);
+  expect(found("明天会议，会议室", "会议")).toEqual(["会议", "会议"]);
+  expect(found("新しいiPhoneの箱", "iphone")).toEqual(["iPhone"]);
+  expect(found("cake🎂 for Eva 🇸🇰", "🎂 eva 🇸🇰")).toEqual(["🎂", "Eva", "🇸🇰"]);
+  expect(found("각", "가")).toEqual(["각"]);
+  expect(found("no cake", "🎂")).toBe(null);
+  expect(found("smartphone", "phone")).toBe(null);
+});
+
+test("only an address is a link", () => {
+  const links = (body: string) => parse(body).flatMap((p) => (p.kind === "link" ? p.url : []));
+  for (const text of ["awww...", "Awww...so cute", "www...", "ewww.no"]) expect(links(text)).toEqual([]);
+  expect(links("see (www.jam.example), https://a.b/x_(y).")).toEqual(["https://www.jam.example", "https://a.b/x_(y)"]);
 });

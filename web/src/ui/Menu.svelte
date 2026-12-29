@@ -7,6 +7,7 @@
   import { formatList, parseList, tidy, type Row } from "../lib/list";
   import { parsePoll } from "../lib/poll";
   import { formatSnippet, isLong, parseSnippet, toSnippet } from "../lib/snippet";
+  import { trimLink } from "../lib/text";
   import { speech, startTranscript, stopTranscript } from "../lib/speech.svelte";
   import type { Shareable } from "../lib/linked";
   import { store } from "../lib/store.svelte";
@@ -22,7 +23,7 @@
     const m = message;
     const target = file ?? (m.files.length === 1 ? m.files[0] : undefined);
     const sent = !store.pending(m.id);
-    const link = /https?:\/\/[^\s<>"]+/.exec(m.body)?.[0];
+    const [link] = (/https?:\/\/[^\s<>"]+/.exec(m.body) ?? []).map(trimLink);
     const list: Item[] = [];
     const place = current(m);
     const checks = m.files.length ? null : parseList(m.body);

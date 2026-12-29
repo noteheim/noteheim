@@ -117,7 +117,7 @@ export async function notify(id: string, text: string) {
     // Open tabs ring together, and the same tag makes it one notification.
     if (worker) return worker.showNotification("Reminder", { body: text, tag: id, icon: "/icon-192.png" });
   }
-  ui.say(`Reminder: ${text}`, 60_000);
+  ui.ring(`Reminder: ${text}`);
 }
 
 /** Has to be called during a click. */

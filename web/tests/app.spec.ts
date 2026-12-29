@@ -118,6 +118,16 @@ test("a link sent from a browser gets its title from the desktop app @phone", as
   await expect(app.getByRole("link").last()).toHaveText("Jamjam.example");
   await write(pc, "https://last.example");
   await expect.poll(() => opened).toEqual(["https://empty.example", url, "https://www.jam.example", "https://last.example"]);
+
+  // The app's own links too, new and changed.
+  pages["https://own.example"] = { title: "Own", description: "" };
+  pages["https://changed.example"] = { title: "Changed", description: "" };
+  await write(app, "https://own.example");
+  for (const p of [app, phone]) await expect(p.getByRole("link").last()).toHaveText("Ownown.example");
+  await note(app).press("ArrowUp");
+  await note(app).fill("https://changed.example");
+  await app.getByRole("button", { name: "Save changes" }).click(); // on a phone Enter is a new line
+  for (const p of [app, phone]) await expect(p.getByRole("link").last()).toHaveText("Changedchanged.example");
 });
 
 test("pasted and dropped files arrive as an album and file cards", async ({ server, browser }) => {
@@ -200,6 +210,105 @@ test("edit on one device while the other edits too", async ({ server, browser })
   await expect(b.locator(".results li")).toHaveCount(1);
   await b.locator(".results button").click();
   await expect(b.locator(".results")).toHaveCount(0);
+});
+
+/** Starts to change the only note. */
+async function change(p: Page, text: string) {
+  await expect(saved(p)).toHaveCount(1);
+  await note(p).press("ArrowUp");
+  await expect(p.getByRole("button", { name: "Cancel editing" })).toBeVisible();
+  await note(p).fill(text);
+}
+
+test("files that are added during a change wait for a new note", async ({ server, browser }) => {
+  const page = await server.device(browser);
+  await write(page, "short");
+  await change(page, "a long new text");
+  await deliver(page, "paste", ["png"]);
+  await expect(page.getByRole("button", { name: /^Remove p0/ })).toBeVisible();
+  await expect(note(page)).toHaveValue("a long new text");
+  await note(page).press("Enter");
+  await expect(bubbles(page)).toContainText("a long new text");
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(bubbles(page)).toHaveCount(2);
+  await expect(bubbles(page).last().locator("img")).toHaveCount(1);
+});
+
+test("an unfinished change and the draft survive a reload", async ({ server, browser }) => {
+  const [page, other] = [await server.device(browser), await server.device(browser)];
+  await write(page, "short");
+  await change(page, "a long new text");
+  await note(page).press("Escape");
+  await page.reload();
+  await expect(bubbles(page)).toHaveCount(1);
+  await expect(note(page)).toHaveValue(""); // it was cancelled
+
+  await change(page, "a long new text");
+  await page.reload();
+  await expect(note(page)).toHaveValue("a long new text");
+  await note(page).press("Enter");
+  await expect(bubbles(other)).toContainText("a long new text");
+  await expect(note(page)).toHaveValue("");
+
+  await change(page, "even longer");
+  await page.goto("about:blank");
+  await bubbles(other).getByRole("button", { name: "Message options" }).click();
+  await other.getByRole("menuitem", { name: "Delete" }).click();
+  await other.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect(bubbles(other)).toHaveCount(0);
+  await page.goto(server.url);
+  await expect(note(page)).toHaveValue("even longer");
+  await expect(bubbles(page)).toHaveCount(0);
+  await note(page).press("Enter");
+  await expect(bubbles(other)).toHaveText([/even longer/]);
+});
+
+test("selected text can be dragged inside of the text field", async ({ server, browser }) => {
+  const page = await server.device(browser);
+  await note(page).fill("world hello");
+  await note(page).evaluate((t: HTMLTextAreaElement) => t.setSelectionRange(0, 6));
+  const box = (await note(page).boundingBox())!;
+  const y = box.y + box.height / 2;
+  await page.mouse.move(box.x + 20, y);
+  await page.mouse.down();
+  await page.mouse.move(box.x + 60, y, { steps: 5 });
+  await page.mouse.move(box.x + 200, y, { steps: 5 });
+  await expect(page.getByText("Drop to save")).toHaveCount(0);
+  await page.mouse.up();
+  await expect(note(page)).toHaveValue(/^hello ?world ?$/);
+});
+
+test("a link is copied without what follows it, and a file has no text to copy", async ({ server, browser, browserName }) => {
+  test.skip(browserName !== "chromium", "only Chromium lets a test read the clipboard");
+  const page = await server.device(browser, { permissions: ["clipboard-read", "clipboard-write"] });
+  const choose = async (item: string) => {
+    await bubbles(page).last().getByRole("button", { name: "Message options" }).click();
+    await page.getByRole("menuitem", { name: item, exact: true }).click();
+  };
+  await write(page, "Tickets are here (https://example.com/foo).");
+  await choose("Copy link");
+  await expect.poll(() => page.evaluate(() => navigator.clipboard.readText())).toBe("https://example.com/foo");
+  await deliver(page, "drop", ["html"]);
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(saved(page)).toHaveCount(2);
+  await choose("Select");
+  await expect(page.getByRole("button", { name: "Copy text" })).toBeDisabled();
+  await bubbles(page).first().click();
+  await expect(page.getByRole("button", { name: "Copy text" })).toBeEnabled();
+});
+
+test("today is yesterday after midnight", async ({ server, browser }) => {
+  const page = await (await browser.newContext()).newPage();
+  await page.clock.install({ time: new Date().setHours(23, 50, 0, 0) });
+  await page.goto(server.url);
+  await server.signIn(page);
+  await write(page, "late");
+  await expect(saved(page)).toHaveCount(1);
+  const day = page.getByRole("heading", { level: 2 });
+  await expect(day).toHaveText("Today");
+  await page.clock.fastForward("01:00:00");
+  await page.clock.runFor(11_000);
+  await expect(day).toHaveText("Yesterday");
 });
 
 test("search steps through the matches in the chat @phone", async ({ server, browser }, info) => {
@@ -419,6 +528,16 @@ test("a code from Settings signs in another device once", async ({ server, brows
   await expect(page.getByRole("status").filter({ hasText: "is signed in" })).toBeInViewport();
   await expect(page.locator(".qr")).toHaveCount(0);
   await expect(page.getByRole("button", { name: /^Sign out ./ })).toHaveCount(2);
+});
+
+test("browsers have their own names in the list of devices", async ({ server, browser }) => {
+  const chrome = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0.0.0 Safari/537.36";
+  const names = { Edge: `${chrome} Edg/140.0.0.0`, Opera: `${chrome} OPR/124.0.0.0`, Chrome: chrome };
+  for (const userAgent of Object.values(names)) await server.device(browser, { userAgent });
+  const page = await server.device(browser);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: /^Devices/ }).click();
+  for (const name of Object.keys(names)) await expect(page.getByRole("button", { name: `Sign out Windows, ${name}` })).toHaveCount(1);
 });
 
 test("people, passwords and devices are managed in Settings @phone", async ({ server, browser }) => {

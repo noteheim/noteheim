@@ -1,7 +1,7 @@
-import { expect, type Page } from "@playwright/test";
+import { expect, type Browser, type Page } from "@playwright/test";
 import { createServer } from "node:http";
 import type { AddressInfo } from "node:net";
-import { CLOUD, test } from "./server";
+import { CLOUD, test, type Server } from "./server";
 
 const HOUR = 3600_000;
 const bell = (p: Page) => p.getByTitle("Reminder", { exact: true });
@@ -113,6 +113,57 @@ test("a reminder missed while the app was closed rings when it's opened, also wi
   await page.goto(server.url);
   await page.clock.runFor(6000);
   await expect(rung(page)).toHaveText("Reminder: call home");
+});
+
+/** Signed in, and its clock can be moved. */
+async function clocked(server: Server, browser: Browser, options = {}) {
+  const page = await (await browser.newContext(options)).newPage();
+  await page.clock.install();
+  await page.goto(server.url);
+  await server.signIn(page);
+  await page.getByLabel("Note", { exact: true }).waitFor();
+  return page;
+}
+
+test("a reminder set without a connection rings before there is one", async ({ server, browser }) => {
+  const page = await clocked(server, browser);
+  await write(page, "take the pills");
+  await page.clock.runFor(6000);
+  await page.context().setOffline(true);
+  await remind(page, Date.now() + HOUR);
+  await expect(bell(page)).toHaveCount(1);
+  await page.clock.fastForward(1.1 * HOUR);
+  await page.clock.runFor(6000);
+  await expect(rung(page)).toHaveText("Reminder: take the pills");
+  await page.clock.runFor(61_000);
+  await expect(rung(page)).toHaveCount(0);
+  // Not again when the server hears about it.
+  await page.context().setOffline(false);
+  await page.clock.runFor(60_000);
+  await expect(saved(page)).toHaveCount(1);
+  await page.clock.runFor(6000);
+  await expect(rung(page)).toHaveCount(0);
+});
+
+test("reminders for the same time are all seen, whatever else is said", async ({ server, browser, browserName }) => {
+  const page = await clocked(server, browser, browserName === "chromium" ? { permissions: ["clipboard-read", "clipboard-write"] } : {});
+  await page.clock.runFor(6000);
+  const at = Date.now() + HOUR;
+  for (const [i, text] of ["take the pills", "call the doctor"].entries()) {
+    await write(page, text);
+    await remind(page, at);
+    await expect(bell(page)).toHaveCount(i + 1);
+  }
+  await expect(saved(page)).toHaveCount(2);
+  await page.clock.fastForward(1.1 * HOUR);
+  await page.clock.runFor(6000);
+  const both = ["Reminder: take the pills", "Reminder: call the doctor"];
+  await expect(rung(page)).toHaveText(both);
+  await menu(page, "Copy text");
+  await expect(page.getByText("Copied")).toBeVisible();
+  await page.clock.runFor(5000);
+  await expect(page.getByText("Copied")).toHaveCount(0);
+  await expect(rung(page)).toHaveText(both);
 });
 
 test("the server wakes up a closed browser once that is turned on", async ({ server, browser, browserName }) => {

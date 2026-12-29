@@ -25,7 +25,7 @@ if (import.meta.env.PROD && !isDesktop && "serviceWorker" in navigator) {
     // A new version takes over while the app is in the background, never under your hands.
     document.addEventListener("visibilitychange", () => {
       if (!document.hidden) return void reg.update().catch(() => {});
-      const draft = localStorage.getItem("draft");
+      const draft = localStorage.getItem("draft") || localStorage.getItem("edit");
       if (reg.waiting && !draft && !store.outbox.length) {
         navigator.serviceWorker.addEventListener("controllerchange", () => document.hidden && location.reload(), { once: true });
         reg.waiting.postMessage("activate");

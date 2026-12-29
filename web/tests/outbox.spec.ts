@@ -39,6 +39,47 @@ test("texts written offline go in one request, and a refused one doesn't stop th
   expect(sent).toEqual([3, 1]);
 });
 
+async function change(p: Page, text: string) {
+  await bubbles(p).first().getByRole("button", { name: "Message options" }).click();
+  await p.getByRole("menuitem", { name: "Edit" }).click();
+  await p.getByLabel("Note", { exact: true }).fill(text);
+  await p.keyboard.press("Enter");
+}
+
+test("a change of a note that was deleted elsewhere becomes a new note", async ({ server, browser }) => {
+  const [a, b] = [await server.device(browser), await server.device(browser)];
+  await write(a, "shopping");
+  await expect(bubbles(b)).toHaveCount(1);
+  await a.context().setOffline(true);
+  await change(a, "shopping: milk");
+  await change(a, "shopping: milk, eggs");
+  await bubbles(b).getByRole("button", { name: "Message options" }).click();
+  await b.getByRole("menuitem", { name: "Delete" }).click();
+  await b.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect(bubbles(b)).toHaveCount(0);
+  await a.context().setOffline(false);
+  await expect(a.getByText("What you wrote is a new note")).toBeVisible();
+  for (const p of [a, b]) await expect(bubbles(p)).toHaveText([/shopping: milk, eggs/]);
+  await expect(saved(a)).toHaveCount(1);
+});
+
+test("a refused change stays until somebody decides", async ({ server, browser }) => {
+  const page = await server.device(browser, plain);
+  await write(page, "short");
+  await expect(saved(page)).toHaveCount(1);
+  let refuse = true;
+  await page.context().route("**/api/messages/*", (r) => (refuse ? r.fulfill({ status: 413, json: { error: "This note is too long" } }) : r.continue()));
+  await change(page, "too long");
+  await expect(bubbles(page).getByRole("alert")).toContainText("This note is too long");
+  await expect(bubbles(page)).toContainText("too long");
+  // Another change takes its place.
+  refuse = false;
+  await change(page, "shorter");
+  await expect(saved(page)).toHaveCount(1);
+  await expect(bubbles(page).getByRole("alert")).toHaveCount(0);
+  await expect(bubbles(page)).toContainText("shorter");
+});
+
 test("a change of an old version is made again with the new one", async ({ server, browser }) => {
   const [a, b] = [await server.device(browser, plain), await server.device(browser)];
   await write(a, "List\n- [ ] tea\n- [ ] milk\n- [ ] rice");
