@@ -27,6 +27,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
@@ -75,12 +76,14 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noteheim.app.Account
+import com.noteheim.app.BuildConfig
 import com.noteheim.app.Device
 import com.noteheim.app.Me
 import com.noteheim.app.Plans
 import com.noteheim.app.LinkKind
 import com.noteheim.app.Link
 import com.noteheim.app.Repo
+import com.noteheim.app.SITE
 import com.noteheim.app.Target
 import com.noteheim.app.Speech
 import com.noteheim.app.Updates
@@ -107,7 +110,9 @@ import kotlinx.coroutines.withTimeoutOrNull
 import java.io.IOException
 import java.text.DateFormat
 
-private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), Speech("Transcripts"), People("People"), Person("Add person"), Password("Change password"), Plan("Plan"), Leave("Delete account") }
+private enum class Page(val title: String) { Menu("Settings"), Devices("Devices"), Links("Public links"), Speech("Transcripts"), People("People"), Person("Add person"), Password("Change password"), Plan("Plan"), Leave("Delete account"), About("About") }
+
+private const val SOURCE = "https://github.com/noteheim/noteheim"
 
 @Composable
 fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> Unit) {
@@ -286,6 +291,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Transcripts { go(Page.Speech) }
                         MapSwitch()
                         UpdateSwitch()
+                        AboutItem { go(Page.About) }
                         Item("Delete all notes on this phone") {
                             ask = Question("Delete all notes and files on this phone? There is no other copy of them.", "Delete all") {
                                 close()
@@ -303,6 +309,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Transcripts { go(Page.Speech) }
                         MapSwitch()
                         UpdateSwitch()
+                        AboutItem { go(Page.About) }
                         Item("Sign out", click = ::signOut)
                     }
 
@@ -473,6 +480,20 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Problem()
                     }
 
+                    Page.About -> {
+                        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 16.dp), Arrangement.spacedBy(4.dp), Alignment.CenterHorizontally) {
+                            Logo(72.dp)
+                            Text("Noteheim", Modifier.padding(top = 8.dp), c.ink, fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+                            Quiet("A chat with yourself, on every device")
+                            SelectionContainer { Quiet("Version ${BuildConfig.VERSION_NAME}") }
+                            Quiet("© PoppyCake s. r. o.")
+                        }
+                        Item("Website", SITE.substringAfter("://")) { uri.openUri(SITE) }
+                        Item("License", "GPL-3.0, free software without any warranty") { uri.openUri("$SOURCE/blob/main/LICENSE") }
+                        Item("Source code", SOURCE.substringAfter("://")) { uri.openUri(SOURCE) }
+                        Item("Report a problem", "Opens the issues on GitHub") { uri.openUri("$SOURCE/issues") }
+                    }
+
                     Page.Password -> Section {
                         val ready = old.isNotEmpty() && fresh.length >= 8
                         Field("Current password", old, KeyboardType.Password, ImeAction.Next, type = ContentType.Password, focus = true) { old = it }
@@ -504,6 +525,9 @@ private fun Item(title: String, detail: String? = null, click: () -> Unit) {
 @Composable
 private fun Transcripts(open: () -> Unit) =
     Item("Transcripts", if (Speech.langs.isEmpty()) "Off. Turns memos into text on this phone" else "On for ${Speech.languages.filter { it.code in Speech.langs }.joinToString { it.name }}", open)
+
+@Composable
+private fun AboutItem(open: () -> Unit) = Item("About", "Version ${BuildConfig.VERSION_NAME}, license and source code", open)
 
 @Composable
 private fun UpdateSwitch() {

@@ -4,6 +4,7 @@
 
 ### Added
 - Power in Noteheim Cloud can be paid by the year, €100 instead of €120. If you already pay by the month, you can switch in Settings, Plan
+- "About" in Settings of the web, Windows, macOS and Android apps, with the version, the license and links to the website, the source code and reporting a problem. The Linux app has it in the menu of its window
 
 ### Changed
 - things don't jump or blink anymore when they change. A deleted note folds away and the others slide into its place, and bars, photos you are adding, errors and rows in Settings come and go smoothly
@@ -15,6 +16,8 @@
 ### Fixed
 - the round button and other raised things on Android don't have a purple tint anymore
 - Enter in a checklist on Android makes another item also when the keyboard corrects the last word. Before, nothing happened
+- On a Mac, the Home key in a list item goes to the start of its text, not in front of its bullet or checkbox
+- in Safari and the app for macOS, recordings longer than 15 minutes that another app made in M4A show how loud they are. Before, their waveform could be flat
 
 ## [0.3.0] - 2026-12-28
 

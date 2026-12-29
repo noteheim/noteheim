@@ -22,10 +22,30 @@ function wav() {
   return data.toString("base64");
 }
 
+/** In WebKit on a Mac no sound plays and no AudioContext runs without working speakers, which a Mac with a closed lid doesn't have. */
+const deaf = (b: Browser) => process.platform === "darwin" && b.browserType().name() === "webkit";
+
 /** A device whose microphone hears a tone, `gain` makes it quiet. Playwright's WebKit has no microphone and can't record, unlike Safari. */
 async function device(server: Server, browser: Browser, error = "", gain = 1) {
   const page = await server.device(browser);
-  await page.evaluate(([error, wav, gain]) => {
+  await page.evaluate(([error, wav, gain, deaf]) => {
+    const Speakers = window.AudioContext;
+    if (deaf) {
+      window.MediaRecorder = undefined as any;
+      // Hears half a second of the tone and stops there, so that its loudness can be read.
+      window.AudioContext = class extends OfflineAudioContext {
+        constructor() { super(1, 48000, 48000); }
+        async resume() {}
+        async close() {}
+        createMediaStreamSource() {
+          const tone = this.createOscillator();
+          tone.start();
+          void this.suspend(0.5);
+          setTimeout(() => this.startRendering());
+          return tone.connect(new GainNode(this, { gain }));
+        }
+      } as any;
+    }
     window.MediaRecorder ??= class {
       static isTypeSupported = () => false;
       state = "inactive";
@@ -42,7 +62,7 @@ async function device(server: Server, browser: Browser, error = "", gain = 1) {
     } as any;
     MediaDevices.prototype.getUserMedia = async () => {
       if (error) throw new DOMException("", error);
-      const audio = new AudioContext();
+      const audio = new Speakers();
       const tone = audio.createOscillator();
       const out = audio.createMediaStreamDestination();
       tone.connect(new GainNode(audio, { gain })).connect(out);
@@ -50,8 +70,16 @@ async function device(server: Server, browser: Browser, error = "", gain = 1) {
       (window as any).stream = out.stream;
       return out.stream;
     };
-  }, [error, wav(), gain] as const);
+  }, [error, wav(), gain, deaf(browser)] as const);
   return page;
+}
+/** Presses play and waits until it's heard. */
+async function play(page: Page, name: string | RegExp) {
+  const audio = page.locator("audio");
+  const playing = audio.evaluate((x) => new Promise<void>((r) => x.addEventListener("playing", () => r(), { once: true })));
+  await page.getByRole("button", { name }).click();
+  await playing;
+  if (!deaf(page.context().browser()!)) await expect.poll(() => audio.evaluate((x: HTMLAudioElement) => x.currentTime)).toBeGreaterThan(0.2);
 }
 const live = (p: Page) => p.evaluate(() => (window as any).stream.getTracks()[0].readyState === "live");
 
@@ -83,11 +111,9 @@ test("holding the microphone records a memo that plays on another device @phone"
   // It isn't a flat line.
   expect((await b.locator(".played").getAttribute("d"))!.split("M").length).toBe(49);
   expect(await b.locator(".played").getAttribute("d")).toContain("V26.0");
-  await b.getByRole("button", { name: /^Play Voice memo/ }).click();
-  const audio = b.locator("audio");
-  await expect.poll(() => audio.evaluate((x: HTMLAudioElement) => x.currentTime)).toBeGreaterThan(0.2);
-  expect(await audio.evaluate((x: HTMLAudioElement) => x.error)).toBeNull();
-  await expect(b.getByRole("button", { name: /^Play Voice memo/ })).toBeVisible(); // it has ended
+  await play(b, /^Play Voice memo/);
+  expect(await b.locator("audio").evaluate((x: HTMLAudioElement) => x.error)).toBeNull();
+  if (!deaf(browser)) await expect(b.getByRole("button", { name: /^Play Voice memo/ })).toBeVisible(); // it has ended
 });
 
 test("sliding left throws the memo away and sliding up lets the finger go @phone", async ({ server, browser }) => {
@@ -242,7 +268,6 @@ test("an audio file shows how loud it is, and plays without that too", async ({ 
   await attach();
   await expect(bubbles(b)).toHaveCount(1);
   expect(Math.max(...(await heights(b)))).toBe(1);
-  await b.getByRole("button", { name: "Play song.wav" }).click();
-  await expect.poll(() => b.locator("audio").evaluate((x: HTMLAudioElement) => x.currentTime)).toBeGreaterThan(0.2);
+  await play(b, "Play song.wav");
 });
 

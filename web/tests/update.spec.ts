@@ -1,4 +1,5 @@
 import { expect, type Browser } from "@playwright/test";
+import app from "../package.json" with { type: "json" };
 import { test, type Server } from "./server";
 
 /** The desktop app's page with a stand-in for its native part, which has found version 0.9.0. */
@@ -64,6 +65,16 @@ test("with NOTEHEIM_UPDATES=off the switch can't be used", async ({ server, brow
   await expect(row).not.toBeChecked();
   await expect(row).toBeDisabled();
   await expect(button).toHaveCount(0);
+});
+
+test("Settings say what the app is @phone", async ({ server, browser }) => {
+  const page = await server.device(browser);
+  await page.getByRole("button", { name: "Settings" }).click();
+  await page.getByRole("button", { name: "About" }).click();
+  await expect(page.getByRole("dialog", { name: "About" })).toContainText(`Version ${app.version}`);
+  await expect(page.getByRole("link", { name: "License" })).toHaveAttribute("href", /LICENSE$/);
+  await page.getByRole("button", { name: "Back" }).click();
+  await expect(page.getByRole("dialog", { name: "Settings" })).toBeVisible();
 });
 
 test("a browser has nothing to update", async ({ server, browser }) => {
