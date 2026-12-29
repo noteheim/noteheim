@@ -1,6 +1,6 @@
 //! The window around the web view, with the header bar. Everything under it is the web app.
 
-use super::{app, data_dir, send, ID};
+use super::{app, data_dir, quit, send, ID};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use serde::Deserialize;
@@ -46,6 +46,7 @@ impl Window {
         let menu = gio::Menu::new();
         menu.append(Some("Settings"), Some("app.settings"));
         menu.append(Some("About Noteheim"), Some("app.about"));
+        menu.append(Some("Quit"), Some("app.quit"));
         let menu = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main Menu").primary(true).menu_model(&menu).build();
         let logo = gtk::Image::builder().icon_name(ID).pixel_size(20).accessible_role(gtk::AccessibleRole::Presentation).build();
         let named = gtk::Box::new(gtk::Orientation::Horizontal, 0);
@@ -61,6 +62,8 @@ impl Window {
         everything.add_top_bar(&header);
         everything.add_top_bar(&banner);
         let window = adw::ApplicationWindow::builder().application(gtk).title("Noteheim").content(&everything).width_request(360).height_request(400).build();
+        // Keeps running when its window closes, so opening it again is instant and reminders ring.
+        window.set_hide_on_close(true);
         remember_size(&window);
 
         let add = |name: &str, keys: &[&str], run: fn()| {
@@ -71,7 +74,8 @@ impl Window {
             action
         };
         add("about", &[], about);
-        add("quit", &["<Control>q", "<Control>w"], || app().window.window.close());
+        add("quit", &["<Control>q"], quit);
+        gtk.set_accels_for_action("window.close", &["<Control>w"]);
         let actions = [add("search", &["<Control>f"], || tell("search")), add("settings", &["<Control>comma"], || tell("settings"))];
         let window = Window { window, everything, title, banner, actions, chat: Default::default() };
         window.cover(false);

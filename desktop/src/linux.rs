@@ -48,6 +48,8 @@ pub fn run() {
     let started = Instant::now();
     let gtk = adw::Application::builder().application_id(ID).build();
     gtk.connect_activate(move |gtk| match gtk.active_window() {
+        // A system update can replace the app while it only runs in the background.
+        Some(window) if !window.is_visible() && replaced() => restart(),
         Some(window) => window.present(),
         None => open(gtk, started),
     });
@@ -348,13 +350,37 @@ pub fn open_link(url: &str) -> Result<()> {
     Ok(())
 }
 
+/// There is a newer version on the disk than the one that is running.
+fn replaced() -> bool {
+    // Flatpak makes this file in the sandbox of the old version.
+    std::path::Path::new("/app/.updated").exists() || std::env::current_exe().is_ok_and(|p| p.to_string_lossy().ends_with(" (deleted)"))
+}
+
 /// As the new version, which is at the same path.
 fn restart() {
+    if std::env::var_os("FLATPAK_ID").is_some() {
+        // This sandbox only has the old version, and everything in it ends together with the app.
+        let _ = std::process::Command::new("flatpak-spawn").args(["--latest-version", "sh", "-c", "sleep 1; exec noteheim"]).spawn();
+        // The portal has to get the request first.
+        glib::timeout_add_local_once(std::time::Duration::from_millis(500), quit);
+        return;
+    }
     // This one has to be gone first, or the new one would only bring its window to the front.
     let program = std::env::current_exe().map(|p| p.to_string_lossy().trim_end_matches(" (deleted)").to_string());
     let script = format!("while kill -0 {}; do sleep 0.1; done 2>/dev/null; exec \"$0\"", std::process::id());
     let _ = program.and_then(|program| std::process::Command::new("sh").args(["-c", &script, &program]).spawn());
-    app().window.window.close();
+    quit();
+}
+
+/// Closing the window only hides it.
+fn quit() {
+    let window = &app().window.window;
+    if window.is_visible() {
+        window.close(); // remembers its size
+    }
+    if let Some(gtk) = window.application() {
+        gtk.quit();
+    }
 }
 
 pub fn send(name: &str, payload: Value) {
