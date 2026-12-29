@@ -1,16 +1,19 @@
 package com.noteheim.app.ui
 
 import android.Manifest
-import android.app.Activity
 import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.net.Uri
+import android.provider.Settings
 import android.text.format.DateFormat
 import android.text.format.DateUtils
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts.RequestPermission
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.ContentTransform
@@ -61,6 +64,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.SideEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
@@ -90,6 +94,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
+import androidx.lifecycle.repeatOnLifecycle
 import com.noteheim.app.ApiException
 import com.noteheim.app.Entry
 import com.noteheim.app.FileInfo
@@ -100,6 +107,7 @@ import com.noteheim.app.Repo
 import com.noteheim.app.Shareable
 import com.noteheim.app.Speech
 import com.noteheim.app.Updates
+import com.noteheim.app.canRing
 import com.noteheim.app.coordinates
 import com.noteheim.app.formatList
 import com.noteheim.app.formatSnippet
@@ -143,6 +151,9 @@ fun Main(ui: Ui) {
     val search = remember { Search(ui, scope, list) }
     search.stored = stored
     search.chat = messages
+    val gone by Repo.gone.collectAsState()
+    search.gone = gone
+    LaunchedEffect(gone) { ui.selected -= gone }
     val atEnd by Repo.atEnd.collectAsState()
     val focus = LocalFocusManager.current
     var ask by remember { mutableStateOf<Question?>(null) }
@@ -214,9 +225,17 @@ fun Main(ui: Ui) {
     }
     // Also for reminders from other devices. Android itself stops asking after the second no.
     val reminders = remember(messages) { messages.any { (it.remind_at ?: 0) > System.currentTimeMillis() } }
-    LaunchedEffect(reminders) {
-        if (reminders && android.os.Build.VERSION.SDK_INT >= 33) (context as? Activity)?.requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 0)
+    // Whoever has just set one here should know when it can't ring.
+    fun answered() {
+        if (ui.reminded && !canRing(context)) ask = Question("Notifications of Noteheim are turned off, so reminders can't ring on this phone.", "Open settings", danger = false) {
+            context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        }
+        ui.reminded = false
     }
+    val notify = rememberLauncherForActivityResult(RequestPermission()) { answered() }
+    fun request() = if (android.os.Build.VERSION.SDK_INT >= 33) notify.launch(Manifest.permission.POST_NOTIFICATIONS) else answered()
+    LaunchedEffect(ui.reminded) { if (ui.reminded) request() }
+    LaunchedEffect(reminders) { if (reminders && !ui.reminded) request() } // set on another device
 
     BackHandler(search.on) { search.close() }
     BackHandler(ui.editing != null) { ui.edit(null) }
@@ -244,7 +263,7 @@ fun Main(ui: Ui) {
                         IconButton({ ui.selected = emptySet() }) { Icon(Icons.close.value, "Cancel selection") }
                         Title("$count selected", Modifier.weight(1f))
                         IconButton({
-                            copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { if (parsePlace(it.body) == null) it.body else readable(it.body) })
+                            copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { if (parsePlace(it.body) == null && parsePoll(it.body) == null) it.body else readable(it.body) })
                             ui.selected = emptySet()
                         }, enabled = some) { Icon(Icons.copy.value, "Copy text") }
                         IconButton({ delete(ui.selected) }, enabled = some) { Icon(Icons.trash.value, "Delete") }
@@ -423,7 +442,7 @@ private fun Menu(ui: Ui, shown: Boolean, m: Message, file: FileInfo?, sent: Bool
     }
     DropdownMenu(shown, { ui.menu = null }) {
         val target = file ?: m.files.singleOrNull()
-        val link = remember(m.body) { Regex("""https?://[^\s<>"]+""").find(m.body)?.value?.let(::trimLink) }
+        val link = remember(m.body) { Regex("""https?://[^\s<>"]+""", RegexOption.IGNORE_CASE).find(m.body)?.value?.let(::trimLink) }
         val place = if (m.files.isEmpty()) Live.current(m) else null
         val live = isLive(place)
         val list = parseList(m)
@@ -470,7 +489,7 @@ private fun Menu(ui: Ui, shown: Boolean, m: Message, file: FileInfo?, sent: Bool
             Repo.editList(m.id, m.body, body)
             ui.openSnippet(m.copy(body = body), write = true)
         })
-        Item(Icons.bell, if (planned(m) != null) "Change reminder" else "Remind me", choose { remind(context, m) })
+        Item(Icons.bell, if (planned(m) != null) "Change reminder" else "Remind me", choose { remind(context, m) { ui.reminded = true } })
         Item(Icons.select, "Select", choose { ui.toggle(m.id) })
         Item(Icons.trash, "Delete", choose { delete(listOf(m.id)) }, danger = true)
     }
@@ -478,12 +497,15 @@ private fun Menu(ui: Ui, shown: Boolean, m: Message, file: FileInfo?, sent: Bool
 
 private fun planned(m: Message) = m.remind_at?.takeIf { it > System.currentTimeMillis() }
 
-private fun remind(context: Context, m: Message) {
+private fun remind(context: Context, m: Message, done: () -> Unit) {
     val now = Calendar.getInstance().apply {
         add(Calendar.MINUTE, 90) // the next full hour that is at least half an hour away
         set(Calendar.MINUTE, 0)
     }
-    pickTime(context, planned(m) ?: now.timeInMillis, if (planned(m) == null) null else { -> Repo.remind(m.id, null) }) { Repo.remind(m.id, it) }
+    pickTime(context, planned(m) ?: now.timeInMillis, if (planned(m) == null) null else { -> Repo.remind(m.id, null) }) {
+        Repo.remind(m.id, it)
+        done()
+    }
 }
 
 /** Asks for the day, then for the time. */
@@ -573,6 +595,26 @@ private fun Empty(text: String) = Text(
     text, Modifier.padding(top = 160.dp).widthIn(max = 280.dp), LocalPalette.current.quiet, fontSize = 16.sp, lineHeight = 22.sp, textAlign = TextAlign.Center,
 )
 
+/** For everything that says "Today". */
+val LocalToday = compositionLocalOf { 0 }
+
+/** Changes at midnight, and if the phone has slept then, as soon as the app is on the screen. */
+@Composable
+fun today(): Int {
+    var today by remember { mutableIntStateOf(day(System.currentTimeMillis())) }
+    val owner = LocalLifecycleOwner.current
+    LaunchedEffect(owner) {
+        owner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (true) {
+                val now = System.currentTimeMillis()
+                today = day(now)
+                delay(60_000 - now % 60_000)
+            }
+        }
+    }
+    return today
+}
+
 private fun day(time: Long): Int = Calendar.getInstance().run {
     timeInMillis = time
     get(Calendar.YEAR) * 1000 + get(Calendar.DAY_OF_YEAR)
@@ -595,7 +637,7 @@ private fun Day(time: Long) = Box(Modifier.fillMaxWidth().padding(top = 10.dp, b
 private fun DayPill(time: Long) {
     val context = LocalContext.current
     Text(
-        remember(day(time)) { dayLabel(context, time) },
+        remember(day(time), LocalToday.current) { dayLabel(context, time) },
         Modifier.background(Color(0xB83C4A50), RoundedCornerShape(12.dp)).padding(horizontal = 11.dp, vertical = 3.dp),
         Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
     )

@@ -55,8 +55,9 @@
   const time = $derived(clock.format(m.created_at));
 
   function reminder(at: number) {
-    if (new Date(at).toDateString() === new Date().toDateString()) return clock.format(at);
-    return new Date(at).toLocaleString([], { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
+    const [day, now] = [new Date(at), new Date()];
+    if (day.toDateString() === now.toDateString()) return clock.format(at);
+    return day.toLocaleString([], { ...(day.getFullYear() !== now.getFullYear() && { year: "numeric" }), day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
   }
 
   function menu(e: { clientX: number; clientY: number; target: EventTarget | null }) {

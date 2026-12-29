@@ -130,7 +130,9 @@ export abstract class Poll {
   /** Does something that the server may refuse because of what has changed in the meantime. */
   protected async change(what: "vote" | "add", body: object) {
     try {
-      this.take((await this.call(what, { ...body, since: this.since })).poll);
+      const { poll } = await this.call(what, { ...body, since: this.since });
+      this.take(poll);
+      return poll!;
     } catch (e) {
       if (!(e instanceof ApiError)) throw e;
       if (e.status === 403) this.reload();
@@ -145,8 +147,9 @@ export abstract class Poll {
   }
   /** Returns its id. */
   async add(text: string) {
-    await this.change("add", { data: this.notes.seal("option", oneLine(text, OPTION)) });
-    return Math.max(...this.state.options.map((o) => o.id));
+    // From the answer itself. By now somebody else may have added one too.
+    const { options } = await this.change("add", { data: this.notes.seal("option", oneLine(text, OPTION)) });
+    return Math.max(...options.map((o) => o.id));
   }
 }
 

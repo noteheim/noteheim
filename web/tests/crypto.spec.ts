@@ -2,7 +2,7 @@ import { expect, test } from "@playwright/test";
 import { createHash } from "node:crypto";
 import { FRAME, Notes, openFile, openFrames, SEALED_FRAME, sealedSize, sealPart, unwrapKey, wrapKey } from "../src/lib/crypto";
 import { fromPassword } from "../src/lib/password";
-import { fold, matcher, matches, parse } from "../src/lib/text";
+import { fold, matcher, matches, onlyLink, parse } from "../src/lib/text";
 
 const key = "07".repeat(32);
 const id = "00000000-0000-7000-8000-000000000001";
@@ -86,4 +86,7 @@ test("only an address is a link", () => {
   const links = (body: string) => parse(body).flatMap((p) => (p.kind === "link" ? p.url : []));
   for (const text of ["awww...", "Awww...so cute", "www...", "ewww.no"]) expect(links(text)).toEqual([]);
   expect(links("see (www.jam.example), https://a.b/x_(y).")).toEqual(["https://www.jam.example", "https://a.b/x_(y)"]);
+  for (const text of ["“https://a.b/c”", "„https://a.b/c“", "»https://a.b/c«", "«https://a.b/c».", "‘https://a.b/c’", "[https://a.b/c]", "https://a.b/c…", "Https://a.b/c", "HTTPS://a.b/c"]) expect(links(text), text).toEqual(["https://a.b/c"]);
+  expect(links("Www.jam.example https://a.b/?x[]=1&y[1]")).toEqual(["https://Www.jam.example", "https://a.b/?x[]=1&y[1]"]);
+  expect(onlyLink("Https://a.b")).toBe("https://a.b");
 });

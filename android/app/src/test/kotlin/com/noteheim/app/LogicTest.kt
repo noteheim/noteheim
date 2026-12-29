@@ -2,6 +2,9 @@ package com.noteheim.app
 
 import com.noteheim.app.ui.isBigEmoji
 import com.noteheim.app.ui.matches
+import com.noteheim.app.ui.address
+import com.noteheim.app.ui.href
+import com.noteheim.app.ui.matches
 import com.noteheim.app.ui.onlyLink
 import com.noteheim.app.ui.line
 import com.noteheim.app.ui.shift
@@ -235,6 +238,10 @@ class LogicTest {
     fun textRules() {
         assertEquals("https://a.b/c", trimLink("https://a.b/c)."))
         assertEquals("https://a.b/x_(y)", trimLink("https://a.b/x_(y)"))
+        assertEquals("https://a.b/?x[]=1&y[1]", trimLink("https://a.b/?x[]=1&y[1]"))
+        for (s in listOf("”", "“", "«", "».", "’", "]", "…", "”).")) assertEquals(s, "https://a.b/c", trimLink("https://a.b/c$s"))
+        assertEquals(listOf("https://a.b/c", "https://a.b/D", "https://Www.a.b"), listOf("Https://a.b/c", "HTTPS://a.b/D", "Www.a.b").map(::href))
+        for (s in listOf("Awww... that is cute", "ewwww.gross", "www...")) assertEquals(s, emptyList<IntRange>(), address.each(s).toList())
         for (s in listOf("👍", "❤️ 🎉", "👨‍👩‍👧", "🇸🇰")) assertTrue(s, isBigEmoji(s))
         for (s in listOf("", "ok 👍", "1", "👍👍👍👍", "…", "->")) assertFalse(s, isBigEmoji(s))
     }
@@ -243,6 +250,7 @@ class LogicTest {
     fun onlyASingleLinkGetsAPreview() {
         assertEquals("https://a.b/c?d=e#f", onlyLink(" https://a.b/c?d=e#f\n"))
         assertEquals("https://www.a.b", onlyLink("www.a.b"))
+        assertEquals("https://a.b", onlyLink("Https://a.b"))
         for (s in listOf("", "hello", "see https://a.b", "https://a.b https://c.d", "https://a.b\nnote", "ftp://a.b", "`https://a.b`", "https://a.b.")) assertEquals(s, null, onlyLink(s))
     }
 
@@ -311,6 +319,22 @@ class LogicTest {
         assertTrue(matcher("fakt")(searchable("text\nFaktúra 2026.pdf")))
         assertFalse(matcher("ltý")(searchable("Žltý kôň")))
         assertFalse(matcher("\"*()")(searchable("anything")))
+    }
+
+    /** The same cases as in web/tests/crypto.spec.ts. */
+    @Test
+    fun searchKnowsStrokesLanguagesWithoutSpacesAndEmoji() {
+        fun found(text: String, query: String) = if (matcher(query)(searchable(text))) matches(text, query).map(text::substring).toList() else null
+        assertEquals(listOf("złoty"), found("100 złoty", "zloty"))
+        assertEquals(listOf("Tromsø"), found("Trip to Tromsø", "tromso"))
+        assertEquals(listOf("Đà", "Nẵng"), found("Đà Nẵng hotel", "da nang"))
+        assertEquals(listOf("会议", "会议"), found("明天会议，会议室", "会议"))
+        assertEquals(listOf("iPhone"), found("新しいiPhoneの箱", "iphone"))
+        assertEquals(listOf("しいiPh"), found("新しいiPhoneの箱", "しいiph"))
+        assertEquals(listOf("🎂", "Eva", "🇸🇰"), found("cake🎂 for Eva 🇸🇰", "🎂 eva 🇸🇰"))
+        assertEquals(listOf("👍"), found("👍🏽", "👍"))
+        assertEquals(listOf("각"), found("각", "가"))
+        for ((text, query) in listOf("no cake" to "🎂", "smartphone" to "phone", "议会" to "会议")) assertEquals(query, null, found(text, query))
     }
 
     @Test

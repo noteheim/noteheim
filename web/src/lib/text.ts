@@ -1,6 +1,6 @@
 export type Part = { kind: "text" | "code" | "block"; text: string } | { kind: "link"; text: string; url: string };
 
-const TOKEN = /```(?:[\w+-]*\n)?([\s\S]+?)```|`([^`\n]+)`|((?:https?:\/\/|(?<![\p{L}\p{N}_])www\.(?=[\p{L}\p{N}]))[^\s<>"]+)/gu;
+const TOKEN = /```(?:[\w+-]*\n)?([\s\S]+?)```|`([^`\n]+)`|((?:https?:\/\/|(?<![\p{L}\p{N}_])www\.(?=[\p{L}\p{N}]))[^\s<>"]+)/giu;
 
 /** Splits a message into plain text, code and links. The result is rendered as elements, never as HTML. */
 export function parse(body: string): Part[] {
@@ -17,18 +17,24 @@ export function parse(body: string): Part[] {
     else {
       const url = trimLink(m[3]);
       at -= m[3].length - url.length;
-      parts.push({ kind: "link", text: url, url: url.startsWith("www.") ? `https://${url}` : url });
+      parts.push({ kind: "link", text: url, url: href(url) });
     }
   }
   text(body.length);
   return parts;
 }
 
+/** A keyboard may have started it with a capital letter. */
+const href = (url: string) => (/^www\./i.test(url) ? `https://${url}` : url.replace(/^https?/i, (s) => s.toLowerCase()));
+
+/** Closing quotes of every language, also those that open in another one. */
+const AFTER = /[.,;:!?'"*…“”„‘’‚«»‹›]/;
 /** "(see https://a.b/c)." links to https://a.b/c, while https://a.b/x_(y) keeps its bracket. */
 export function trimLink(url: string) {
   for (;;) {
     const last = url.at(-1)!;
-    if (/[.,;:!?'"*]/.test(last) || (last === ")" && url.split(")").length > url.split("(").length)) url = url.slice(0, -1);
+    const open = { ")": "(", "]": "[" }[last];
+    if (AFTER.test(last) || (open && url.split(last).length > url.split(open).length)) url = url.slice(0, -1);
     else return url;
   }
 }
@@ -36,8 +42,8 @@ export function trimLink(url: string) {
 /** The address, when the message is a single link and nothing else. */
 export function onlyLink(body: string) {
   const url = body.trim();
-  if (!/^(https?:\/\/|www\.(?=[\p{L}\p{N}]))[^\s<>"]+$/u.test(url) || trimLink(url) !== url) return null;
-  return url.startsWith("www.") ? `https://${url}` : url;
+  if (!/^(https?:\/\/|www\.(?=[\p{L}\p{N}]))[^\s<>"]+$/iu.test(url) || trimLink(url) !== url) return null;
+  return href(url);
 }
 
 /** "14:05". One for all the notes, because making it takes longer than using it. */

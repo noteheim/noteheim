@@ -74,6 +74,9 @@ class Store {
     this.kept = undefined;
   }
 
+  /** Deleted since the app was opened, for a search that found them before that. */
+  gone = $state.raw<ReadonlySet<string>>(new Set());
+
   /** Every note on this device, oldest first, also the ones that aren't in the window. */
   async all(keep = false) {
     const read = this.kept ?? db.allMessages();
@@ -149,6 +152,8 @@ class Store {
   merge(incoming: Message[], keep = false) {
     if (!incoming.length) return;
     this.forgetAll();
+    const gone = incoming.filter((m) => m.deleted);
+    if (gone.length) this.gone = new Set([...this.gone, ...gone.map((m) => m.id)]);
     const byId = new Map(this.messages.map((m) => [m.id, m]));
     const oldest = this.atStart ? -Infinity : (this.messages[0]?.created_at ?? -Infinity);
     for (const m of incoming) {
@@ -165,6 +170,7 @@ class Store {
   /** Deleted, before the server or the database says it. */
   hide(id: string) {
     this.forgetAll();
+    this.gone = new Set([...this.gone, id]);
     this.messages = this.messages.filter((m) => m.id !== id);
   }
 
@@ -199,7 +205,7 @@ class Store {
     this.forgetAll();
     this.messages = [];
     this.complete = this.atStart = false;
-    this.removed = new Set();
+    this.removed = this.gone = new Set();
     this.lists = [];
     localStorage.removeItem("snapshot");
   }

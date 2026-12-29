@@ -348,7 +348,7 @@ const remote = Annotation.define<boolean>();
 export const absorb = (view: EditorView, next: string) => view.dispatch({ changes: changes(view.state.doc.toString(), next), annotations: [remote.of(true), Transaction.addToHistory.of(false)] });
 
 export function editor(parent: HTMLElement, text: string, { changed, up, idle, visit }: { changed: (text: string, remote: boolean) => void; /** The cursor leaves it at the top. */ up: () => void; /** After a word was put together on the screen's keyboard. */ idle: () => void; visit: (url: string) => void }): EditorView {
-  const isLink = (s: string) => /^https?:\/\/\S+$/.test(s);
+  const isLink = (s: string) => /^https?:\/\/\S+$/i.test(s);
   /** The address of a link that is drawn as one. */
   const address = (view: EditorView, e: MouseEvent) => {
     if (!(e.target as Element).closest(".cm-anchor")) return;

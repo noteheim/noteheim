@@ -272,8 +272,8 @@ class Poll(private val id: String, private val note: NewPoll) {
     }
 
     /** Does something that the server may refuse because of what has changed in the meantime. */
-    private suspend fun change(method: String, path: String, vararg body: Pair<String, Any?>) = try {
-        take(request(method, path, *body, "since" to state.version))
+    private suspend fun change(method: String, path: String, vararg body: Pair<String, Any?>): PollView? = try {
+        request(method, path, *body, "since" to state.version).also { take(it) }
     } catch (e: ApiException) {
         if (e.status == 403) reload()
         if (e.status != 409) throw e
@@ -290,8 +290,8 @@ class Poll(private val id: String, private val note: NewPoll) {
     /** Returns its id. */
     suspend fun add(text: String): Int {
         start()
-        change("POST", "/options", "data" to notes.sealPart("option", JsonPrimitive(oneLine(text, OPTION))))
-        return state.options.maxOf { it.id }
+        // From the answer itself. By now somebody else may have added one too.
+        return change("POST", "/options", "data" to notes.sealPart("option", JsonPrimitive(oneLine(text, OPTION))))!!.options.maxOf { it.id }
     }
 
     suspend fun remove(option: Int) {

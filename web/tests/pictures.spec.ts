@@ -85,6 +85,15 @@ test("photos are compressed, or sent as files @phone", async ({ server, browser 
   await expect(compress(a)).toBeChecked();
 });
 
+test("a small picture that the server didn't take is sent again", async ({ server, browser }) => {
+  const a = await server.device(browser, { serviceWorkers: "block" });
+  const answers: number[] = [];
+  await a.route("**/api/files/*/thumb", (r) => (answers.push(1) === 1 ? r.fulfill({ status: 503, body: "" }) : r.continue()));
+  await photo(a, 3000, 2000);
+  await save(a);
+  await expect.poll(() => answers.length).toBe(2);
+});
+
 test("nothing is behind a transparent picture", async ({ server, browser }) => {
   const [a, b] = [await server.device(browser), await server.device(browser)];
   await attach(a, "clear.png", "clear-lossy.webp", "clear-lossless.webp", "moving.webp");

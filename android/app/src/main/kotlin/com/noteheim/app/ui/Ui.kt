@@ -26,8 +26,16 @@ import com.noteheim.app.prepare
 import com.noteheim.app.stagedFrom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
+import kotlinx.serialization.Serializable
 
 class PairLink(val server: String, val code: String)
+
+/** A change of a note that was being written when the app was closed. */
+@Serializable private class Unfinished(val id: String, val text: String)
+
+private const val WAITS = "What you add goes in a new note, after you save or cancel this change."
+
+private fun join(a: CharSequence, b: String) = if (a.isBlank()) b else "$a\n$b"
 
 /** Screen state shared between the composables. Only what is being written is stored. */
 class Ui : ViewModel() {
@@ -78,12 +86,17 @@ class Ui : ViewModel() {
 
     /** The plans are open, and why: "links" if someone on the free one wanted a public link, "live" for a long live location, "lists" for a link to change a checklist. */
     var plans by mutableStateOf<String?>(null)
+
+    /** A reminder was just set on this phone. */
+    var reminded by mutableStateOf(false)
     var highlight by mutableStateOf("")
 
     /** The id of a note to scroll to, as soon as it is here. */
     var reveal by mutableStateOf("")
 
     private var aside = ""
+    private var unfinished: Unfinished? = null
+    private var stored: SharedPreferences? = null
     private var restored = false
     val ready get() = if (editing != null) text.text.isNotBlank() || editing!!.files.isNotEmpty() else preparing == 0 && (text.text.isNotBlank() || staged.isNotEmpty())
 
@@ -93,9 +106,23 @@ class Ui : ViewModel() {
     fun restore(prefs: SharedPreferences) {
         if (restored) return
         restored = true
+        stored = prefs
         text.setTextAndPlaceCursorAtEnd(prefs.getString("draft", null).orEmpty())
         prefs.getString("staged", null)?.let { staged += stagedFrom(it).filter { s -> s.ids.all { id -> Repo.original(id).exists() } } }
         Repo.tidy(staged.flatMap { it.ids })
+        unfinished = prefs.getString("edit", null)?.let { json.decodeFromString(it) } ?: return
+        viewModelScope.launch { goOn() }
+    }
+
+    private suspend fun goOn() {
+        val m = Repo.find(unfinished!!.id)
+        val body = unfinished?.text ?: return // signed out meanwhile
+        unfinished = null
+        if (m == null) text.setTextAndPlaceCursorAtEnd(join(text.text, body)) // it was deleted
+        else if (editing == null && m.body != body.trim()) {
+            edit(m)
+            text.setTextAndPlaceCursorAtEnd(body)
+        }
     }
 
     /** Opens a checklist from the chat, or a new one. */
@@ -141,6 +168,7 @@ class Ui : ViewModel() {
         snippet?.flush()
     }.edit()
         .putString("draft", if (editing != null) aside else text.text.toString())
+        .putString("edit", (editing?.let { Unfinished(it.id, text.text.toString()) } ?: unfinished)?.let { json.encodeToString(it) })
         .putString("staged", json.encodeToString(staged.toList()))
         .apply()
 
@@ -149,6 +177,7 @@ class Ui : ViewModel() {
         poll = null
         snippet = null
         photo = null
+        unfinished = null
         edit(null)
         text.setTextAndPlaceCursorAtEnd("")
         staged.toList().forEach(::unstage)
@@ -167,18 +196,21 @@ class Ui : ViewModel() {
             text.setTextAndPlaceCursorAtEnd(m.body)
         } else if (editing != null) {
             editing = null
+            stored?.edit()?.remove("edit")?.apply() // it would come back if the app crashed now
             text.setTextAndPlaceCursorAtEnd(aside)
         }
     }
 
+    /** To the draft, also while a note is being changed. */
     fun append(s: String) {
-        edit(null)
-        text.setTextAndPlaceCursorAtEnd(if (text.text.isBlank()) s else "${text.text}\n$s")
+        if (editing == null) return text.setTextAndPlaceCursorAtEnd(join(text.text, s))
+        aside = join(aside, s)
+        Repo.notice.value = WAITS
     }
 
     fun add(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
-        edit(null)
+        if (editing != null) Repo.notice.value = WAITS
         preparing++
         viewModelScope.launch {
             // One after another: decoding many photos at once can exhaust a phone's memory.

@@ -205,7 +205,7 @@ export function indent(all: string, from: number, to: number, back: boolean): Ch
 /** Selected words become a link to `url`, and the cursor goes to what is missing. */
 export function link(all: string, from: number, to: number, url = ""): Change {
   const text = all.slice(from, to);
-  if (!url && /^https?:\/\/\S+$/.test(text)) return { from, to, text: `[](${text})`, start: from + 1, end: from + 1 };
+  if (!url && /^https?:\/\/\S+$/i.test(text)) return { from, to, text: `[](${text})`, start: from + 1, end: from + 1 };
   const made = `[${text}](${url})`;
   const at = !text ? from + 1 : url ? from + made.length : from + text.length + 3;
   return { from, to, text: made, start: at, end: at };

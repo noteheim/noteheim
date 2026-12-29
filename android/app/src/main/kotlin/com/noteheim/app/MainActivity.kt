@@ -8,16 +8,19 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.viewModels
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.collectAsState
 import androidx.core.content.IntentCompat
 import androidx.lifecycle.lifecycleScope
+import com.noteheim.app.ui.LocalToday
 import com.noteheim.app.ui.Main
 import com.noteheim.app.ui.PairLink
 import com.noteheim.app.ui.SignIn
 import com.noteheim.app.ui.Theme
 import com.noteheim.app.ui.Ui
 import com.noteheim.app.ui.swap
+import com.noteheim.app.ui.today
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
@@ -46,7 +49,7 @@ class MainActivity : ComponentActivity() {
                         ui.link = null
                     }
                 } else {
-                    Main(ui)
+                    CompositionLocalProvider(LocalToday provides today()) { Main(ui) }
                 } }
             }
         }

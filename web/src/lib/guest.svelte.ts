@@ -62,7 +62,8 @@ export class Guest {
   }
 
   save(base: string, body: string) {
-    this.mine = { base: this.mine?.base ?? base, body };
+    // From the copy as it is now, so that an item of somebody else in it can be deleted as well.
+    this.mine = { base: this.copy.body, body: merge(base, body, this.body) };
     void this.send();
   }
 
@@ -75,7 +76,8 @@ export class Guest {
       try {
         if (body !== copy.body) this.got(await api<Shared>("PUT", `/api/shared/${this.token}`, { data: this.lock.seal({ body, note: copy.note }), version: copy.version }));
         // More may have been written in the meantime.
-        this.mine = this.mine === mine ? null : { base: mine.body, body: this.mine.body };
+        if (this.mine === mine) this.mine = null;
+        else if (this.mine.base === copy.body) this.mine = { base: body, body: this.mine.body };
         this.problem = "";
       } catch (e) {
         const status = e instanceof ApiError ? e.status : 0;

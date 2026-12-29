@@ -95,6 +95,17 @@ test("a reminder set on one device rings on the other one", async ({ server, bro
   for (const p of [pc, phone]) await expect(bell(p)).toHaveCount(0);
 });
 
+test("a reminder in another year says which", async ({ server, browser }) => {
+  const page = await server.device(browser);
+  await write(page, "passport");
+  const year = new Date().getFullYear();
+  await remind(page, new Date(year + 2, 5, 1, 12).getTime());
+  await expect(page.locator(".reminder")).toContainText(`${year + 2}`);
+  // The end of this year, unless that is over by now.
+  await remind(page, new Date(year, 11, 31, 23, 59).getTime(), "Change reminder");
+  await expect(page.locator(".reminder")).not.toContainText(`${year}`);
+});
+
 test("a reminder missed while the app was closed rings when it's opened, also without a connection", async ({ server, browser }) => {
   const page = await (await browser.newContext()).newPage();
   await page.clock.install();

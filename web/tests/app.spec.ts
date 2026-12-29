@@ -271,6 +271,7 @@ test("selected text can be dragged inside of the text field", async ({ server, b
   const y = box.y + box.height / 2;
   await page.mouse.move(box.x + 20, y);
   await page.mouse.down();
+  await page.waitForTimeout(300); // on macOS, text is dragged only after the button was held on it
   await page.mouse.move(box.x + 60, y, { steps: 5 });
   await page.mouse.move(box.x + 200, y, { steps: 5 });
   await expect(page.getByText("Drop to save")).toHaveCount(0);
@@ -427,6 +428,48 @@ test("a deleted match leaves the search", async ({ server, browser }) => {
   await page.getByText("Delete", { exact: true }).click();
   await page.locator("dialog").getByRole("button", { name: "Delete" }).click();
   await expect(count).toHaveText("2 of 2");
+});
+
+test("a match that is deleted elsewhere leaves the search, also when it's older than the chat", async ({ server, browser }) => {
+  await server.seed(150, (i) => (i < 2 ? `old ${i}.` : `message ${i}.`));
+  const [page, other] = [await server.device(browser), await server.device(browser)];
+  const count = (p: Page) => p.locator("header [role=status]");
+  for (const p of [page, other]) {
+    await p.getByRole("button", { name: "Search" }).click();
+    await p.getByRole("searchbox").fill("old");
+    await expect(count(p)).toHaveText("1 of 2");
+  }
+  // Without going there, so the chat doesn't have them yet.
+  await page.reload();
+  await page.getByRole("button", { name: "Search" }).click();
+  await page.evaluate(() => (Element.prototype.scrollIntoView = () => {}));
+  await page.getByRole("searchbox").fill("old");
+  await expect(count(page)).toHaveText("1 of 2");
+  await other.locator(".results button").nth(1).click();
+  await bubbles(other).filter({ hasText: "old 0." }).click({ button: "right" });
+  await other.getByRole("menuitem", { name: "Delete" }).click();
+  await other.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  await expect(count(page)).toHaveText("1 of 1");
+});
+
+test("a selected note that is deleted elsewhere isn't counted anymore", async ({ server, browser }) => {
+  const [page, other] = [await server.device(browser), await server.device(browser)];
+  await write(page, "one");
+  await write(page, "two");
+  await expect(saved(other)).toHaveCount(2);
+  const remove = async (text: string) => {
+    await other.getByText(text).click({ button: "right" });
+    await other.getByRole("menuitem", { name: "Delete" }).click();
+    await other.getByRole("alertdialog").getByRole("button", { name: "Delete" }).click();
+  };
+  await page.getByText("one").click({ button: "right" });
+  await page.getByRole("menuitem", { name: "Select" }).click();
+  await page.getByText("two").click();
+  await expect(page.getByRole("heading", { name: "2 selected" })).toBeVisible();
+  await remove("two");
+  await expect(page.getByRole("heading", { name: "1 selected" })).toBeVisible();
+  await remove("one");
+  await expect(page.getByRole("button", { name: "Cancel selection" })).toHaveCount(0);
 });
 
 test("search goes to a date", async ({ server, browser }) => {

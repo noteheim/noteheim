@@ -23,6 +23,7 @@ import kotlinx.coroutines.withContext
 import java.util.concurrent.TimeUnit
 
 const val REMINDER = "com.noteheim.app.REMINDER"
+private const val CHANNEL = "reminders"
 const val WEEK = 7 * 24 * 3600_000L
 
 /** The notes to ring for now, and the time of the next one. `rung` gives the time a note has rung for already. */
@@ -47,11 +48,16 @@ fun ring(context: Context, db: Db, outbox: List<Op>) {
     val (due, next) = due(notes, now, since) { db.meta("rung:$it") }
     val manager = context.getSystemService(NotificationManager::class.java)
     // Without the permission they stay due, and ring once it is given.
-    if (manager.areNotificationsEnabled()) for (m in due) {
+    if (canRing(context)) for (m in due) {
         show(context, manager, m)
         db.put("rung:${m.id}", m.remind_at!!)
     }
     alarm(context, next)
+}
+
+/** False when they are turned off in the settings of the phone, all of the app's or only the reminders. */
+fun canRing(context: Context) = context.getSystemService(NotificationManager::class.java).run {
+    areNotificationsEnabled() && getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
 }
 
 /** Null when there is nothing to wait for. */
@@ -67,11 +73,11 @@ fun alarm(context: Context, at: Long?) {
 }
 
 private fun show(context: Context, manager: NotificationManager, m: Message) {
-    manager.createNotificationChannel(NotificationChannel("reminders", "Reminders", NotificationManager.IMPORTANCE_HIGH))
+    manager.createNotificationChannel(NotificationChannel(CHANNEL, "Reminders", NotificationManager.IMPORTANCE_HIGH))
     val open = Intent(context, MainActivity::class.java).setAction(REMINDER).putExtra("id", m.id)
     // The same rule as in web/src/lib/reminders.ts.
     val text = m.preview?.title?.ifEmpty { null } ?: readable(m.body).ifEmpty { m.files.joinToString { it.name } }
-    val notification = NotificationCompat.Builder(context, "reminders")
+    val notification = NotificationCompat.Builder(context, CHANNEL)
         .setSmallIcon(R.drawable.mark)
         .setColor(context.getColor(R.color.marigold))
         // Android adds the name of the app by itself when the notification is expanded, and before 12 always.

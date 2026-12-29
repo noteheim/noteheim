@@ -256,8 +256,31 @@ fun next(outbox: List<Op>, lane: Lane, most: Int): List<Op> {
 
 private val marks = Regex("\\p{M}+")
 val word = Regex("[\\p{L}\\p{N}\\p{M}]+")
-fun fold(s: String) = Normalizer.normalize(s, Normalizer.Form.NFD).replace(marks, "").lowercase()
-fun words(s: String) = word.each(s).map { fold(s.substring(it)) }.filter { it.isNotEmpty() }.toList()
+
+/** Letters with a stroke have no accent that could be taken away. */
+private const val STROKED = "đħıłøŧ"
+private const val PLAIN = "dhilot"
+fun fold(s: String): String {
+    val plain = Normalizer.normalize(s, Normalizer.Form.NFD).replace(marks, "").lowercase()
+    if (plain.none(STROKED::contains)) return plain
+    return String(CharArray(plain.length) { i -> STROKED.indexOf(plain[i]).let { if (it < 0) plain[i] else PLAIN[it] } })
+}
+
+/** Written without spaces, so a word can begin anywhere. */
+private const val DENSE = """\p{sc=Han}\p{sc=Hiragana}\p{sc=Katakana}\p{sc=Thai}\p{sc=Lao}\p{sc=Khmer}\p{sc=Myanmar}"""
+
+/** Flags have two characters. The colors of skin are left out, so that a hand is found in every one. */
+private const val EMOJI = """[\x{1F1E6}-\x{1F1FF}]{2}|[©®\x{203C}\x{2049}\x{2122}\x{2139}\x{2194}-\x{21AA}\x{231A}-\x{23FF}\x{25AA}-\x{27BF}\x{2934}-\x{2B55}\x{3030}\x{303D}\x{3297}\x{3299}\x{1F000}-\x{1F1E5}\x{1F200}-\x{1F3FA}\x{1F400}-\x{1FAFF}]"""
+
+/** What stands together in a text. */
+val run = Regex("[\\p{L}\\p{N}\\p{M}]+|$EMOJI")
+
+/** Where a search can begin in it: at every letter of a language without spaces, otherwise only at the start of a word. */
+val piece = Regex("[$DENSE]\\p{M}*|[\\p{L}\\p{N}\\p{M}&&[^$DENSE]]+|$EMOJI")
+private fun pieces(s: String) = piece.each(s).map { fold(s.substring(it)) }.filter { it.isNotEmpty() }
+
+/** What is searched for. The pieces of one word have to follow each other. */
+fun words(s: String) = run.each(s).map { pieces(s.substring(it)).joinToString(" ") }.filter { it.isNotEmpty() }.toList()
 
 /** Like `findAll`, which on Android copies the whole text again for every match. */
 fun Regex.each(text: CharSequence) = sequence {
@@ -265,9 +288,9 @@ fun Regex.each(text: CharSequence) = sequence {
     while (m.find()) yield(m.start() until m.end())
 }
 
-/** The words of a note, each after a space. */
+/** The words of a note, each after a space, see [piece]. */
 fun searchable(m: Message) = searchable((m.files.map { it.name } + m.body + m.preview?.title.orEmpty() + m.preview?.description.orEmpty()).joinToString("\n"))
-fun searchable(text: String) = words(text).joinToString("") { " $it" }
+fun searchable(text: String) = pieces(text).joinToString("") { " $it" }
 
 /** Every word has to be the beginning of some word in the text, without accents: "zlt ko" finds "Žltý kôň". The text has to be [searchable]. */
 fun matcher(query: String): (String) -> Boolean {

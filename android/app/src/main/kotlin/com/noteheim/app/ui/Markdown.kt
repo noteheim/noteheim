@@ -215,7 +215,7 @@ private fun AnnotatedString.Builder.inline(parent: Node, c: Palette, look: Look,
             for (m in address.each(n.literal)) {
                 val url = trimLink(n.literal.substring(m))
                 append(n.literal, at, m.first)
-                to(if (url.startsWith("www.")) "https://$url" else url) { append(url) }
+                to(href(url)) { append(url) }
                 at = m.first + url.length
             }
             append(n.literal, at, n.literal.length)

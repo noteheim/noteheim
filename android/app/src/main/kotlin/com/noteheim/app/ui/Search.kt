@@ -109,13 +109,16 @@ class Search(private val ui: Ui, private val scope: CoroutineScope, private val 
     var stored by mutableStateOf(emptyList<Message>(), referentialEqualityPolicy())
     var chat by mutableStateOf(emptyList<Message>(), referentialEqualityPolicy())
 
+    /** See [Repo.gone]. */
+    var gone by mutableStateOf(emptySet<String>())
+
     /** The matches as they are on this phone now: with unsent edits, and without the deleted ones. */
     val found by derivedStateOf {
         val results = results ?: return@derivedStateOf emptyList()
         val here = chat.associateBy { it.id }
         val from = stored.firstOrNull()?.created_at ?: Long.MAX_VALUE
         val to = stored.lastOrNull()?.created_at ?: Long.MAX_VALUE
-        results.mapNotNull { m -> here[m.id] ?: m.takeIf { it.created_at < from || it.created_at > to } }
+        results.mapNotNull { m -> here[m.id] ?: m.takeIf { (it.created_at < from || it.created_at > to) && it.id !in gone } }
     }
     val index get() = minOf(at, found.lastIndex)
     val current get() = found.getOrNull(index)
@@ -279,7 +282,7 @@ fun Matches(search: Search, complete: Boolean, pick: (Int) -> Unit) {
                         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
                     ) {
                         Text(remember(m, query, only) { line(m, query, only) }, Modifier.weight(1f), c.ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(remember(m.created_at) { (if (DateUtils.isToday(m.created_at)) DateFormat.getTimeFormat(context) else DateFormat.getDateFormat(context)).format(Date(m.created_at)) }, color = c.quiet, fontSize = 13.sp, maxLines = 1)
+                        Text(remember(m.created_at, LocalToday.current) { (if (DateUtils.isToday(m.created_at)) DateFormat.getTimeFormat(context) else DateFormat.getDateFormat(context)).format(Date(m.created_at)) }, color = c.quiet, fontSize = 13.sp, maxLines = 1)
                     }
                 }
                 if (found.isNotEmpty() && !complete) item { Text("Older notes are still on their way to this phone.", Modifier.padding(16.dp, 14.dp), c.quiet) }

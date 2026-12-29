@@ -370,6 +370,27 @@ test("a checklist is shared to look at and to change @phone", async ({ server, b
   await expect(reader.getByRole("alert")).toContainText("This link doesn't work");
 });
 
+test("a guest without a connection can delete what somebody else has just added", async ({ server, browser }) => {
+  await server.pay();
+  const a = await server.device(browser);
+  await create(a, "Party", "cake", "candles");
+  const change = await link(a, CHANGE);
+  const [guest, other] = [await visit(browser, change), await visit(browser, change)];
+  // Only what the guest sends is lost. What the others do still comes in.
+  let lost = true;
+  await guest.route("**/api/shared/**", (r) => (lost && r.request().method() === "PUT" ? r.abort() : r.continue()));
+  await guest.getByRole("checkbox", { name: "cake" }).click();
+  await expect(guest.getByRole("status")).toContainText("Not saved yet");
+  await other.getByRole("button", { name: "Add item" }).click();
+  await other.keyboard.type("balloons");
+  await typed(guest).toBe("*cake, candles, balloons");
+  await field(guest).fill("cake\ncandles");
+  await typed(guest).toBe("*cake, candles");
+  lost = false;
+  await typed(other).toBe("*cake, candles");
+  await typed(guest).toBe("*cake, candles");
+});
+
 test("what guests change while every device is away comes in later", async ({ server, browser }) => {
   await server.pay();
   const a = await server.device(browser);
