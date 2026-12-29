@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.4.0] - 2026-12-29
+
 ### Added
 - Power in Noteheim Cloud can be paid by the year, €100 instead of €120. If you already pay by the month, you can switch in Settings, Plan
 - "About" in Settings of the web, Windows, macOS and Android apps, with the version, the license and links to the website, the source code and reporting a problem. The Linux app has it in the menu of its window
