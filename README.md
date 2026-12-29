@@ -69,52 +69,18 @@ curl -O https://raw.githubusercontent.com/noteheim/noteheim/main/compose.yaml
 docker compose up -d
 ```
 
-Open `http://<your server>:8080` and choose a name and password. Then [download the apps](https://noteheim.com/download) and press "Use my own server".
+If you already have a compose file, copy the service and its volume from [compose.yaml](compose.yaml) into it.
+
+Open `http://<your server>:6683` (NOTE on a phone keypad) and choose a name and password. Then [download the apps](https://noteheim.com/download) and press "Use my own server".
+
+The [self-hosting guide](https://noteheim.com/self-hosting) has the rest: HTTPS with Caddy, nginx, Tailscale or Cloudflare Tunnel, updates, backup and a forgotten password. Or let your AI agent do it:
+
+```
+Set up Noteheim on my server. Follow https://noteheim.com/self-hosting.md
+```
 
 > [!IMPORTANT]
-> If the server is reachable from the internet, set `NOTEHEIM_USER` and `NOTEHEIM_PASSWORD` in `compose.yaml` before the first start. Otherwise whoever opens it first can create the account. Then change the password in Settings, so the server doesn't know the one you use.
-
-### HTTPS
-
-You need it for anything on the internet, and to install the web app (also on iPhone) or open it offline.
-
-- Caddy: `reverse_proxy localhost:8080`
-- Tailscale: `tailscale serve --bg 8080`
-- Cloudflare Tunnel: point the hostname to `http://localhost:8080`
-- nginx needs to know about WebSockets:
-
-  ```nginx
-  location / {
-    proxy_pass http://localhost:8080;
-    proxy_http_version 1.1;
-    proxy_set_header Host $http_host;
-    proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header Upgrade $http_upgrade;
-    proxy_set_header Connection "upgrade";
-    proxy_read_timeout 5m;
-    client_max_body_size 0;
-  }
-  ```
-
-### Updates
-
-The server installs new versions by itself once a day, only those signed with the release key. With `NOTEHEIM_UPDATES: "off"` you update it yourself:
-
-```sh
-docker compose pull && docker compose up -d
-```
-
-### Backup
-
-Stop the server and copy the whole `/data` volume. The notes and files in it are encrypted. If you mount your own folder instead, user 1000 has to be able to write to it: `chown 1000:1000 ./data`
-
-### Forgotten password
-
-```sh
-docker exec -it noteheim /noteheim passwd <name>
-```
-
-Then sign in first on a device where you already used Noteheim, because it still has the key. Without one the notes can't be read anymore, and `docker exec -it noteheim /noteheim erase <name>` deletes them so the account can start again.
+> If the server is reachable from the internet, [create the account in `compose.yaml`](https://noteheim.com/self-hosting#internet) before the first start. Otherwise whoever opens it first can do it.
 
 ## License
 
