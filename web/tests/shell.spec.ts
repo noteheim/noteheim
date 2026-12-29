@@ -59,6 +59,34 @@ test("a photo in the desktop app covers the whole screen, and the chat stays as 
   await expect.poll(() => chat.evaluate((e: HTMLElement) => [e.offsetWidth, e.offsetHeight])).toEqual([1280, 800]);
 });
 
+test("a big photo in the app for macOS is shown as large as the screen, and whole when it's zoomed", async ({ server, browser }) => {
+  const page = await desktop(server, browser, systems.macos, { viewport: { width: 800, height: 600 }, screen: { width: 800, height: 600 }, deviceScaleFactor: 1 });
+  await page.evaluate(async () => {
+    const c = Object.assign(document.createElement("canvas"), { width: 3000, height: 4000 });
+    c.getContext("2d")!.fillRect(0, 0, 3000, 2000);
+    const { toBlob } = HTMLCanvasElement.prototype;
+    const photo = await new Promise<Blob>((r) => toBlob.call(c, (b) => r(b!), "image/jpeg"));
+    // Nothing gets smaller, so the original is sent.
+    HTMLCanvasElement.prototype.toBlob = function (done, type, quality) {
+      if (this.height > 1000) done(new Blob([new Uint8Array(photo.size + 1)], { type }));
+      else toBlob.call(this, done, type, quality);
+    };
+    const files = new DataTransfer();
+    files.items.add(new File([photo], "big.jpg", { type: "image/jpeg" }));
+    const input = document.querySelector<HTMLInputElement>("input[type=file]")!;
+    input.files = files.files;
+    input.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  await page.getByRole("button", { name: "Save", exact: true }).click();
+  await page.getByRole("button", { name: "Open big.jpg" }).click();
+  const photo = page.getByRole("dialog").locator('img[src^="blob:"]');
+  const size = () => photo.evaluate((i: HTMLImageElement) => [i.naturalWidth, i.naturalHeight]);
+  await expect.poll(size).toEqual([450, 600]);
+  await photo.dblclick();
+  await expect.poll(size).toEqual([3000, 4000]);
+  await expect(page.locator(".stage.zoomed")).toHaveCount(1);
+});
+
 for (const system of ["linux", "macos"] as const)
   test(`plans on ${system} don't cover the window buttons`, async ({ server, browser }) => {
     const page = await desktop(server, browser, systems[system], { viewport: { width: 480, height: 400 } });
