@@ -94,7 +94,7 @@
   & dialog::backdrop { background: rgb(0 0 0 / 0.2); }
   & dialog h1 { font-size: 15px; }
   & dialog h2 { font-size: 13px; }
-  & dialog button.row { min-height: 44px; padding: 6px 12px; }
+  & dialog nav .row { min-height: 44px; padding: 6px 12px; }
   & dialog[role="alertdialog"] {
     width: min(100% - 32px, 260px); padding: 18px 16px 16px;
     & p { font-weight: 600; }
@@ -186,7 +186,7 @@
   & dialog header h1:not(.icon-button + h1) { margin-left: 34px; }
   & dialog header h1:has(+ .secondary:last-child) { margin-left: 70px; }
   & dialog h2 { font-size: inherit; font-weight: 700; }
-  & dialog button.row { min-height: 50px; padding: 6px 12px; }
+  & dialog nav .row { min-height: 50px; padding: 6px 12px; }
   & dialog nav { box-shadow: 0 0 0 1px rgb(0 0 6 / 0.03), 0 1px 3px 1px rgb(0 0 6 / 0.07), 0 2px 6px 2px rgb(0 0 6 / 0.03); }
   & dialog[role="alertdialog"] {
     padding: 32px 24px 24px; border-radius: 18px;

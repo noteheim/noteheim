@@ -378,7 +378,8 @@ export function editor(parent: HTMLElement, text: string, { changed, up, idle, v
     keymap.of([
       { key: "Enter", run: (v) => v.state.selection.main.empty && change(v, (a, at) => newline(a, at)) },
       { key: "Backspace", run: (v) => unlist(v) || (v.state.selection.main.empty && change(v, eraseCell)) },
-      { key: "Home", mac: "Cmd-ArrowLeft", run: (v) => home(v, false), shift: (v) => home(v, true) },
+      // A Mac's keyboard may have a Home key too.
+      ...[{ key: "Home" }, { mac: "Cmd-ArrowLeft" }].map((k) => ({ ...k, run: (v: EditorView) => home(v, false), shift: (v: EditorView) => home(v, true) })),
       { key: "Tab", run: (v) => change(v, (a, f, t) => indent(a, f, t, false)), shift: (v) => change(v, (a, f, t) => indent(a, f, t, true)) },
       { key: "Mod-b", run: (v) => change(v, (a, f, t) => mark(a, f, t, "**")) },
       { key: "Mod-i", run: (v) => change(v, (a, f, t) => mark(a, f, t, "_")) },

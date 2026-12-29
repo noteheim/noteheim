@@ -2,11 +2,11 @@
   import { renderSVG } from "uqr";
   import { untrack } from "svelte";
   import { addPerson, changePassword as change, createPairCode, deleteAccount } from "../lib/account";
-  import { api, ApiError, isDesktop, server, setServer } from "../lib/api";
+  import { api, ApiError, isDesktop, server, setServer, SITE } from "../lib/api";
   import { getAccount, getPlans, manage, nextPlan, setFull, type Account, type Plans } from "../lib/cloud";
   import { parsePlace } from "../lib/geo";
   import { formatSize, formatSpace } from "../lib/media";
-  import { isTouch, setUpdates, updates } from "../lib/platform";
+  import { gtk, isTouch, openLink, setUpdates, updates } from "../lib/platform";
   import { canPush, setPush } from "../lib/reminders";
   import { listLinks, revokeLink, type Link } from "../lib/linked";
   import { parseList } from "../lib/list";
@@ -18,13 +18,15 @@
   import { stop } from "../lib/sync";
   import { ago } from "../lib/text";
   import { fade, grow, leave, slide, smooth, ui } from "../lib/ui.svelte";
+  import { version } from "../../package.json";
   import Icon from "./Icon.svelte";
 
   let { signedOut }: { signedOut: () => void } = $props();
 
   interface Session { id: number; device: string; last_seen: number; current: boolean }
   interface User { id: number; name: string; is_admin: boolean }
-  const titles = { "": "Settings", devices: "Devices", links: "Public links", speech: "Transcripts", people: "People", person: "Add person", password: "Change password", plan: "Plan", leave: "Delete account" };
+  const titles = { "": "Settings", devices: "Devices", links: "Public links", speech: "Transcripts", people: "People", person: "Add person", password: "Change password", plan: "Plan", leave: "Delete account", about: "About" };
+  const SOURCE = "https://github.com/noteheim/noteheim";
   type Page = keyof typeof titles;
 
   let dialog: HTMLDialogElement;
@@ -232,6 +234,15 @@
   </button>
 {/snippet}
 
+<!-- On Linux it's in the menu of the window, see desktop/src/linux/window.rs. -->
+{#snippet aboutRow()}
+  {#if !gtk}{@render row("about", `Version ${version}, license and source code`)}{/if}
+{/snippet}
+
+{#snippet website(title: string, detail: string, url: string)}
+  <a class="row" href={url} target="_blank" rel="noopener noreferrer" onclick={(e) => openLink(e, url)}><span>{title}<small>{detail}</small></span><Icon name="next" size={20} /></a>
+{/snippet}
+
 {#snippet speechRow()}
   {@render row("speech", speech.langs.length ? `On for ${chosen.map((l) => l.name).join(", ")}` : "Off. Turns memos into text on this device")}
 {/snippet}
@@ -400,6 +411,20 @@
         <button class="secondary danger" disabled={busy}>Delete my account</button>
         {@render problem()}
       </form>
+    {:else if page === "about"}
+      <section class="about">
+        <img src="/icon.svg" alt="" width="72" height="72" />
+        <h2>Noteheim</h2>
+        <p>A chat with yourself, on every device</p>
+        <p class="version">Version {version}</p>
+        <p>© PoppyCake s. r. o.</p>
+      </section>
+      <nav>
+        {@render website("Website", new URL(SITE).host, SITE)}
+        {@render website("License", "GPL-3.0, free software without any warranty", `${SOURCE}/blob/main/LICENSE`)}
+        {@render website("Source code", "github.com/noteheim/noteheim", SOURCE)}
+        {@render website("Report a problem", "Opens the issues on GitHub", `${SOURCE}/issues`)}
+      </nav>
     {:else if store.local}
       <section>
         <h2>Your notes are only {isDesktop ? "on this device" : "in this browser"}</h2>
@@ -410,6 +435,7 @@
         {@render speechRow()}
         {@render mapsRow()}
         {@render updateRow()}
+        {@render aboutRow()}
         <button class="row danger" onclick={deleteAll} disabled={busy}>Delete all notes on this device</button>
       </nav>
     {:else}
@@ -429,6 +455,7 @@
         {@render speechRow()}
         {@render mapsRow()}
         {@render updateRow()}
+        {@render aboutRow()}
         <button class="row danger" onclick={signOut} disabled={busy}>Sign out</button>
       </nav>
       {@render problem()}
@@ -447,11 +474,16 @@
   h2 { margin: 0; font-size: 16px; font-weight: 600; }
   section { display: grid; gap: 10px; justify-items: start; padding: 8px 0 16px; }
   section + section { border-top: 1px solid var(--line); padding-top: 16px; }
+  .about { justify-items: center; gap: 4px; text-align: center; }
+  .about img { margin-bottom: 8px; }
+  .page .about h2 { font-size: 20px; }
+  .version { user-select: text; -webkit-user-select: text; }
   /* The rows reach the edges of the dialog, so that all of it can be pressed. */
   nav { margin: 8px -20px 0; }
   .row { width: 100%; min-height: 60px; padding: 8px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border-top: 1px solid var(--line); }
+  a.row { color: inherit; text-decoration: none; }
   .row :global(svg) { flex: none; color: var(--quiet); }
-  .row:active:enabled { background: var(--field); }
+  .row:active:not(:disabled) { background: var(--field); }
   .row:focus-visible { outline-offset: -2px; }
   select { font: inherit; color: inherit; }
   progress { width: 100%; accent-color: var(--marigold); }
