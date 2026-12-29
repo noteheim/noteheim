@@ -15,6 +15,7 @@
 - the bars of a poll grow with every vote, and an item of a checklist shows its tick being made
 - the button that goes to the newest note has a dot when there is a note you haven't seen yet
 - with animations turned off in the system, everything changes at once
+- the server is on port 6683 in the new `compose.yaml`, NOTE on a phone keypad, because 8080 is often taken. Servers you already have stay on 8080, also after an update. If you download the file again, change the port in your proxy and apps, or put `"8080:8080"` back
 
 ### Fixed
 - the app for macOS doesn't freeze for a moment when you open a big photo

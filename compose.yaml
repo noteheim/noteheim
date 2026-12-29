@@ -4,14 +4,15 @@ services:
     container_name: noteheim
     restart: unless-stopped
     ports:
-      - "8080:8080"
+      - "6683:8080"
     volumes:
       - data:/data
     # The server needs nothing but its data folder.
     read_only: true
     cap_drop: [ALL]
     security_opt: ["no-new-privileges:true"]
-    # Optional: create the first account here instead of on the welcome screen, or turn off update checks.
+    # Optional: create the first account here instead of on the welcome screen,
+    # or turn off update checks.
     # environment:
     #   NOTEHEIM_USER: me
     #   NOTEHEIM_PASSWORD: at-least-8-characters
