@@ -103,6 +103,7 @@ import com.noteheim.app.FileInfo
 import com.noteheim.app.Kind
 import com.noteheim.app.Live
 import com.noteheim.app.Message
+import com.noteheim.app.PLAY
 import com.noteheim.app.Repo
 import com.noteheim.app.Shareable
 import com.noteheim.app.Speech
@@ -164,6 +165,7 @@ fun Main(ui: Ui) {
             return
         }
         if (f.id in Repo.removed.value) return
+        if (PLAY && f.mime == "application/vnd.android.package-archive") return save(context, f) // it may not install apps
         scope.launch {
             try {
                 if (!openFile(context, f)) say(context, "No app on this phone can open it")
@@ -368,7 +370,7 @@ fun Main(ui: Ui) {
     }
     val full by Repo.full.collectAsState()
     if (full) FullDialog { Repo.full.value = false }
-    ui.plans?.let { PlansDialog(it) { ui.plans = null } }
+    ui.plans?.let { if (PLAY) NotInPlan(it) { ui.plans = null } else PlansDialog(it) { ui.plans = null } }
     AnimatedVisibility(ui.settings, enter = fadeIn(tween(150)) + slideInHorizontally(tween(200)) { it / 10 }, exit = fadeOut(tween(120)) + slideOutHorizontally(tween(150)) { it / 10 }) {
         Settings(ui, ui::clear, { ui.connecting = true }) {
             ui.settings = false

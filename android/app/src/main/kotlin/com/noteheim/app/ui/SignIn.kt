@@ -74,6 +74,7 @@ import com.noteheim.app.CLOUD
 import com.noteheim.app.CodeKind
 import com.noteheim.app.Device
 import com.noteheim.app.NOBODY
+import com.noteheim.app.PLAY
 import com.noteheim.app.R
 import com.noteheim.app.Repo
 import com.noteheim.app.SITE
@@ -367,9 +368,9 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
                         Text(
                             buildAnnotatedString {
                                 append("By creating an account you confirm that you're at least 16 and agree to the ")
-                                withLink(LinkAnnotation.Url("$SITE/terms", style)) { append("terms") }
+                                withLink(LinkAnnotation.Url("$LEGAL/terms", style)) { append("terms") }
                                 append(". The ")
-                                withLink(LinkAnnotation.Url("$SITE/privacy", style)) { append("privacy policy") }
+                                withLink(LinkAnnotation.Url("$LEGAL/privacy", style)) { append("privacy policy") }
                                 append(" says what we do with your data.")
                             },
                             color = c.quiet, fontSize = 14.sp,
@@ -408,6 +409,9 @@ fun SignIn(link: PairLink?, dismiss: () -> Unit, done: () -> Unit) {
         }
     }
 }
+
+/** On Google Play they are copies without the menu of the website, which has the plans in it. */
+val LEGAL = if (PLAY) "$SITE/app" else SITE
 
 /**
  * Turnstile, which keeps robots away from sign-ups and passwords. It is a page of the website, and all it can do here is to hand

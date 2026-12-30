@@ -28,6 +28,7 @@ object Updates {
 
     /** Apps from Google Play are updated by Google Play. A debug build checks only with an address for development. */
     fun possible(context: Context): Boolean {
+        if (PLAY) return false // whoever has installed it
         val packages = context.packageManager
         @Suppress("DEPRECATION")
         val store = if (Build.VERSION.SDK_INT >= 30) packages.getInstallSourceInfo(context.packageName).installingPackageName else packages.getInstallerPackageName(context.packageName)

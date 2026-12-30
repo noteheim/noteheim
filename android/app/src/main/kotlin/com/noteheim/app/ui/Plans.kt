@@ -17,6 +17,7 @@ import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.HorizontalDivider
@@ -60,6 +61,7 @@ import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import com.noteheim.app.Account
 import com.noteheim.app.ApiException
+import com.noteheim.app.PLAY
 import com.noteheim.app.Plans
 import com.noteheim.app.Repo
 import com.noteheim.app.Space
@@ -77,6 +79,24 @@ import com.noteheim.app.waitingFiles
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.text.DateFormat
+
+/** Google Play allows to say where plans are, without a price or a link. */
+const val ELSEWHERE = "Plans can be changed on our website."
+
+/** Instead of [PlansDialog] in the app from Google Play. */
+@Composable
+fun NotInPlan(why: String, close: () -> Unit) = AlertDialog(
+    close,
+    confirmButton = { TextButton(close) { Text("Close", color = LocalPalette.current.link) } },
+    text = {
+        val reason = when (why) {
+            "links" -> "Your plan doesn't include public links to files and locations."
+            "live" -> "On your plan, a live location lasts up to 1 hour."
+            else -> "Your plan doesn't include links that can change a checklist."
+        }
+        Text("$reason $ELSEWHERE", color = LocalPalette.current.ink, fontSize = 16.sp)
+    },
+)
 
 /** What the plans are, drawn from plans.json. [why] is "links" if someone on the free one wanted a public link, "lists" for one that can change a checklist, and "live" for a live location of more than an hour. */
 @Composable
@@ -259,7 +279,7 @@ fun FullDialog(close: () -> Unit) {
         val a = getAccount()
         space = oldestFiles(need)
         account = a
-        try {
+        if (!PLAY) try {
             plans = getPlans()
         } catch (_: IOException) { // the other ways work without the prices
         } catch (_: ApiException) {
@@ -331,7 +351,9 @@ fun FullDialog(close: () -> Unit) {
                         }
                     }
                 }
-                plans?.takeIf { it.soon.isEmpty() }?.after(a.plan)?.let { next ->
+                if (PLAY) {
+                    if (s.files == 0) Text("There are no older files to delete. Delete the note that is waiting, or add fewer files at once.", color = c.ink)
+                } else plans?.takeIf { it.soon.isEmpty() }?.after(a.plan)?.let { next ->
                     Column(Modifier.clip(shape).background(Marigold)) {
                         Choice(Icons.home.value, next.button, "${next.space} for ${next.price}, and nothing has to go.", busy, marigold = true) {
                             get(next.id)

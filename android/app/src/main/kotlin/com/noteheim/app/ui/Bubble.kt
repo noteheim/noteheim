@@ -102,6 +102,7 @@ import com.noteheim.app.ApiException
 import com.noteheim.app.FileInfo
 import com.noteheim.app.Message
 import com.noteheim.app.Op
+import com.noteheim.app.PLAY
 import com.noteheim.app.Preview
 import com.noteheim.app.Repo
 import com.noteheim.app.Speech
@@ -267,7 +268,7 @@ private fun Again(op: Op, color: Color, actions: BubbleActions) {
     fun Do(label: String, click: () -> Unit) = TextButton(click) { Text(label, color = color, fontWeight = FontWeight.SemiBold) }
     if (op.need > 0) return Do("Make space") { Repo.full.value = true }
     Do("Try again") { Repo.retry(op.id) }
-    if (op.big) Do("See plans", actions.plans)
+    if (op.big && !PLAY) Do("See plans", actions.plans)
 }
 
 @Composable
