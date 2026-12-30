@@ -1,6 +1,7 @@
 //! The app on Linux: the web app in a window of GTK and libadwaita. The header bar and what the web view can't do by itself
 //! are here, everything else is the same page as on the other systems.
 
+mod kde;
 mod transfer;
 mod window;
 
@@ -30,8 +31,8 @@ const DIST: &[(&str, &[u8])] = include!(concat!(env!("OUT_DIR"), "/dist.rs"));
 pub struct App {
     window: window::Window,
     web: webkit::WebView,
-    /// The page shows a dialog.
-    covered: Cell<bool>,
+    /// How many dialogs of the page are open.
+    covered: Cell<u64>,
     transfer: transfer::Transfer,
     /// Only the page gets it, so that nothing else in the web view can give commands.
     key: String,
@@ -46,6 +47,10 @@ pub fn app() -> &'static App {
 
 pub fn run() {
     let started = Instant::now();
+    // A file is chosen in the dialog of KDE and not in the one of GTK. In a Flatpak it's always so.
+    if kde::here() && std::env::var_os("GDK_DEBUG").is_none() {
+        std::env::set_var("GDK_DEBUG", "portals");
+    }
     let gtk = adw::Application::builder().application_id(ID).build();
     gtk.connect_activate(move |gtk| match gtk.active_window() {
         // A system update can replace the app while it only runs in the background.
@@ -112,10 +117,21 @@ fn web_view(key: &str) -> webkit::WebView {
     scripts.add_script(&webkit::UserScript::new(&bridge, frames, time, &["tauri://localhost/*"], &[]));
 
     // Only GTK knows which font the desktop has.
-    let font = gtk::Settings::default().and_then(|s| s.gtk_font_name()).and_then(|f| gtk::pango::FontDescription::from_string(&f).family());
-    if let Some(font) = font {
-        let style = format!(":root {{ --system-font: '{}'; }}", font.replace(['\'', '\\'], ""));
-        scripts.add_style_sheet(&webkit::UserStyleSheet::new(&style, frames, webkit::UserStyleLevel::Author, &[], &[]));
+    let font = gtk::Settings::default().and_then(|s| s.gtk_font_name()).map(|f| gtk::pango::FontDescription::from_string(&f));
+    let family = font.as_ref().and_then(|f| f.family()).map(|f| format!("--system-font: '{}';", f.replace(['\'', '\\'], "")));
+    let size = font.filter(|f| f.size() > 0 && !f.is_size_absolute()).map(|f| format!("--system-size: {}pt;", f64::from(f.size()) / f64::from(gtk::pango::SCALE)));
+    let font = format!(":root {{ {} {} }}", family.unwrap_or_default(), size.unwrap_or_default());
+    let style = move |css: &str| webkit::UserStyleSheet::new(css, frames, webkit::UserStyleLevel::Author, &[], &[]);
+    if kde::here() {
+        scripts.add_script(&webkit::UserScript::new("document.documentElement.classList.add('kde')", frames, time, &[], &[]));
+        let scripts = scripts.clone();
+        kde::follow_colors(move |colors| {
+            scripts.remove_all_style_sheets();
+            scripts.add_style_sheet(&style(&font));
+            scripts.add_style_sheet(&style(&colors));
+        });
+    } else {
+        scripts.add_style_sheet(&style(&font));
     }
 
     let settings = webkit::Settings::new();
@@ -259,7 +275,7 @@ async fn answer(request: &webkit::URISchemeRequest, command: &str) -> Result<Rep
     match command {
         "header" => app.window.show(serde_json::from_value(args).map_err(text)?),
         "covered" => {
-            app.covered.set(args["on"] == true);
+            app.covered.set(args["by"].as_u64().unwrap_or(0));
             app.window.cover(app.covered.get());
         }
         "fullscreen" => app.window.view(args["on"] == true),

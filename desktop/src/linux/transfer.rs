@@ -139,7 +139,7 @@ pub fn connect(app: &'static App) {
     // Both are before the web view, which would only take text.
     let target = gtk::DropTargetAsync::new(None, gdk::DragAction::COPY);
     target.set_propagation_phase(gtk::PropagationPhase::Capture);
-    target.connect_accept(move |_, drop| useful(&Source::formats(drop)) && !app.covered.get());
+    target.connect_accept(move |_, drop| useful(&Source::formats(drop)) && app.covered.get() == 0);
     target.connect_drag_enter(|_, _, _, _| {
         send("tauri://drag-enter", Value::Null);
         gdk::DragAction::COPY
@@ -166,7 +166,7 @@ pub fn connect(app: &'static App) {
     keys.connect_key_pressed(move |_, key, _, state| {
         let clipboard = app.web.clipboard();
         let paste = key.to_lower() == gdk::Key::v && state.contains(gdk::ModifierType::CONTROL_MASK);
-        if !paste || app.covered.get() || !app.web.has_focus() || !useful(&Source::formats(&clipboard)) {
+        if !paste || app.covered.get() > 0 || !app.web.has_focus() || !useful(&Source::formats(&clipboard)) {
             return glib::Propagation::Proceed;
         }
         glib::spawn_future_local(async move {

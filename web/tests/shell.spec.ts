@@ -135,6 +135,23 @@ for (const system of ["linux", "macos", "windows"] as const)
     expect(dialog.x).toBeGreaterThan(0);
   });
 
+test("on Linux the header bar has a shadow only while notes are under it", async ({ server, browser }) => {
+  const page = await desktop(server, browser, systems.linux, { viewport: { width: 480, height: 400 } });
+  const under = page.locator(".stage.under");
+  const note = page.getByLabel("Note", { exact: true });
+  await note.fill("note 0.");
+  await note.press("Enter");
+  await expect(page.locator(".bubble")).toHaveCount(1);
+  await expect(under).toHaveCount(0);
+  for (let i = 1; i < 12; i++) {
+    await note.fill(`note ${i}.`);
+    await note.press("Enter");
+  }
+  await expect(under).toHaveCount(1);
+  await page.locator(".scroller").evaluate((e) => e.scrollTo(0, -1e6));
+  await expect(under).toHaveCount(0);
+});
+
 test("on macOS the notes go on under the bars, but the first, the last and a found one aren't covered", async ({ server, browser }) => {
   const page = await desktop(server, browser, systems.macos, { viewport: { width: 480, height: 500 } });
   const note = page.getByLabel("Note", { exact: true });
