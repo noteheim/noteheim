@@ -13,11 +13,13 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -44,6 +46,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.core.location.LocationManagerCompat
 import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.noteheim.app.Live
@@ -110,8 +113,9 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
         if (Build.VERSION.SDK_INT >= 33) notify.launch(POST_NOTIFICATIONS) else begin()
     }
 
-    Dialog(close) {
-        Surface(shape = RoundedCornerShape(24.dp), color = c.bar) {
+    // The usual width leaves too little for the map and the buttons on a phone.
+    Dialog(close, DialogProperties(usePlatformDefaultWidth = false)) {
+        Surface(Modifier.padding(horizontal = 16.dp).widthIn(max = 440.dp).fillMaxWidth(), shape = RoundedCornerShape(24.dp), color = c.bar) {
             Column(Modifier.verticalScroll(rememberScrollState()).smooth().padding(top = 20.dp, bottom = 8.dp), Arrangement.spacedBy(12.dp)) {
                 val inside = Modifier.padding(horizontal = 20.dp)
                 Text("Location", inside.semantics { heading() }, c.ink, fontSize = 20.sp, fontWeight = FontWeight.SemiBold)
@@ -131,17 +135,17 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
                     else Text(problem, Modifier.semantics { liveRegion = LiveRegionMode.Polite }, c.quiet, fontSize = 15.sp, textAlign = TextAlign.Center)
                 }
                 // Always as high, otherwise the map would move away from the finger.
-                if (p != null) Row(inside.fillMaxWidth().heightIn(min = 48.dp), Arrangement.SpaceBetween, Alignment.CenterVertically) {
+                if (p != null) FlowRow(inside.fillMaxWidth().heightIn(min = 48.dp), Arrangement.SpaceBetween, Arrangement.Center, Alignment.CenterVertically) {
                     if (chosen != null) {
-                        Quiet("You moved the pin")
-                        TextButton({ chosen = null; zoom = null }) { Text("Put it back", color = c.link, fontSize = 15.sp) }
+                        Quiet("You moved the pin", Modifier.padding(end = 12.dp))
+                        TextButton({ chosen = null; zoom = null }, contentPadding = PaddingValues(0.dp)) { Text("Put it back", color = c.link, fontSize = 15.sp) }
                     } else {
-                        if (p.acc != null) Quiet("Accurate to about ${metres(p.acc)}")
+                        if (p.acc != null) Quiet("Accurate to about ${metres(p.acc)}", Modifier.padding(end = 12.dp))
                         Quiet("Drag to adjust")
                     }
                 }
                 Column(inside, Arrangement.spacedBy(12.dp)) {
-                    Box(Modifier.fillMaxWidth(), propagateMinConstraints = true) {
+                    Box(Modifier.fillMaxWidth().heightIn(min = 48.dp), propagateMinConstraints = true) {
                         if (!may && answered && p == null) Primary("Open settings") {
                             context.startActivity(Intent(Settings.ACTION_APPLICATION_DETAILS_SETTINGS, Uri.parse("package:${context.packageName}")))
                         } else if (!on && p == null) Primary("Turn on location") {
@@ -152,16 +156,16 @@ fun Locate(plans: () -> Unit, sent: () -> Unit, close: () -> Unit) {
                             close()
                         }
                     }
-                    Text("Share live location for", Modifier.padding(top = 4.dp), c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        for ((m, label) in listOf(15 to "15 min", 60 to "1 hour", 480 to "8 hours")) Box(Modifier.weight(1f)) { Secondary(label, p == null, Modifier.fillMaxWidth()) { live(m) } }
+                    Text("Share live location for", Modifier.padding(top = 4.dp).semantics { heading() }, c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    Even {
+                        for ((m, label) in listOf(15 to "15 min", 60 to "1 hour", 480 to "8 hours")) Secondary(label, p == null, Modifier.heightIn(min = 44.dp), 8.dp) { live(m) }
                     }
                     Text(
                         (if (Repo.local) "It is updated as you move" else "Your other devices see where you are, and so does anyone you give a public link to") + ". It goes on with the screen off. It shares where you really are, not the pin.",
                         color = c.quiet, fontSize = 13.sp, lineHeight = 18.sp,
                     )
                 }
-                TextButton(close, Modifier.align(Alignment.End).padding(horizontal = 12.dp)) { Text("Cancel", color = c.link) }
+                TextButton(close, Modifier.align(Alignment.End).padding(horizontal = 8.dp)) { Text("Cancel", color = c.link, fontSize = 15.sp) }
             }
         }
     }
