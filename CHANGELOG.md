@@ -2,32 +2,20 @@
 
 ## [Unreleased]
 
+## [0.5.0] - 2026-12-31
+
 ### Added
-- a version of the Android app for Google Play. It has no prices or payments in it and is updated by Google Play. Plans you already have work in it too. The APK stays as it is
-- videos are compressed on your device before they are sent. Click one that you have added to choose its quality with a slider, from 144p to 1080p or the original. It plays the way it will look, and you see how big it will be. The size you chose stays for the next one. Without "Compress videos" they are sent as files
-- videos up to 20 MB play in the chat without a sound. Click one to watch it with its sound. On Android they do that on Wi-Fi, or when they are on the phone already
-- the Linux app plays WMV, AVI and other old videos: it turns them into MP4 while sending them. Where a video can't be read, the app says that it's sent as a file
+- **Videos, on your terms.** Pick a quality from 144p to 1080p or keep the original before sending: preview exactly how it will look, see the size, and the app remembers your choice. Turn "Compress videos" off to send files instead. Videos up to 20 MB now play right in the chat; tap for sound, and on Android they play by themselves on Wi-Fi or when already on your phone
+- **Old videos, new life.** The Linux app turns WMV, AVI and other old formats into MP4 while sending and plays videos that aren't on a server, even long ones. Where a video can't be read, it says so and sends it as a file
+- **Noteheim on Google Play.** A clean Google Play edition of the Android app with no prices or payments, updated by Google Play. Your existing plans work there too, and the APK stays as it is
 
 ### Changed
-- the Linux app looks like a KDE app on KDE Plasma, also as a Flatpak. The window has the title bar of Plasma, buttons, menus and dialogs have the shapes of Breeze, and the colors and the font are the ones from System Settings and change together with them. Files are chosen in the dialog of KDE
-- on GNOME, the Linux app is closer to GNOME's own apps. Settings, switches, buttons, messages and the first page have the sizes, spacing and colors of GNOME 51, the logo is gone from the header bar, the bar has a shadow while notes are scrolled under it, and it gets as dark as the notes when a question opens on top of Settings
-- on Linux, the date above the notes has a background, so it can be read over a note
-- the bars for your space and for a language that is downloading are flat and yellow like on Android, in all browsers and desktop apps. The one for space turns red when more than 90% is used
-- a location in the chat on Android has its time next to the title, and "Stop" and "Open in maps" are equally wide buttons under it
+- **At home on Linux.** On KDE Plasma, including Flatpak, Noteheim takes Plasma's title bar, Breeze buttons, menus and dialogs, your system colors and fonts, and KDE's own file picker. On GNOME 51, settings, buttons, messages and the first page match GNOME's sizes, spacing and colors; the logo is gone, the header casts a shadow over scrolled notes and darkens behind questions, and the date stays readable over your notes
+- **Polish you'll notice.** Space and language-download bars are flat yellow like on Android everywhere, and the space bar turns red past 90% full. On Android, locations show their time beside the title and two evenly sized buttons: "Stop" and "Open in maps"
 
 ### Fixed
-- videos that aren't on a server play in the Linux app, also long ones
-- the cursor in a checklist on Android is as high as the text, not as the whole row
-- the location window on Android is wider, and its texts and buttons aren't squeezed anymore. Neither are the ones under a location in the chat, also with large text
-- when two devices change the same note at the same time, or offline, both changes stay. Before, the later one replaced the other
-- choosing "Edit" on another note saves the change you were writing, instead of throwing it away
-- undo in a checklist brings back deleted items with their ticks
-- an item with a line break from an app like Pages stays an item, and keeps its box
-- "Turn into a snippet" keeps the spaces at the start of the first line, so lists and code stay as they were
-- a poll that was never shared ends on time on the screen too
-- the list of search results shows the word you searched for, also inside a long link
-- bold and italic work on several lines and on items of a list
-- "https://…" with nothing after it isn't a link anymore
+- **Nothing you write gets lost.** Simultaneous or offline edits to the same note now both survive instead of one replacing the other; opening "Edit" on another note saves what you were writing; and checklist undo brings back deleted items with their ticks
+- **The small stuff, sorted.** Android checklists get a cursor the height of the text, and locations plus their chat cards get room to breathe without squeezed text or buttons. Items with line breaks from apps like Pages stay items with their boxes, "Turn into a snippet" keeps leading spaces so lists and code stay intact, polls end on time even when never shared, search results show your word inside long links, bold and italic work across lines and list items, and a bare "https://…" is no longer a link
 
 ## [0.4.0] - 2026-12-29
 
@@ -169,3 +157,10 @@ Updating the server and the apps is recommended.
 - Settings with separate pages for devices, people and the password
 - `noteheim passwd <name>` - sets a new password, the first sign-in after it has to be on a device that already has the notes
 - `noteheim erase <name>` - deletes an account's notes, so it can start again when the password is lost
+
+[Unreleased]: https://github.com/noteheim/noteheim/compare/v0.5.0...HEAD
+[0.5.0]: https://github.com/noteheim/noteheim/compare/v0.4.0...v0.5.0
+[0.4.0]: https://github.com/noteheim/noteheim/compare/v0.3.0...v0.4.0
+[0.3.0]: https://github.com/noteheim/noteheim/compare/v0.2.0...v0.3.0
+[0.2.0]: https://github.com/noteheim/noteheim/compare/v0.1.0...v0.2.0
+[0.1.0]: https://github.com/noteheim/noteheim/releases/tag/v0.1.0
