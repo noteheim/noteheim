@@ -380,7 +380,7 @@
       {#if account}
         <section>
           <h2>{plan?.name ?? account.plan}{#if plan && account.plan !== "free"}, {(account.yearly && plan.year?.price) || plan.price}{/if}</h2>
-          <meter min="0" max={account.space} value={account.used} aria-label="Space used"></meter>
+          <meter min="0" max={account.space} high={account.space * 0.9} value={account.used} aria-label="Space used"></meter>
           <p>
             {#if account.used > account.space * 0.9 && more}You've used {formatSpace(account.used)} of {formatSpace(account.space)}. {more.name} gives you {more.space} for {more.price}.
             {:else}{formatSize(account.used)} of {formatSpace(account.space)} used{/if}
@@ -486,7 +486,14 @@
   .row:active:not(:disabled) { background: var(--field); }
   .row:focus-visible { outline-offset: -2px; }
   select { font: inherit; color: inherit; }
-  progress { width: 100%; accent-color: var(--marigold); }
+  /* The browsers' own ones are glossy and green. */
+  meter, progress { appearance: none; display: block; width: 100%; height: 8px; border: 0; border-radius: 4px; background: var(--field); overflow: hidden; }
+  ::-webkit-meter-inner-element { display: block; height: 100%; }
+  ::-webkit-meter-bar, ::-webkit-progress-bar { position: static; height: 100%; border: 0; border-radius: 0; background: none; }
+  ::-webkit-meter-optimum-value, ::-webkit-progress-value { border-radius: 4px; background: var(--marigold); }
+  ::-webkit-meter-suboptimum-value { border-radius: 4px; background: var(--danger); }
+  ::-moz-meter-bar, ::-moz-progress-bar { border-radius: 4px; background: var(--marigold); }
+  :-moz-meter-sub-optimum::-moz-meter-bar { background: var(--danger); }
   p { margin: 0; font-size: 15px; color: var(--quiet); overflow-wrap: anywhere; }
   p.danger { scroll-margin-bottom: 16px; color: var(--danger); }
   ul { width: 100%; margin: 0; padding: 0; list-style: none; display: grid; gap: 10px; }
@@ -502,7 +509,6 @@
   form button { min-height: 44px; }
   fieldset { display: grid; gap: 6px; justify-items: start; min-width: 0; margin: 0; padding: 16px 0; border: 0; border-top: 1px solid var(--line); }
   legend { float: left; width: 100%; padding: 0; font-weight: 600; }
-  meter { width: 100%; height: 14px; }
   .buttons { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 4px; }
   .buttons button { min-height: 44px; }
   .qr { width: 220px; border-radius: 10px; overflow: hidden; background: #fff; }
