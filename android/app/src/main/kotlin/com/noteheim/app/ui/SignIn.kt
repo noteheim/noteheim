@@ -62,6 +62,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.text.input.PasswordVisualTransformation
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.withLink
 import androidx.compose.ui.unit.Dp
@@ -450,7 +451,7 @@ fun Primary(label: String, disabled: Boolean = false, click: () -> Unit) = Butto
     enabled = !disabled,
     shape = RoundedCornerShape(12.dp),
     colors = ButtonDefaults.buttonColors(Marigold, OnMarigold),
-) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
+) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.SemiBold, textAlign = TextAlign.Center) }
 
 @Composable
 fun Field(

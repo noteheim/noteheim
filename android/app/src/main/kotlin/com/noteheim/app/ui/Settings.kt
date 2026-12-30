@@ -73,6 +73,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.noteheim.app.Account
@@ -596,17 +598,17 @@ fun ShowPassword(shown: Boolean, change: (Boolean) -> Unit) =
     }
 
 @Composable
-fun Quiet(text: String) = Text(text, color = LocalPalette.current.quiet, fontSize = 15.sp)
+fun Quiet(text: String, modifier: Modifier = Modifier) = Text(text, modifier, color = LocalPalette.current.quiet, fontSize = 15.sp)
 
 @Composable
-fun Secondary(label: String, disabled: Boolean = false, modifier: Modifier = Modifier, click: () -> Unit) = Button(
+fun Secondary(label: String, disabled: Boolean = false, modifier: Modifier = Modifier, side: Dp = 16.dp, click: () -> Unit) = Button(
     click,
     modifier,
     enabled = !disabled,
     shape = RoundedCornerShape(12.dp),
     colors = ButtonDefaults.buttonColors(LocalPalette.current.field, LocalPalette.current.ink),
-    contentPadding = PaddingValues(horizontal = 16.dp),
-) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.Normal) }
+    contentPadding = PaddingValues(horizontal = side),
+) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center) }
 
 @Composable
 fun Entry(title: String, detail: String?, action: String?, busy: Boolean, run: () -> Unit) {

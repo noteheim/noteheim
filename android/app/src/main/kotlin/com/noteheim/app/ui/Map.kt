@@ -19,19 +19,23 @@ import androidx.compose.foundation.gestures.calculatePan
 import androidx.compose.foundation.gestures.calculateZoom
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.FlowRow
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredSize
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -64,6 +68,7 @@ import androidx.compose.ui.input.pointer.PointerInputScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChanged
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.layout.onVisibilityChanged
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -77,7 +82,9 @@ import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.withLink
+import androidx.compose.ui.unit.Constraints
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
@@ -318,7 +325,7 @@ fun PlaceMap(p: Place, press: Modifier, zoom: Int = zoom(p), move: ((Float, Floa
 
 /** What a note that is a location shows instead of its text. */
 @Composable
-fun PlaceCard(m: Message, selecting: Boolean, tap: () -> Unit, long: () -> Unit) {
+fun PlaceCard(m: Message, selecting: Boolean, tap: () -> Unit, long: () -> Unit, stamp: @Composable () -> Unit) {
     val c = LocalPalette.current
     val context = LocalContext.current
     val uri = LocalUriHandler.current
@@ -354,22 +361,47 @@ fun PlaceCard(m: Message, selecting: Boolean, tap: () -> Unit, long: () -> Unit)
     }
     Column(Modifier.onVisibilityChanged { seen = it }) {
         PlaceMap(p, Modifier.combinedClickable(onClickLabel = "Open in maps", onLongClick = long, onClick = ::open))
-        Row(Modifier.fillMaxWidth().padding(start = 11.dp, top = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-            Column(Modifier.weight(1f)) {
-                @Composable
-                fun Detail(text: String) = Text(text, color = c.quietOnNote, fontSize = 13.sp, lineHeight = 18.sp)
-                Row(horizontalArrangement = Arrangement.spacedBy(7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    if (live) Box(Modifier.size(9.dp).background(Color(0xFF2F9E44), CircleShape))
+        // Everything starts at the left edge or ends at the right one, also the buttons.
+        Column(Modifier.fillMaxWidth().padding(start = 11.dp, top = 9.dp, end = 11.dp, bottom = 4.dp)) {
+            @Composable
+            fun Detail(text: String) = Text(text, color = c.quietOnNote, fontSize = 13.sp, lineHeight = 18.sp)
+            FlowRow(Modifier.fillMaxWidth(), Arrangement.SpaceBetween, itemVerticalAlignment = Alignment.CenterVertically) {
+                Row(Modifier.padding(end = 12.dp), Arrangement.spacedBy(7.dp), Alignment.CenterVertically) {
                     Text(if (p.live != null) "Live location" else "Location", color = c.ink, fontSize = 16.sp, fontWeight = FontWeight.SemiBold)
+                    if (live) Box(Modifier.size(9.dp).background(Color(0xFF2F9E44), CircleShape))
                 }
-                if (live) {
-                    Detail("${left(p.live!! - now)} left")
-                    Detail(if (looking && now - p.at > 45_000) "Waiting for the device…" else "Updated ${seen(p.at)}")
-                } else if (p.live != null) Detail("Ended ${clock(p.live)}")
-                else if (p.acc != null) Detail("Accurate to about ${metres(p.acc)}")
+                stamp()
             }
-            if (live) TextButton({ if (selecting) tap() else Live.stop(m.id) }) { Text("Stop", color = c.danger, fontSize = 15.sp) }
-            TextButton(::open) { Text("Open in maps", color = c.link, fontSize = 15.sp) }
+            if (live) Detail("${left(p.live!! - now)} left · ${if (looking && now - p.at > 45_000) "waiting for the device…" else "updated ${seen(p.at)}"}")
+            else if (p.live != null) Detail("Ended ${clock(p.live)}")
+            else if (p.acc != null) Detail("Accurate to about ${metres(p.acc)}")
+            Even(Modifier.padding(top = 9.dp)) {
+                @Composable
+                fun Do(label: String, color: Color, click: () -> Unit) = Button(
+                    click, Modifier.heightIn(min = 40.dp), shape = RoundedCornerShape(10.dp),
+                    colors = ButtonDefaults.buttonColors(c.noteCode, color), contentPadding = PaddingValues(horizontal = 8.dp),
+                ) { Text(label, fontSize = 15.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center) }
+                if (live) Do("Stop", c.danger) { if (selecting) tap() else Live.stop(m.id) }
+                Do("Open in maps", c.link, ::open)
+            }
+        }
+    }
+}
+
+/** Equally wide next to each other, in as many lines as it takes for no text to be broken. */
+@Composable
+fun Even(modifier: Modifier = Modifier, content: @Composable () -> Unit) = Layout(content, modifier) { all, room ->
+    val gap = 8.dp.roundToPx()
+    val widest = all.maxOf { it.maxIntrinsicWidth(Constraints.Infinity) }
+    val lines = all.chunked(((room.maxWidth + gap) / (widest + gap)).coerceIn(1, all.size)).map { line ->
+        val width = (room.maxWidth - gap * (line.size - 1)) / line.size
+        line.map { it.measure(Constraints.fixedWidth(width)) }
+    }
+    layout(room.maxWidth, lines.sumOf { line -> line.maxOf { it.height } } + gap * (lines.size - 1)) {
+        var y = 0
+        for (line in lines) {
+            line.forEachIndexed { i, it -> it.placeRelative(i * (it.width + gap), y) }
+            y += line.maxOf { it.height } + gap
         }
     }
 }

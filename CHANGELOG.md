@@ -6,9 +6,11 @@
 - the Linux app looks like a KDE app on KDE Plasma, also as a Flatpak. The window has the title bar of Plasma, buttons, menus and dialogs have the shapes of Breeze, and the colors and the font are the ones from System Settings and change together with them. Files are chosen in the dialog of KDE
 - on GNOME, the Linux app is closer to GNOME's own apps. Settings, switches, buttons, messages and the first page have the sizes, spacing and colors of GNOME 51, the logo is gone from the header bar, the bar has a shadow while notes are scrolled under it, and it gets as dark as the notes when a question opens on top of Settings
 - on Linux, the date above the notes has a background, so it can be read over a note
+- a location in the chat on Android has its time next to the title, and "Stop" and "Open in maps" are equally wide buttons under it
 
 ### Fixed
 - the cursor in a checklist on Android is as high as the text, not as the whole row
+- the location window on Android is wider, and its texts and buttons aren't squeezed anymore. Neither are the ones under a location in the chat, also with large text
 
 ## [0.4.0] - 2026-12-29
 

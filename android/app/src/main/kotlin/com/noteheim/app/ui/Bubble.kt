@@ -197,7 +197,7 @@ fun Bubble(m: Message, op: Op?, allProgress: State<Map<String, Float>>, allRemov
             ) {
                 Column {
                     if (visuals.isNotEmpty()) Album(visuals, progress, removed) { f -> Modifier.press(f) }
-                    if (place) PlaceCard(m, selecting, actions.tap) { actions.press(null) }
+                    if (place) PlaceCard(m, selecting, actions.tap, { actions.press(null) }) { Stamp(m, op, c.quietOnNote, null) }
                     if (!bare) {
                         // As wide as the widest part, so that the time can sit at the right edge.
                         Column((if (visuals.isEmpty() && !place && asked == null && snippet == null) Modifier.widthIn(min = if (list == null) 0.dp else minOf(limit, 260.dp)).width(IntrinsicSize.Max) else Modifier.fillMaxWidth()).padding(start = 11.dp, end = 11.dp, top = if (place) 0.dp else 7.dp, bottom = 7.dp)) {
@@ -220,7 +220,7 @@ fun Bubble(m: Message, op: Op?, allProgress: State<Map<String, Float>>, allRemov
                             if (asked != null) PollCard(asked, m, op == null, selecting, actions, stamp)
                             else if (list != null) Checks(list, m, selecting, actions.tap, { actions.press(null) }, actions.list, stamp)
                             else if (snippet != null) SnippetCard(snippet, m, selecting, actions.tap, { actions.press(null) }, actions.snippet, stamp)
-                            else if (place) Box(Modifier.align(Alignment.End)) { stamp() }
+                            else if (place) Unit // it is next to the title
                             else if (big) {
                                 Text(m.body.trim(), Modifier.align(Alignment.End), fontSize = 46.sp, lineHeight = 54.sp)
                                 Box(Modifier.align(Alignment.End)) { stamp() }
