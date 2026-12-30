@@ -1,6 +1,6 @@
 //! The window around the web view, with the header bar. Everything under it is the web app.
 
-use super::{app, data_dir, quit, send, ID};
+use super::{app, data_dir, kde, quit, send, ID};
 use adw::prelude::*;
 use gtk::{gdk, gio, glib};
 use serde::Deserialize;
@@ -18,7 +18,7 @@ pub struct Header {
 }
 
 pub struct Window {
-    pub window: adw::ApplicationWindow,
+    pub window: gtk::ApplicationWindow,
     pub everything: adw::ToolbarView,
     title: adw::WindowTitle,
     banner: adw::Banner,
@@ -50,11 +50,19 @@ impl Window {
         menu.append(Some("About Noteheim"), Some("app.about"));
         menu.append(Some("Quit"), Some("app.quit"));
         let menu = gtk::MenuButton::builder().icon_name("open-menu-symbolic").tooltip_text("Main Menu").primary(true).menu_model(&menu).build();
-        let logo = gtk::Image::builder().icon_name(ID).pixel_size(20).accessible_role(gtk::AccessibleRole::Presentation).build();
-        let named = gtk::Box::new(gtk::Orientation::Horizontal, 0);
-        named.append(&logo);
-        named.append(&title);
-        let header = adw::HeaderBar::builder().title_widget(&named).build();
+        let header = adw::HeaderBar::builder().title_widget(&title).build();
+        if kde::here() {
+            // The title bar above it already has the logo, the name and the buttons of the window.
+            header.set_show_start_title_buttons(false);
+            header.set_show_end_title_buttons(false);
+            title.set_title("");
+            let named = gtk::Box::new(gtk::Orientation::Horizontal, 4);
+            named.append(&gtk::Image::from_icon_name("system-search-symbolic"));
+            named.append(&gtk::Label::new(Some("Search")));
+            search.set_child(Some(&named));
+            search.set_has_frame(false);
+            search.set_tooltip_text(None);
+        }
         header.pack_start(&search);
         header.pack_end(&menu);
         let banner = adw::Banner::new("");
@@ -63,7 +71,15 @@ impl Window {
         let everything = adw::ToolbarView::builder().content(web).build();
         everything.add_top_bar(&header);
         everything.add_top_bar(&banner);
-        let window = adw::ApplicationWindow::builder().application(gtk).title("Noteheim").content(&everything).width_request(360).height_request(400).build();
+        let window = if kde::here() {
+            everything.add_css_class("kde");
+            // Not one of libadwaita, which would always draw its own frame.
+            gtk::ApplicationWindow::builder().application(gtk).child(&everything).build()
+        } else {
+            adw::ApplicationWindow::builder().application(gtk).content(&everything).build().upcast()
+        };
+        window.set_title(Some("Noteheim"));
+        window.set_size_request(360, 400);
         // Keeps running when its window closes, so opening it again is instant and reminders ring.
         window.set_hide_on_close(true);
         remember_size(&window);
@@ -80,12 +96,12 @@ impl Window {
         gtk.set_accels_for_action("window.close", &["<Control>w"]);
         let actions = [add("search", &["<Control>f"], || tell("search")), add("settings", &["<Control>comma"], || tell("settings"))];
         let window = Window { window, everything, title, banner, actions, chat: Default::default(), viewing: Default::default() };
-        window.cover(false);
+        window.cover(0);
         window
     }
 
     pub fn show(&self, header: Header) {
-        self.title.set_subtitle(&header.status);
+        if kde::here() { self.title.set_title(&header.status) } else { self.title.set_subtitle(&header.status) }
         self.banner.set_title(&format!("Noteheim {} is here", header.update));
         self.banner.set_button_label(Some(if header.updating { "Updating…" } else { "Update" }));
         self.banner.set_sensitive(!header.updating);
@@ -106,9 +122,12 @@ impl Window {
     }
 
     /// A dialog of the page dims the notes, so the bar above them is dimmed too.
-    pub fn cover(&self, on: bool) {
+    pub fn cover(&self, dialogs: u64) {
+        let on = dialogs > 0;
         let dark = adw::StyleManager::default().is_dark();
-        self.everything.set_css_classes(if !on { &[] } else if dark { &["covered", "dark"] } else { &["covered"] });
+        for (class, on) in [("covered", on), ("twice", dialogs > 1), ("dark", on && dark)] {
+            if on { self.everything.add_css_class(class) } else { self.everything.remove_css_class(class) }
+        }
         self.actions.iter().for_each(|a| a.set_enabled(self.chat.get() && !on));
     }
 }
@@ -120,7 +139,7 @@ fn tell(what: &str) {
 }
 
 /// `window-place` had the position too, but on Wayland the desktop decides about that.
-fn remember_size(window: &adw::ApplicationWindow) {
+fn remember_size(window: &gtk::ApplicationWindow) {
     let file = data_dir().join("window-place");
     let saved = std::fs::read_to_string(&file).unwrap_or_default();
     let place: Vec<i32> = saved.split_whitespace().filter_map(|n| n.parse().ok()).collect();

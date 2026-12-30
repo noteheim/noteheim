@@ -1,0 +1,43 @@
+/* The values are from Breeze. The colors that the user has chosen come after them, see kde.rs. */
+@define-color kde-title #dee0e2;
+@define-color kde-title-inactive #eff0f1;
+@define-color kde-window #eff0f1;
+@define-color kde-text #232629;
+@define-color kde-view #ffffff;
+@define-color kde-view-text #232629;
+@define-color kde-focus #3daee9;
+
+@define-color window_bg_color @kde-window;
+@define-color window_fg_color @kde-text;
+@define-color view_bg_color @kde-view;
+@define-color view_fg_color @kde-view-text;
+@define-color dialog_bg_color @kde-window;
+@define-color dialog_fg_color @kde-text;
+@define-color popover_bg_color @kde-window;
+@define-color popover_fg_color @kde-text;
+@define-color card_bg_color @kde-view;
+@define-color card_fg_color @kde-view-text;
+@define-color headerbar_bg_color @kde-title;
+@define-color headerbar_fg_color @kde-text;
+
+/* One surface with the title bar above it, which KDE draws. */
+.kde > .top-bar { background-color: @kde-title; border-bottom: 1px solid mix(@kde-title, @kde-text, 0.2); }
+.kde > .top-bar:backdrop { background-color: @kde-title-inactive; }
+.kde headerbar { min-height: 44px; background: none; box-shadow: none; }
+.kde headerbar > windowhandle > box { padding: 6px; }
+.kde headerbar .title { font-weight: 400; }
+.kde button { min-height: 32px; margin: 0; padding: 0 8px; border-radius: 5px; font-weight: 400; transition: none; }
+.kde button label { font-weight: 400; }
+.kde button.image-button { min-width: 16px; }
+.kde button:hover { background: none; box-shadow: inset 0 0 0 1px @kde-focus; }
+.kde button:active, .kde button:checked { background: alpha(@kde-focus, 0.35); box-shadow: inset 0 0 0 1px @kde-focus; }
+
+.kde popover > contents { padding: 4px; border-radius: 5px; }
+.kde popover modelbutton { min-height: 28px; padding: 0 8px; border-radius: 5px; }
+.kde popover modelbutton:hover, .kde popover modelbutton:selected { background-color: alpha(@kde-focus, 0.3); box-shadow: inset 0 0 0 1px @kde-focus; }
+
+tooltip.background { border-radius: 5px; background-color: @kde-window; color: @kde-text; box-shadow: inset 0 0 0 1px mix(@kde-window, @kde-text, 0.2); }
+
+/* "About" is a window of its own, with a frame of libadwaita. */
+window.csd, window.csd dialog-host sheet, window.csd list.boxed-list, window.csd list.boxed-list-separate > row { border-radius: 5px; }
+window.csd button.pill, window.csd .app-version { border-radius: 5px; }

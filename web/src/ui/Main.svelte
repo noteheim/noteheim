@@ -29,6 +29,8 @@
   let top: HTMLElement;
   let bottom: HTMLElement;
   let away = $state(false);
+  /** There are notes above, under the header. */
+  let under = $state(false);
   /** Something new has come from another device, further down. */
   let unseen = $state(false);
   let searching = $state(false);
@@ -185,7 +187,9 @@
   onMount(() => {
     seen = new IntersectionObserver((e) => e.forEach((x) => x.isIntersecting && void (x.target === top ? older() : newer())), { root: scroller, rootMargin: "1200px" });
     look();
-    return () => seen!.disconnect();
+    const edge = new IntersectionObserver((e) => (under = !e.at(-1)!.isIntersecting), { root: scroller });
+    edge.observe(top);
+    return () => (seen!.disconnect(), edge.disconnect());
   });
   /** The observer only reports changes. If an end is still in view, or is again before the next frame, it has to start over. */
   function look() {
@@ -482,7 +486,7 @@
 </header>
 {/if}
 
-<div class="stage">
+<div class={["stage", { under }]}>
   <div class="scroller" bind:this={scroller} {onscroll}>
     <div class="column list">
       <!-- With the list of matches open, there is room to bring even the oldest note out from under it. -->

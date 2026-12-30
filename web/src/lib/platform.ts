@@ -181,10 +181,10 @@ export const onHeader = (choose: (what: "search" | "settings" | "install") => vo
   void (gtk && (window as any).__TAURI__.event.listen("header", (e: any) => choose(e.payload)));
 if (gtk) {
   void (window as any).__TAURI__.event.listen("say", (e: { payload: string }) => ui.say(e.payload));
-  let covered = false;
+  let covered = 0;
   new MutationObserver(() => {
-    const on = !!document.querySelector("dialog[open]");
-    if (on !== covered) void invoke("covered", { on: (covered = on) });
+    const by = document.querySelectorAll("dialog[open]").length;
+    if (by !== covered) void invoke("covered", { by: (covered = by) });
   }).observe(document, { subtree: true, childList: true, attributeFilter: ["open"] });
 }
 

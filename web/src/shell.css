@@ -158,12 +158,13 @@
   --danger: light-dark(#c30000, #ff938c);
   --line: light-dark(rgb(0 0 6 / 0.07), rgb(0 0 6 / 0.36));
   --dim: light-dark(rgb(0 0 6 / 0.25), rgb(0 0 6 / 0.5));
+  --focus: color-mix(in srgb, var(--link) 50%, transparent);
   --ease: 200ms cubic-bezier(0.25, 0.46, 0.45, 0.94);
   font: 11pt/1.4 var(--system-font, system-ui), sans-serif;
 
   & dialog::backdrop { background: light-dark(rgb(0 0 6 / 0.25), rgb(0 0 6 / 0.5)); }
 
-  & :focus-visible { outline: 2px solid color-mix(in srgb, var(--link) 50%, transparent); outline-offset: -2px; }
+  & :focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
   & .icon-button { width: 34px; height: 34px; border-radius: 9px; color: inherit; transition: background var(--ease); }
   & .icon-button svg { width: 16px; height: 16px; stroke-width: 2.6; }
   & .icon-button:hover { background: var(--hover); color: inherit; }
@@ -191,13 +192,14 @@
   }
 
   & .bubble, & .bare .album { border-radius: 12px 12px 4px 12px; }
-  & .stage h2 span { background: none; color: var(--quiet); font-weight: 700; }
+  /* As if there was nothing, until a note is behind it. */
+  & .stage h2 span { background: color-mix(in srgb, var(--dialog) 90%, transparent); color: var(--quiet); font-weight: 700; }
   & .jump { width: 34px; height: 34px; border-radius: 50%; }
 
   & footer { box-shadow: 0 -1px var(--line); }
   & footer .row { gap: 6px; padding: 6px; }
   & footer textarea { min-height: 34px; padding: 7px 9px; line-height: 20px; border-radius: 9px; background: var(--field); }
-  & footer textarea:focus-visible { outline: 2px solid color-mix(in srgb, var(--link) 50%, transparent); }
+  & footer textarea:focus-visible { outline: 2px solid var(--focus); }
   & footer :is(.send, .mic) { width: 34px; height: 34px; }
   & footer :is(.send, .mic) svg { width: 16px; height: 16px; stroke-width: 2.4; }
   & footer .bar { inset: auto 46px 6px 6px; height: 34px; }
@@ -232,6 +234,138 @@
   & main h1 { font-size: 20pt; font-weight: 800; }
   & main .primary, & main .secondary { min-height: 44px; border-radius: 9999px; }
   & .toast { border-radius: 150px; padding: 11px 18px; background: #505053; box-shadow: 0 1px 3px 1px rgb(0 0 6 / 0.07), 0 2px 6px 2px rgb(0 0 6 / 0.03); }
+}
+
+@keyframes shade { to { opacity: 1; } }
+
+/* What only looks like this on GNOME. */
+:root.linux:not(.kde) {
+  --dialog: light-dark(#fafafb, #222226);
+
+  & ::placeholder { opacity: 1; color: color-mix(in srgb, currentColor 55%, transparent); }
+  & :is(.primary, .secondary) { padding: 0 10px; }
+  & .switch { width: 46px; height: 26px; border-radius: 14px; background: color-mix(in srgb, currentColor 15%, transparent); transition: background var(--ease); }
+  & .switch::before { width: 20px; height: 20px; background: light-dark(#ffffff, #d2d2d2); box-shadow: 0 2px 4px rgb(0 0 6 / 0.2); transition: translate var(--ease); }
+  & [aria-checked="true"] .switch { background: var(--marigold); }
+  & [aria-checked="true"] .switch::before { translate: 20px 0; background: #ffffff; }
+
+  /* The plus has less of its picture filled than the others. */
+  & footer .add svg { width: 20px; height: 20px; stroke-width: 2.1; }
+  & footer .mic { color: inherit; }
+
+  /* The shadow under the header bar while something is scrolled under it. */
+  --shade: light-dark(rgb(0 0 6 / 0.053), rgb(0 0 6 / 0.19));
+  & .stage.under::after, & dialog[aria-labelledby="settings-title"] .page::before { content: ""; height: 4px; z-index: 1; pointer-events: none; background: linear-gradient(var(--shade), transparent); box-shadow: inset 0 1px var(--shade); }
+  & .stage.under::after { position: absolute; inset: 0 0 auto; }
+  /* It doesn't move anything, so it's also there without animations. */
+  & dialog[aria-labelledby="settings-title"] .page::before { flex: none; display: block; position: sticky; top: 0; margin: 0 -20px -4px; opacity: 0; animation: shade linear both !important; animation-timeline: scroll() !important; animation-range: 0 1px !important; }
+
+  & dialog:not([aria-label]) { box-shadow: inset 0 0 0 1px rgb(255 255 255 / 0.07), 0 0 14px 2px rgb(0 0 6 / 0.03), 0 0 5px 2px rgb(0 0 6 / 0.1), 0 0 0 1px rgb(0 0 0 / 0.05); }
+  & dialog[aria-labelledby="settings-title"] { width: min(100% - 32px, 500px); }
+  & dialog header { padding: 6px 7px; }
+  & dialog header [aria-label="Close"] svg { width: 12px; height: 12px; padding: 6px; stroke-width: 4; }
+  & dialog section > h2 + p { margin-top: -4px; }
+  & dialog nav .row {
+    min-height: 54px; padding: 8px 14px; transition: background var(--ease);
+    &:hover { background: color-mix(in srgb, currentColor 3%, transparent); }
+    &:active:enabled { background: color-mix(in srgb, currentColor 8%, transparent); }
+    &.danger { justify-content: center; font-weight: 700; }
+    & small { margin-top: 1px; }
+    & > svg { stroke-width: 2.3; color: inherit; }
+  }
+  & dialog[role="alertdialog"] { background: light-dark(#fafafb, #36363a); box-shadow: 0 0 14px 2px rgb(0 0 6 / 0.03), 0 0 5px 2px rgb(0 0 6 / 0.1), 0 0 0 1px rgb(0 0 0 / 0.05); }
+
+  /* The first page, which GNOME's apps have in the middle. When it's wide, it has two halves. */
+  @media (max-width: 899px) {
+    & main form:has(> .about) { text-align: center; }
+    & main form:has(> .about) > img { align-self: center; }
+    & main .links { justify-content: center; }
+  }
+
+  & .toast { padding: 13px 18px; font-size: inherit; font-weight: 700; }
+}
+
+/* ---------- KDE, where the title bar isn't in the app either. Its colors come from desktop/src/linux/kde.rs, and the ones here are from Breeze. ---------- */
+
+:root.linux.kde {
+  --window: var(--kde-window, light-dark(#eff0f1, #202326));
+  --focus: var(--kde-focus, #3daee9);
+  --canvas: var(--kde-view, light-dark(#ffffff, #141618));
+  --staff: color-mix(in srgb, var(--ink) 6%, var(--canvas));
+  --bar: var(--window);
+  --dialog: var(--window);
+  --card: var(--canvas);
+  --field: color-mix(in srgb, var(--ink) 8%, transparent);
+  --control: var(--kde-button, light-dark(#fcfcfc, #292c30));
+  --hover: color-mix(in srgb, var(--focus) 20%, transparent);
+  --note: light-dark(#fff3c9, color-mix(in srgb, var(--ink) 13%, var(--canvas)));
+  --note-code: light-dark(#f3dfa0, color-mix(in srgb, var(--ink) 5%, var(--canvas)));
+  --ink: var(--kde-text, light-dark(#232629, #fcfcfc));
+  --quiet: var(--kde-quiet, light-dark(#707d8a, #a1a9b1));
+  --danger: var(--kde-negative, #da4453);
+  --line: color-mix(in srgb, var(--ink) 20%, var(--window));
+  --dim: light-dark(rgb(0 0 0 / 0.3), rgb(0 0 0 / 0.5));
+  --ease: 100ms;
+  --ring: inset 0 0 0 1px var(--focus);
+  font: var(--system-size, 10pt)/1.4 var(--system-font, system-ui), sans-serif;
+
+  & dialog::backdrop { background: var(--dim); }
+  & .icon-button { border-radius: 5px; }
+  & .icon-button svg, & footer :is(.send, .mic) svg { stroke-width: 1.7; }
+  & .icon-button:hover { background: none; }
+  & .icon-button:is(label, :enabled):hover { box-shadow: var(--ring); }
+  & .icon-button:active { background: color-mix(in srgb, var(--focus) 35%, transparent); }
+  & :is(.primary, .secondary) { min-height: 32px; padding: 0 12px; border-radius: 5px; font-weight: 400; }
+  & .primary { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--on-marigold) 20%, transparent); }
+  & .secondary { background: var(--control); box-shadow: inset 0 0 0 1px var(--line), 0 1px 1px rgb(0 0 0 / 0.1); }
+  & :is(.primary, .secondary):hover:enabled { box-shadow: var(--ring); }
+  & .secondary:active:enabled { background: color-mix(in srgb, var(--focus) 35%, var(--control)); }
+  & :is(.field, footer textarea) {
+    border-radius: 5px; background: var(--canvas); box-shadow: inset 0 0 0 1px var(--line);
+    &:is(input, textarea):focus { outline: 0; box-shadow: var(--ring); }
+  }
+  & .field { height: 32px; }
+  & .tick { border-width: 1px; border-radius: 3px; }
+  & .tick[type="radio"] { border-radius: 50%; }
+  & :is(.stamp, .count, .size, .site, .badge, .problem, small, dt, time, .stage h2) { font-size: 0.85em; }
+  & :is(code, pre) { font: 1em/1.4 "Hack", "Noto Sans Mono", ui-monospace, monospace; }
+
+  & dialog header [aria-label="Close"] {
+    & svg { padding: 0; border-radius: 0; stroke-width: 1.7; }
+    & svg, &:hover svg, &:active svg { background: none; }
+  }
+
+  & :is(#app > header, footer) { background: var(--window); }
+  & .bubble, & .bare .album { border-radius: 5px; }
+  & .stage h2 span { background: color-mix(in srgb, var(--canvas) 90%, transparent); border-radius: 5px; font-weight: 400; }
+  & .jump { border-radius: 5px; box-shadow: inset 0 0 0 1px var(--line), 0 1px 1px rgb(0 0 0 / 0.1); }
+  & footer .send { border-radius: 5px; }
+  & footer .send:disabled { opacity: 1; color: var(--quiet); }
+
+  & .menu, & .picker { border-radius: 5px; box-shadow: 0 0 0 1px var(--line), 0 4px 12px rgb(0 0 0 / 0.25); }
+  & .menu {
+    padding: 4px;
+    & button { min-height: 30px; padding: 0 8px; border-radius: 5px; }
+    & button:is(:hover, :focus-visible) { outline: 0; background: color-mix(in srgb, var(--focus) 30%, transparent); box-shadow: var(--ring); }
+    & svg { stroke-width: 1.7; }
+  }
+
+  & dialog:not([aria-label]) { border-radius: 5px; box-shadow: 0 0 0 1px var(--line), 0 6px 24px rgb(0 0 0 / 0.35); }
+  & dialog header { padding: 6px; }
+  & dialog h1, & dialog header h1:is(:not(.icon-button + h1), :has(+ .secondary:last-child)) { margin: 0 0 0 10px; font-size: 1.2em; font-weight: 400; text-align: start; }
+  & dialog h2 { font-weight: 600; }
+  & dialog nav { border-radius: 5px; box-shadow: 0 0 0 1px var(--line); }
+  & dialog[role="alertdialog"] {
+    padding: 20px; border-radius: 5px;
+    & p { text-align: start; }
+    & button { min-height: 32px; padding: 0 12px; border-radius: 5px; }
+    & .danger { background: var(--control); }
+  }
+
+  & main { background: var(--window); }
+  & main h1 { font-size: 2em; font-weight: 400; }
+  & main :is(.primary, .secondary) { min-height: 36px; border-radius: 5px; }
+  & .toast { border-radius: 5px; padding: 8px 14px; background: #31363b; }
 }
 
 /* ---------- Windows, where the page also has the window buttons. The values are from WinUI 3. ---------- */
