@@ -1,8 +1,8 @@
-import { ApiError, fileUrl, isDesktop, thumbUrl, toError } from "./api";
+import { ApiError, fileUrl, isDesktop, thumbUrl, toError, uuid } from "./api";
 import { openFile, openThumb } from "./crypto";
 import { getUpload, setMeta } from "./db";
 import { forSaving } from "./media";
-import { download, gtk, invoke } from "./platform";
+import { download, gtk, hold, invoke, mediaUrl, release } from "./platform";
 import { store } from "./store.svelte";
 import type { FileInfo } from "./types";
 import { ui } from "./ui.svelte";
@@ -48,11 +48,11 @@ async function native(command: "save_file" | "open_file", f: FileInfo) {
 
 /**
  * An address that decrypts while it downloads, so a video starts at once and can be skipped through. Null where nothing
- * can do that: without a server, on plain http:// there is no service worker, and WebKitGTK plays only from the network or from memory.
+ * can do that: without a server, and on plain http:// there is no service worker.
  */
 function streamUrl(f: FileInfo): string | null {
   if (store.local) return null;
-  if (isDesktop) return gtk ? null : (window as any).__TAURI__.core.convertFileSrc(JSON.stringify(source(f)), "stream");
+  if (isDesktop) return (window as any).__TAURI__.core.convertFileSrc(JSON.stringify(source(f)), "stream");
   if (!navigator.serviceWorker?.controller) return null;
   // The service worker finds the key here. In the address it would end up in the browser's history.
   void setMeta(`file:${f.id}`, { key: f.key, size: f.size, mime: f.mime, name: f.name });
@@ -62,21 +62,43 @@ function streamUrl(f: FileInfo): string | null {
 /** Bigger ones are not downloaded a second time just to find out that the browser can't play them. */
 const RETRY_LIMIT = 200 * 1024 * 1024;
 
-/** For <video> and <audio>. `here`: the file isn't on the server yet. */
-export const play = (f: FileInfo, here = false) => (el: HTMLMediaElement) => {
+/** For <video> and <audio>. `here`: the file isn't on the server yet, or it would be downloaded again for every round. */
+export const play = (f: FileInfo, here = false, load = () => loadFile(f)) => (el: HTMLMediaElement) => {
   let url = "";
+  let held = "";
   let gone = false;
-  const whole = () => loadFile(f).then((b) => void (gone || (el.src = url = URL.createObjectURL(b))), () => {});
-  const stream = here ? null : streamUrl(f);
-  if (stream) {
-    el.addEventListener("error", () => gone || f.size > RETRY_LIMIT || void whole(), { once: true });
+  const whole = async () => {
+    const file = await load();
+    if (gone) return;
+    if (!gtk) return void (el.src = url = URL.createObjectURL(file));
+    // From memory, WebKitGTK only plays very short ones.
+    const id = uuid();
+    await hold(file, id);
+    if (gone) return release(id);
+    held = id;
+    const address = await mediaUrl({ ...source(f), url: `held:${id}`, size: file.size });
+    if (!gone) el.src = address;
+  };
+  const start = async () => {
+    const stream = here ? null : gtk ? !store.local && !(await getUpload(f.id)) && (await mediaUrl(source(f))) : streamUrl(f);
+    if (gone) return;
+    if (!stream) return whole();
+    el.addEventListener("error", () => gone || f.size > RETRY_LIMIT || void whole().catch(() => {}), { once: true });
     el.src = stream;
-  } else void whole();
+  };
+  void start().catch(() => {}); // offline
   return () => {
     gone = true;
     el.removeAttribute("src");
     URL.revokeObjectURL(url);
+    if (held) release(held);
   };
+};
+
+/** Begins again at the end. With `loop`, WebKitGTK stops the whole app for seconds when a video that has a sound is paused. */
+export const again = (el: HTMLMediaElement) => {
+  if (gtk) el.onended = () => ((el.currentTime = 0), void el.play().catch(() => {}));
+  else el.loop = true;
 };
 
 /** Shows the progress in the message. */

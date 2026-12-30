@@ -141,7 +141,7 @@ private fun Video(f: FileInfo, playing: Boolean, first: Boolean, controls: (Bool
         ExoPlayer.Builder(context, decoders(context)).setMediaSourceFactory(source).build().apply {
             // One that has moved in the chat is on this phone. Another one would be downloaded again for every round.
             val here = copyOf(context, f).takeIf { f.movesAlone && it.length() == f.size }
-            if (here != null) repeatMode = Player.REPEAT_MODE_ONE
+            if (here != null && f.silent == true) repeatMode = Player.REPEAT_MODE_ONE
             setMediaItem(MediaItem.fromUri("${here ?: fileSource(f)}"))
             playWhenReady = first
             prepare()

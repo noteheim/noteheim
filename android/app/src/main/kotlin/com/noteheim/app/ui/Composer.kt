@@ -80,6 +80,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.IntOffset
@@ -94,9 +95,12 @@ import coil3.compose.AsyncImage
 import com.noteheim.app.Repo
 import com.noteheim.app.Staged
 import com.noteheim.app.blur
+import com.noteheim.app.estimate
 import com.noteheim.app.formatDuration
 import com.noteheim.app.formatSize
 import com.noteheim.app.isLong
+import com.noteheim.app.pick
+import com.noteheim.app.plain
 import kotlinx.coroutines.flow.first
 import java.io.File
 
@@ -132,20 +136,20 @@ fun Composer(ui: Ui, sent: () -> Unit) {
         }
         Coming(if (ui.staged.isEmpty() && ui.preparing == 0) null else ui.staged.toList() to ui.preparing) { (staged, preparing) -> Column {
             LazyRow(Modifier.fillMaxWidth().padding(top = 10.dp), horizontalArrangement = Arrangement.spacedBy(8.dp), contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp)) {
-                items(staged, { it.file.id }) { Box(Modifier.animateItem()) { Waiting(it, ui.compress, it in ui.staged && it !in ui.redone, { ui.photo = PhotoEditor(it) }) { ui.unstage(it) } } }
+                items(staged, { it.file.id }) { Box(Modifier.animateItem()) { Waiting(it, ui.compress, it in ui.staged && it !in ui.redone, { if (it.video) ui.video = it else ui.photo = PhotoEditor(it) }) { ui.unstage(it) } } }
                 if (preparing > 0) item("reading") { Tile(Modifier.animateItem()) { Text("Reading…", Modifier.align(Alignment.Center), c.quiet, fontSize = 12.sp) } }
             }
-            Coming(staged.filter { it.source != null }.ifEmpty { null }) { photos ->
-                val before = formatSize(photos.sumOf { it.source!!.size })
-                val after = formatSize(photos.sumOf { it.file.size })
+            Coming(staged.filter { it.source != null || it.video }.ifEmpty { null }) { seen ->
+                val before = formatSize(seen.sumOf { (it.source ?: it.file).size })
+                val after = formatSize(seen.sumOf { s -> s.pick()?.let { minOf(s.file.size, it.estimate(s.file.duration!!)) } ?: s.file.size })
                 Row(
                     Modifier.toggleable(ui.compress, ui.staged.isNotEmpty(), Role.Checkbox) { ui.compress = it }.heightIn(min = 44.dp).padding(horizontal = 14.dp),
                     Arrangement.spacedBy(10.dp),
                     Alignment.CenterVertically,
                 ) {
                     Tick(ui.compress)
-                    Text("Compress images", color = c.ink, fontSize = 15.sp)
-                    Text(if (!ui.compress) "Sent as files, $before" else if (before == after) "" else "$after instead of $before", color = c.quiet, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text("Compress " + listOfNotNull("images".takeIf { seen.any { !it.video } }, "videos".takeIf { seen.any { it.video } }).joinToString(" and "), color = c.ink, fontSize = 15.sp)
+                    Text(if (!ui.compress) "Sent as files, $before" else if (before == after) "" else (if (seen.any { it.video }) "about " else "") + "$after instead of $before", color = c.quiet, fontSize = 14.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         } }
@@ -258,13 +262,23 @@ private fun Tile(modifier: Modifier = Modifier, content: @Composable androidx.co
 @Composable
 private fun Waiting(s: Staged, compress: Boolean, ready: Boolean, change: () -> Unit, remove: () -> Unit) = Tile {
     val c = LocalPalette.current
-    val f = if (compress) s.file else s.source ?: s.file
+    val f = if (compress) s.file else s.source ?: s.file.plain()
     if (f.isVisual) {
         blur(f.thumbhash)?.let { Image(it, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop) }
         // Remembered, because the files are gone when it was sent and is on its way out.
         AsyncImage(remember(f.id) { Repo.thumbnail(f.id).takeIf { it.exists() } ?: Repo.original(f.id) }, f.name, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         if (s.photo) Box(Modifier.fillMaxSize().clickable(ready, onClickLabel = "Crop, rotate, draw or write on it", role = Role.Button, onClick = change)) {
             Icon(Icons.edit.value, "Edit ${f.name}", Modifier.align(Alignment.BottomStart).padding(5.dp).size(22.dp).background(Scrim, CircleShape).padding(4.dp), Color.White)
+        }
+        if (s.shapes.isNotEmpty()) Box(Modifier.fillMaxSize().clickable(ready, onClickLabel = "Choose the quality", role = Role.Button, onClick = change)) {
+            Row(
+                Modifier.align(Alignment.BottomStart).padding(5.dp).clip(CircleShape).background(Scrim).padding(start = 5.dp, end = 7.dp),
+                Arrangement.spacedBy(3.dp),
+                Alignment.CenterVertically,
+            ) {
+                Icon(Icons.settings.value, "Quality of ${f.name}", Modifier.size(14.dp), Color.White)
+                Text(s.pick()?.let { "${it.short}p" } ?: "Original", color = Color.White, fontSize = 12.sp, fontWeight = FontWeight.SemiBold)
+            }
         }
     } else {
         Column(Modifier.align(Alignment.BottomStart).padding(8.dp)) {

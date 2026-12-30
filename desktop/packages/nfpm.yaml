@@ -21,11 +21,11 @@ scripts:
   postremove: packages/remove.sh
 overrides:
   deb:
-    recommends: [gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-libav, geoclue-2.0]
+    recommends: [gstreamer1.0-plugins-good, gstreamer1.0-plugins-bad, gstreamer1.0-plugins-ugly, gstreamer1.0-libav, geoclue-2.0]
   rpm:
     # By library, because Fedora and openSUSE have different names for the packages.
     depends: ["libadwaita-1.so.0()(64bit)", "libwebkitgtk-6.0.so.4()(64bit)"]
-    recommends: [gstreamer1-plugins-good, gstreamer1-plugins-bad-free, gstreamer1-plugin-libav, geoclue2]
+    recommends: [gstreamer1-plugins-good, gstreamer1-plugins-bad-free, gstreamer1-plugin-libav, gstreamer1-plugin-openh264, geoclue2]
 deb:
   # Checked before anything is replaced, so an update on an older system leaves the installed version working.
   predepends: ["libadwaita-1-0 (>= 1.5)", libwebkitgtk-6.0-4]

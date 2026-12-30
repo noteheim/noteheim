@@ -2,6 +2,7 @@
 //! are here, everything else is the same page as on the other systems.
 
 mod kde;
+mod media;
 mod transfer;
 mod window;
 
@@ -36,6 +37,8 @@ pub struct App {
     transfer: transfer::Transfer,
     /// Only the page gets it, so that nothing else in the web view can give commands.
     key: String,
+    /// Where the page gets videos and sounds, see media.rs. Empty when there is no way to do it.
+    media: String,
     started: Instant,
 }
 
@@ -83,6 +86,7 @@ fn opened_dir() -> PathBuf {
 fn open(gtk: &adw::Application, started: Instant) {
     window::load_style();
     let _ = std::fs::remove_dir_all(opened_dir());
+    let _ = std::fs::remove_dir_all(media::held_dir());
     let key = uuid::Uuid::new_v4().simple().to_string();
     let web = web_view(&key);
     let app: &'static App = Box::leak(Box::new(App {
@@ -90,6 +94,7 @@ fn open(gtk: &adw::Application, started: Instant) {
         web,
         covered: Default::default(),
         transfer: Default::default(),
+        media: media::listen(&uuid::Uuid::new_v4().simple().to_string()).unwrap_or_default(),
         key,
         started,
     }));
@@ -297,6 +302,25 @@ async fn answer(request: &webkit::URISchemeRequest, command: &str) -> Result<Rep
             let (width, height, quality) = (number("width"), number("height"), number("quality"));
             let webp = blocking(move || to_webp(&body, width, height, quality)).await?;
             return Ok(Reply::Bytes(glib::Bytes::from_owned(webp)));
+        }
+        "media" => return Ok(Reply::Json(json!(app.media))),
+        "hold" => {
+            let (id, offset) = (header("id"), header("offset").parse().map_err(text)?);
+            blocking(move || media::hold(&id, offset, &body)).await?;
+        }
+        "release" => media::release(&string("id"))?,
+        "look" => {
+            let id = string("id");
+            return Ok(Reply::Json(blocking(move || media::look(&id)).await?));
+        }
+        "convert" => {
+            let wish: media::Wish = serde_json::from_value(args).map_err(text)?;
+            let id = wish.id.clone();
+            let progress = move |part: f64| {
+                let id = id.clone();
+                glib::MainContext::default().invoke(move || send("converting", json!({ "id": id, "part": part })));
+            };
+            return Ok(Reply::Json(json!(blocking(move || media::convert(wish, progress)).await?)));
         }
         "read_file" => return Ok(Reply::Bytes(app.transfer.take(&string("path")).await?)),
         "copy" => app.web.clipboard().set_text(&string("text")),

@@ -45,6 +45,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.State
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableFloatStateOf
@@ -112,6 +113,7 @@ import com.noteheim.app.fileSource
 import com.noteheim.app.folded
 import com.noteheim.app.formatDuration
 import com.noteheim.app.formatSize
+import com.noteheim.app.free
 import com.noteheim.app.movesAlone
 import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
@@ -377,7 +379,7 @@ private fun pictureWidth(f: FileInfo, limit: Dp) = minOf(limit, 420.dp, 460.dp *
 
 @Composable
 private fun Album(files: List<FileInfo>, progress: Map<String, Float>, removed: Set<String>, press: @Composable (FileInfo) -> Modifier) {
-    if (files.size == 1) return Picture(files[0], progress[files[0].id], files[0].id in removed, press(files[0]).fillMaxWidth().aspectRatio(ratio(files[0])))
+    if (files.size == 1) return Picture(files[0], progress[files[0].id], files[0].id in removed, press(files[0]).fillMaxWidth().aspectRatio(ratio(files[0])), alone = true)
     val odd = files.size % 2
     Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
         if (odd == 1) Picture(files[0], progress[files[0].id], files[0].id in removed, press(files[0]).fillMaxWidth().aspectRatio(2f))
@@ -390,7 +392,7 @@ private fun Album(files: List<FileInfo>, progress: Map<String, Float>, removed: 
 }
 
 @Composable
-private fun Picture(f: FileInfo, part: Float?, removed: Boolean, modifier: Modifier) {
+private fun Picture(f: FileInfo, part: Float?, removed: Boolean, modifier: Modifier, alone: Boolean = false) {
     // Until it was sent, the picture comes from this phone. It stays the source afterwards, so nothing flickers.
     val model = remember(f.id) { if (f.has_thumb || f.isVideo) thumbSource(f) else fileSource(f) }
     // The name is on the box, because a screen reader doesn't see the preview under a moving video.
@@ -399,7 +401,11 @@ private fun Picture(f: FileInfo, part: Float?, removed: Boolean, modifier: Modif
         AsyncImage(model, null, Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
         // The preview stays under it until it starts, or if it can't.
         var moving by remember { mutableStateOf(false) }
-        if (f.movesAlone && !removed && !LocalCovered.current && ValueAnimator.areAnimatorsEnabled()) Moving(f) { moving = it }
+        val context = LocalContext.current
+        val moves = f.movesAlone && (f.silent == true || alone && remember(f.id) { free(context, f) })
+        val compressing by Repo.compressing.collectAsState()
+        // Not while it's compressed, that needs the decoder and ends with another file.
+        if (moves && !removed && compressing != f.id && !LocalCovered.current && ValueAnimator.areAnimatorsEnabled()) Moving(f) { moving = it }
         val ring = remember { mutableFloatStateOf(-1f) }
         if (part != null) ring.floatValue = part
         if (ring.floatValue >= 0) AnimatedVisibility(part != null, enter = fadeIn(), exit = fadeOut()) {
@@ -411,12 +417,15 @@ private fun Picture(f: FileInfo, part: Float?, removed: Boolean, modifier: Modif
         } else if (f.isVideo && !moving) {
             Box(Modifier.size(50.dp).clip(CircleShape).background(Scrim), Alignment.Center) { Icon(Icons.play.value, "Video", tint = Color.White) }
         }
-        f.duration?.takeIf { !moving }?.let {
-            Text(
-                formatDuration(it),
+        f.duration?.takeIf { !(moving && f.silent == true) }?.let {
+            Row(
                 Modifier.align(Alignment.TopStart).padding(8.dp).clip(CircleShape).background(Scrim).padding(horizontal = 7.dp),
-                color = Color.White, fontSize = 12.sp,
-            )
+                Arrangement.spacedBy(4.dp),
+                Alignment.CenterVertically,
+            ) {
+                Text(if (compressing == f.id) "Compressing" else formatDuration(it), color = Color.White, fontSize = 12.sp)
+                if (moving) Icon(Icons.muted.value, "Muted", Modifier.size(14.dp), Color.White)
+            }
         }
     }
 }
@@ -429,7 +438,7 @@ val LocalCovered = compositionLocalOf { false }
 private fun Moving(f: FileInfo, started: (Boolean) -> Unit) {
     val context = LocalContext.current
     var file by remember { mutableStateOf<File?>(null) }
-    LaunchedEffect(f.id) {
+    LaunchedEffect(f.id, f.size) {
         delay(250) // not for those that only pass by
         file = try {
             fetched(context, f)
@@ -440,6 +449,18 @@ private fun Moving(f: FileInfo, started: (Boolean) -> Unit) {
         }
     }
     val uri = file?.let(Uri::fromFile) ?: return
+    val player = looping(uri, started)
+    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), Alignment.Center) {
+        // A video fills its view, so to be cut like a picture, the view is larger than what is seen of it.
+        val scale = max(maxWidth / f.width!!.dp, maxHeight / f.height!!.dp)
+        AndroidView({ TextureView(it).also(player::setVideoTextureView) }, Modifier.requiredSize((f.width * scale).dp, (f.height * scale).dp))
+    }
+}
+
+/** Plays again and again without a sound, for as long as the app is open. */
+@Composable
+fun looping(uri: Uri, started: (Boolean) -> Unit): ExoPlayer {
+    val context = LocalContext.current
     val player = remember {
         ExoPlayer.Builder(context, decoders(context)).build().apply {
             setMediaItem(MediaItem.fromUri(uri))
@@ -462,11 +483,7 @@ private fun Moving(f: FileInfo, started: (Boolean) -> Unit) {
             started(false)
         }
     }
-    BoxWithConstraints(Modifier.fillMaxSize().clipToBounds(), Alignment.Center) {
-        // A video fills its view, so to be cut like a picture, the view is larger than what is seen of it.
-        val scale = max(maxWidth / f.width!!.dp, maxHeight / f.height!!.dp)
-        AndroidView({ TextureView(it).also(player::setVideoTextureView) }, Modifier.requiredSize((f.width * scale).dp, (f.height * scale).dp))
-    }
+    return player
 }
 
 @Composable

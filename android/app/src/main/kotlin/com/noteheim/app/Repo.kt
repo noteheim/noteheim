@@ -7,6 +7,7 @@ import android.net.Network
 import android.os.PowerManager
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import android.util.Log
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingWorkPolicy
@@ -100,6 +101,9 @@ object Repo {
 
     /** Fraction done, by file id, for uploads and for files being fetched to open. */
     val progress = MutableStateFlow<Map<String, Float>>(emptyMap())
+
+    /** The id of the video that is being compressed, [progress] says how far it is. */
+    val compressing = MutableStateFlow<String?>(null)
 
     /** Files the cloud has deleted to make space. Their notes are still here. */
     val removed = MutableStateFlow<Set<String>>(emptySet())
@@ -699,6 +703,9 @@ object Repo {
     fun original(id: String) = File(context.filesDir, "outbox/$id").apply { parentFile?.mkdirs() }
     fun thumbnail(id: String) = File(context.filesDir, "outbox/$id.thumb")
 
+    /** A compressed video, until it takes the place of the original. */
+    private fun small(id: String) = File(context.filesDir, "outbox/$id.mp4")
+
     /** Files left behind when Android ended the app while they were being added. */
     fun tidy(keep: List<String>) {
         // ponytail: without a server, leftovers stay until there is one. The folder also has the only copies then.
@@ -707,7 +714,7 @@ object Repo {
         val yesterday = System.currentTimeMillis() - 24 * 3600_000
         scope.launch(disk) {
             File(context.filesDir, "outbox").listFiles()?.forEach {
-                if (it.name.removeSuffix(".thumb") !in known && it.lastModified() < yesterday) it.delete()
+                if (it.name.substringBefore('.') !in known && it.lastModified() < yesterday) it.delete()
             }
         }
     }
@@ -716,10 +723,10 @@ object Repo {
     private val running = HashSet<Lane>()
     private val sending = HashMap<String, Job>()
 
-    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false, base: String? = null) {
+    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false, base: String? = null, shrink: Map<String, Shape> = emptyMap()) {
         val now = System.currentTimeMillis()
         last = maxOf(last + 1, now * 1000)
-        val op = Op(last, kind, id, body, files, remindAt, lane, now, quiet = quiet, base = base)
+        val op = Op(last, kind, id, body, files, remindAt, lane, now, quiet = quiet, base = base, shrink = shrink)
         outbox.update { it + op }
         scope.launch(disk) { db.put(op) }
         pump(lane)
@@ -734,14 +741,15 @@ object Repo {
             db.remove(ops)
             if (!keepFiles) for (f in files) {
                 original(f.id).delete()
+                small(f.id).delete()
                 thumbnail(f.id).delete()
             }
         }
     }
 
-    /** Returns the id of the new note. */
-    fun send(body: String, files: List<FileInfo> = emptyList(), id: String = UUID.randomUUID().toString()): String {
-        if (body.isNotEmpty() || files.isNotEmpty()) enqueue(Kind.Create, id, body, files, if (files.isEmpty()) Lane.Text else Lane.Upload)
+    /** Returns the id of the new note. [shrink]: what its videos are compressed to first. */
+    fun send(body: String, files: List<FileInfo> = emptyList(), id: String = UUID.randomUUID().toString(), shrink: Map<String, Shape> = emptyMap()): String {
+        if (body.isNotEmpty() || files.isNotEmpty()) enqueue(Kind.Create, id, body, files, if (files.isEmpty()) Lane.Text else Lane.Upload, shrink = shrink)
         scope.launch { toNewest() } // otherwise it would disappear once it's sent
         return id
     }
@@ -891,7 +899,8 @@ object Repo {
             if (op.base != null) notice.value = "The ${if (parseSnippet(op.body) == null) "checklist" else "snippet"} couldn't be saved. ${e.message}"
             return
         }
-        val failed = op.copy(error = e.message, need = if (e.extra.full) e.extra.need else 0, big = e.extra.big)
+        val now = outbox.value.find { it.n == op.n } ?: op // its videos may have been compressed since
+        val failed = now.copy(error = e.message, need = if (e.extra.full) e.extra.need else 0, big = e.extra.big)
         if (e.extra.full && front.value) full.value = true
         outbox.update { all -> all.map { if (it.n == op.n) failed else it } }
         withContext(disk) { db.put(failed) }
@@ -900,7 +909,7 @@ object Repo {
     /** What has become of each. Those that aren't in the result come again. */
     private suspend fun deliver(ops: List<Op>): List<Pair<Op, Exception?>> {
         val op = ops[0]
-        if (op.kind == Kind.Create) return if (local) settle(ops) else create(ops)
+        if (op.kind == Kind.Create) return ops.map { compressed(it) }.let { if (local) settle(it) else create(it) }
         if (local) settle(op)
         else if (op.kind == Kind.Delete) {
             val m = messages.value.find { it.id == op.id } ?: withContext(disk) { db.get(op.id) }
@@ -912,6 +921,43 @@ object Repo {
             Lists.check(op.id)
         }
         return listOf(op to null)
+    }
+
+    /**
+     * The note with its videos compressed. All of it happens before the first byte is sent, because the rest of a file
+     * has to be from the same one. The outbox knows about the new file before it takes the place of the original, so
+     * this can go on wherever it was when Android ended the app.
+     */
+    private suspend fun compressed(op: Op): Op {
+        var now = op
+        for (f in op.files) {
+            val file = original(f.id)
+            val small = small(f.id)
+            now.shrink[f.id]?.let { shape ->
+                compressing.value = f.id
+                val done = try {
+                    shrink(context, file, shape, small) { report(f.id, it) }
+                    small.length() in 1 until file.length()
+                } catch (e: CancellationException) {
+                    small.delete()
+                    throw e
+                } catch (e: Exception) {
+                    Log.w("noteheim", "The video couldn't be compressed", e)
+                    false
+                } finally {
+                    compressing.value = null
+                    report(f.id, null)
+                }
+                if (!done) small.delete()
+                val new = if (done) f.copy(name = renamed(f.name, "video/mp4"), mime = "video/mp4", size = small.length(), width = shape.width, height = shape.height) else f
+                now = now.copy(files = now.files.map { if (it.id == f.id) new else it }, shrink = now.shrink - f.id)
+                withContext(disk) { db.put(now) }
+            }
+            // From here to the next pause nothing can come in between, so nobody reads one of them with the size of the other.
+            if (small.exists()) small.renameTo(file)
+            if (now != op) outbox.update { all -> all.map { if (it.n == op.n) now else it } }
+        }
+        return now
     }
 
     /** As many of the notes as fit into one request. One with files is alone. */
@@ -990,7 +1036,9 @@ object Repo {
      * sign-in is complete, it starts without a server again and [settle] puts them back.
      */
     private suspend fun moveToOutbox() {
-        outbox.first { all -> all.none { it.error == null } } // what was just written is still being stored
+        // What was just written is still being stored.
+        // ponytail: also a video that is being compressed. Stop that if somebody signs in right after adding a long one.
+        outbox.first { all -> all.none { it.error == null } }
         val now = System.currentTimeMillis()
         outbox.value = withContext(disk) {
             db.toOutbox(now)

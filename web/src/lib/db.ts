@@ -1,4 +1,5 @@
-import type { Message, Op } from "./types";
+import type { Shape } from "./media";
+import type { FileInfo, Message, Op } from "./types";
 import { ui } from "./ui.svelte";
 
 /**
@@ -136,6 +137,10 @@ export const toOutbox = async (ops: Op[]) =>
 export interface Upload {
   file: Blob;
   thumb: Blob | null;
+  /** What it still has to be compressed to before it's sent. */
+  shrink?: Shape;
+  /** What compressing has changed. The note in the outbox may not know it yet if the app was closed. */
+  made?: Partial<FileInfo>;
 }
 export const putUpload = (id: string, u: Upload) =>
   tx(["uploads"], "readwrite", (t) => void t.objectStore("uploads").put(u, id));

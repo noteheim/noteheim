@@ -23,6 +23,8 @@ import com.noteheim.app.Staged
 import com.noteheim.app.edited
 import com.noteheim.app.json
 import com.noteheim.app.prepare
+import com.noteheim.app.pick
+import com.noteheim.app.plain
 import com.noteheim.app.stagedFrom
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
@@ -36,6 +38,9 @@ class PairLink(val server: String, val code: String)
 private const val WAITS = "What you add goes in a new note, after you save or cancel this change."
 
 private fun join(a: CharSequence, b: String) = if (a.isBlank()) b else "$a\n$b"
+
+/** For [Staged.quality]. */
+const val ORIGINAL = 0
 
 /** Screen state shared between the composables. Only what is being written is stored. */
 class Ui : ViewModel() {
@@ -52,6 +57,9 @@ class Ui : ViewModel() {
 
     /** Not stored, so that nobody sends large files forever because of one. */
     var compress by mutableStateOf(true)
+
+    /** The video whose quality is being chosen. */
+    var video by mutableStateOf<Staged?>(null)
 
     /** The photo that is being changed before it's sent. */
     var photo by mutableStateOf<PhotoEditor?>(null)
@@ -167,6 +175,14 @@ class Ui : ViewModel() {
         openSnippet(text = body)
     }
 
+    fun resize(old: Staged, quality: Int) {
+        video = null
+        // Only a size is stored, so that nobody sends large files forever because of one.
+        if (quality != ORIGINAL) stored?.edit()?.putInt("video", quality)?.apply()
+        val at = staged.indexOf(old)
+        if (at >= 0) staged[at] = old.copy(quality = quality)
+    }
+
     fun save(prefs: SharedPreferences) = prefs.also {
         list?.flush()
         snippet?.flush()
@@ -181,6 +197,7 @@ class Ui : ViewModel() {
         poll = null
         snippet = null
         photo = null
+        video = null
         unfinished = null
         edit(null)
         text.setTextAndPlaceCursorAtEnd("")
@@ -232,7 +249,8 @@ class Ui : ViewModel() {
             var failed = 0
             for (u in uris) {
                 val s = prepare(context, u)
-                if (s != null) staged += s else failed++
+                if (s != null) staged += s.copy(quality = stored?.getInt("video", 720) ?: 720) else failed++
+                if (s != null && s.file.isVideo && !s.file.isVisual) say(context, "${s.file.name} can't be read here, so it is sent as a file")
             }
             preparing--
             if (failed > 0) say(context, if (failed == 1) "A file couldn't be read" else "$failed files couldn't be read")
@@ -286,12 +304,13 @@ class Ui : ViewModel() {
         if (!ready) return false
         // Ten to an album, like a contact sheet. The text belongs to the first.
         val chosen = staged.map { s ->
-            val f = if (compress) s.file else s.source ?: s.file
+            val f = if (compress) s.file else if (s.video) s.file.plain() else s.source ?: s.file
             forget(s.ids - f.id)
             if (!f.has_thumb) Repo.thumbnail(f.id).delete()
             f
         }
-        if (chosen.isEmpty()) Repo.send(body) else chosen.chunked(10).forEachIndexed { i, files -> Speech.wrote(Repo.send(if (i == 0) body else "", files), files) }
+        val shrink = staged.filter { compress }.mapNotNull { s -> s.pick()?.let { s.file.id to it } }.toMap()
+        if (chosen.isEmpty()) Repo.send(body) else chosen.chunked(10).forEachIndexed { i, files -> Speech.wrote(Repo.send(if (i == 0) body else "", files, shrink = shrink.filterKeys { id -> files.any { it.id == id } }), files) }
         staged.clear()
         compress = true
         text.setTextAndPlaceCursorAtEnd("")

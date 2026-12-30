@@ -168,7 +168,7 @@
 
 {#snippet picture()}<img src={url} alt={f!.name} onerror={() => (broken = true)} />{/snippet}
 <!-- svelte-ignore a11y_media_has_caption -->
-{#snippet video()}<video src={url} controls playsinline loop={f!.silent} muted={f!.silent} autoplay={movesAlone(f!)} onerror={() => (broken = true)}></video>{/snippet}
+{#snippet video()}<video src={url} controls playsinline loop={f!.silent} muted={f!.silent} autoplay={f!.silent && movesAlone(f!)} onerror={() => (broken = true)}></video>{/snippet}
 {#snippet frame(media: Snippet)}
   <div class="preview" style:background-image={blur(f!.thumbhash) && `url("${blur(f!.thumbhash)}")`}><div class={{ sized }} style={sized}>{#if url}{@render media()}{/if}</div></div>
 {/snippet}

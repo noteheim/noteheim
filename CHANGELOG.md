@@ -4,6 +4,9 @@
 
 ### Added
 - a version of the Android app for Google Play. It has no prices or payments in it and is updated by Google Play. Plans you already have work in it too. The APK stays as it is
+- videos are compressed on your device before they are sent. Click one that you have added to choose its quality with a slider, from 144p to 1080p or the original. It plays the way it will look, and you see how big it will be. The size you chose stays for the next one. Without "Compress videos" they are sent as files
+- videos up to 20 MB play in the chat without a sound. Click one to watch it with its sound. On Android they do that on Wi-Fi, or when they are on the phone already
+- the Linux app plays WMV, AVI and other old videos: it turns them into MP4 while sending them. Where a video can't be read, the app says that it's sent as a file
 
 ### Changed
 - the Linux app looks like a KDE app on KDE Plasma, also as a Flatpak. The window has the title bar of Plasma, buttons, menus and dialogs have the shapes of Breeze, and the colors and the font are the ones from System Settings and change together with them. Files are chosen in the dialog of KDE
@@ -13,6 +16,7 @@
 - a location in the chat on Android has its time next to the title, and "Stop" and "Open in maps" are equally wide buttons under it
 
 ### Fixed
+- videos that aren't on a server play in the Linux app, also long ones
 - the cursor in a checklist on Android is as high as the text, not as the whole row
 - the location window on Android is wider, and its texts and buttons aren't squeezed anymore. Neither are the ones under a location in the chat, also with large text
 - when two devices change the same note at the same time, or offline, both changes stay. Before, the later one replaced the other
