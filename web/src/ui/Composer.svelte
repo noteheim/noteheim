@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick } from "svelte";
+  import { onMount, tick, untrack } from "svelte";
   import type { Edits } from "../lib/edit";
   import { blur, formatDuration, formatSize, isVideo, transparent, type Prepared } from "../lib/media";
   import { isTouch, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
@@ -11,6 +11,7 @@
   import { store } from "../lib/store.svelte";
   import { wrote } from "../lib/speech.svelte";
   import { edit, send } from "../lib/outbox";
+  import type { Message } from "../lib/types";
   import { fade, grow, move, shift, ui } from "../lib/ui.svelte";
   import Icon from "./Icon.svelte";
   import Memo from "./Memo.svelte";
@@ -39,7 +40,7 @@
   let chooser: HTMLInputElement;
   let draft = "";
   /** The change that was being written when the app was closed. */
-  let unfinished: { id: string; text: string } | null = JSON.parse(localStorage.getItem("edit") ?? "null");
+  let unfinished: { id: string; text: string; base?: string } | null = JSON.parse(localStorage.getItem("edit") ?? "null");
 
   const photos = $derived(staged.filter((s) => s.p.kind));
   const total = (sizes: number[]) => formatSize(sizes.reduce((a, b) => a + b, 0));
@@ -54,7 +55,7 @@
   const ready = $derived(!preparing && (!!text.trim() || staged.length > 0));
 
   $effect(() => {
-    if (ui.editing) localStorage.setItem("edit", JSON.stringify({ id: ui.editing.id, text }));
+    if (ui.editing) localStorage.setItem("edit", JSON.stringify({ id: ui.editing.id, text, base }));
     else localStorage.setItem("draft", text);
   });
 
@@ -75,21 +76,34 @@
   });
 
   // Starting an edit sets the draft aside, and gives it back afterwards.
-  let editingId = "";
+  let edited: Message | null = null;
+  /** What the note said when the change was started. Another device may write in it meanwhile. */
+  let base = $state("");
   $effect(() => {
     const m = ui.editing;
-    if (m && m.id !== editingId) {
-      if (!editingId) draft = text;
-      editingId = m.id;
-      text = unfinished?.id === m.id ? unfinished.text : m.body;
+    if (m && m.id !== edited?.id) {
+      if (!edited) draft = text;
+      else if (untrack(keep)) ui.say("Your change of the other note was saved");
+      edited = m;
+      const before = unfinished?.id === m.id ? unfinished : null;
+      base = before?.base ?? m.body;
+      text = before?.text ?? m.body;
       unfinished = null;
       void tick().then(() => (input.focus(), input.setSelectionRange(text.length, text.length)));
-    } else if (!m && editingId) {
-      editingId = "";
+    } else if (!m && edited) {
+      edited = null;
       text = draft;
       localStorage.removeItem("edit");
     }
   });
+
+  /** Saves the change. False if there is none. */
+  function keep() {
+    const body = text.trim();
+    if (!edited || body === base || !(body || edited.files.length)) return false;
+    edit(edited.id, base, body);
+    return true;
+  }
 
   const join = (a: string, b: string) => (a ? `${a}\n${b}` : b);
   async function goOn() {
@@ -150,14 +164,13 @@
   }
 
   function submit() {
-    const body = text.trim();
     if (ui.editing) {
-      const m = ui.editing;
-      if (body !== m.body && (body || m.files.length)) edit(m.id, body);
+      keep();
       ui.editing = null;
       return;
     }
     if (!ready) return;
+    const body = text.trim();
     // Ten to an album, like a contact sheet. The text belongs to the first.
     const groups = [];
     for (let i = 0; i < staged.length; i += 10) groups.push(staged.slice(i, i + 10).map((s) => (compress || !s.p.kind ? s.p : tools.plain(s.source))));
@@ -185,7 +198,7 @@
     } else if (e.key === "Escape" && ui.editing) {
       e.stopPropagation();
       ui.editing = null;
-    } else if (e.key === "ArrowUp" && !text && !staged.length) {
+    } else if (e.key === "ArrowUp" && !text && !ui.editing && !staged.length) {
       const last = store.visible.findLast((m) => m.body && !parsePlace(m.body) && !parsePoll(m.body));
       if (!last) return;
       e.preventDefault();

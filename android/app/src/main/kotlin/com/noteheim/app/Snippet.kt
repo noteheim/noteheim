@@ -29,7 +29,7 @@ fun unmarked(text: String) = text.replace(LINKS, "$1").replace(MARKS, "")
 /** Long enough that a page of its own is nicer than a few lines in the chat. */
 fun isLong(body: CharSequence) = body.length > 280 || body.count { it == '\n' } > 2
 
-private val FIRST = Regex("""\s*(#{1,6} )?(\S[^\r\n]{0,79})(?:\r?\n\s*|\z)""")
+private val FIRST = Regex("""\s*(#{1,6} )?(\S[^\r\n]{0,79})(?:\r?\n(?:[ \t]*\r?\n)*|\z)""")
 private val ALONE = Regex("""\s*\S[^\r\n]*\r?\n[ \t]*\r?\n""")
 private val NO_TITLE = Regex("""[-*+>|]|[0-9]+[.)]|```""")
 
@@ -211,6 +211,23 @@ fun mergeSnippets(base: String, mine: String, theirs: String): String {
 /** Instead of [from] to [to] there will be [text], and then [start] to [end] is selected. */
 class Change(val from: Int, val to: Int, val text: String, val start: Int, val end: Int = start)
 
+/** What a line starts with before its text: quotes, items, tasks and headings. */
+private val START = Regex("""(?:[ \t]|> ?|[-*+] (?:\[[ xX]] )?|[0-9]{1,9}[.)] |#{1,6} )*""")
+
+/** The parts of a selection that marks can go around: the text of each line, without what the line starts with. */
+private fun texts(all: String, from: Int, to: Int) = buildList {
+    var at = from
+    while (at < to) {
+        val line = lineStart(all, at)
+        val last = lineEnd(all, at)
+        val a = maxOf(at, line + START.matchAt(all.substring(line, last), 0)!!.value.length)
+        var b = minOf(to, last)
+        while (b > a && all[b - 1].isWhitespace()) b--
+        if (a < b) add(a to b)
+        at = last + 1
+    }
+}
+
 /** Bold, italic and code, or back without them. Without a selection it's the word at the cursor. */
 fun mark(all: String, first: Int, last: Int, sign: String): Change {
     var from = first
@@ -222,9 +239,28 @@ fun mark(all: String, first: Int, last: Int, sign: String): Change {
     while (from < to && all[from].isWhitespace()) from++
     while (to > from && all[to - 1].isWhitespace()) to--
     val n = sign.length
+    val parts = texts(all, from, to)
+    parts.singleOrNull()?.let { (a, b) ->
+        from = a
+        to = b
+    }
     val text = all.substring(from, to)
+    fun has(s: String) = s.length >= 2 * n && s.startsWith(sign) && s.endsWith(sign)
+    if (parts.size > 1 && (!has(text) || sign in text.substring(n, text.length - n))) {
+        val off = parts.all { (a, b) -> has(all.substring(a, b)) }
+        var at = from
+        val made = buildString {
+            for ((a, b) in parts) {
+                val part = all.substring(a, b)
+                append(all, at, a).append(if (off) part.substring(n, part.length - n) else if (has(part)) part else sign + part + sign)
+                at = b
+            }
+            append(all, at, to)
+        }
+        return Change(from, to, made, from, from + made.length)
+    }
     if (from >= n && all.startsWith(sign, from - n) && all.startsWith(sign, to)) return Change(from - n, to + n, text, from - n, to - n)
-    if (text.length >= 2 * n && text.startsWith(sign) && text.endsWith(sign)) return Change(from, to, text.substring(n, text.length - n), from, to - 2 * n)
+    if (has(text)) return Change(from, to, text.substring(n, text.length - n), from, to - 2 * n)
     return Change(from, to, sign + text + sign, from + n, to + n)
 }
 

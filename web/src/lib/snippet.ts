@@ -30,7 +30,7 @@ export const isLong = (body: string) => body.length > 280 || body.split("\n", 4)
 export function toSnippet(body: string): Snippet {
   const known = parseSnippet(body);
   if (known) return known;
-  const [, mark, line, rest] = /^\s*(#{1,6} )?(\S.{0,79})(?:\r?\n\s*|$)([\s\S]*)$/.exec(body) ?? [];
+  const [, mark, line, rest] = /^\s*(#{1,6} )?(\S.{0,79})(?:\r?\n(?:[ \t]*\r?\n)*|$)([\s\S]*)$/.exec(body) ?? [];
   // A heading, or a line with an empty one under it.
   const title = line && (mark || (/^\S.*\r?\n[ \t]*\r?\n/.test(body.trimStart()) && !/^([-*+>|]|\d+[.)]|```)/.test(line)));
   return title ? { title: line.trim(), text: rest } : { title: "", text: body };

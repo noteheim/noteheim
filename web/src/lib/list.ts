@@ -15,7 +15,8 @@ export interface List {
   rows: Row[];
 }
 
-const ITEM = /^\s*[-*] \[([ xX])\](?:\s+(.*))?$/;
+/** A text from somewhere else can have line breaks of another kind in it, which "." doesn't match. */
+const ITEM = /^\s*[-*] \[([ xX])\](?:\s+([^]*))?$/;
 
 /** Any text, line by line. */
 export function lines(body: string): List {
@@ -150,6 +151,6 @@ export function retick(before: Row[], texts: string[]): Row[] {
 /** Lines from somewhere else, without the marks that lists have there. */
 export const pasted = (text: string): Row[] =>
   text.replace(/\n+$/, "").split(/\r?\n/).map((line) => {
-    const [, box, tick, rest] = /^\s*(?:(?:[-*+•] )?(\[([ xX])\]|☐|☑|✓|✅)\s*|[-*+•]\s+)(.*)$/.exec(line) ?? [];
+    const [, box, tick, rest] = /^\s*(?:(?:[-*+•] )?(\[([ xX])\]|☐|☑|✓|✅)\s*|[-*+•]\s+)([^]*)$/.exec(line) ?? [];
     return { text: (rest ?? line).trim(), done: (tick ?? " ") !== " " || /[☑✓✅]/.test(box ?? "") };
   });

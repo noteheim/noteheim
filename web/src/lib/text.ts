@@ -1,6 +1,7 @@
 export type Part = { kind: "text" | "code" | "block"; text: string } | { kind: "link"; text: string; url: string };
 
-const TOKEN = /```(?:[\w+-]*\n)?([\s\S]+?)```|`([^`\n]+)`|((?:https?:\/\/|(?<![\p{L}\p{N}_])www\.(?=[\p{L}\p{N}]))[^\s<>"]+)/giu;
+/** After "https://" there has to be something, and not only the end of the sentence. */
+const TOKEN = /```(?:[\w+-]*\n)?([\s\S]+?)```|`([^`\n]+)`|((?:https?:\/\/(?![.,;:!?'"*…“”„‘’‚«»‹›)\]])|(?<![\p{L}\p{N}_])www\.(?=[\p{L}\p{N}]))[^\s<>"]+)/giu;
 
 /** Splits a message into plain text, code and links. The result is rendered as elements, never as HTML. */
 export function parse(body: string): Part[] {
@@ -42,7 +43,7 @@ export function trimLink(url: string) {
 /** The address, when the message is a single link and nothing else. */
 export function onlyLink(body: string) {
   const url = body.trim();
-  if (!/^(https?:\/\/|www\.(?=[\p{L}\p{N}]))[^\s<>"]+$/iu.test(url) || trimLink(url) !== url) return null;
+  if (!/^(https?:\/\/(?![.,;:!?'"*…“”„‘’‚«»‹›)\]])|www\.(?=[\p{L}\p{N}]))[^\s<>"]+$/iu.test(url) || trimLink(url) !== url) return null;
   return href(url);
 }
 
@@ -126,4 +127,13 @@ export function split(text: string, query: string): string[] {
     at = end;
   }
   return [...pieces, text.slice(at)];
+}
+
+/** What fits in one line, starting shortly before the match. */
+export function excerpt(text: string, query: string) {
+  const match = matches(text, query)[0]?.[0] ?? 0;
+  const from = match - 24;
+  if (from <= 0) return text.slice(0, 240);
+  const space = text.indexOf(" ", from);
+  return `…${text.slice(space >= 0 && space < match ? space + 1 : from, from + 240)}`; // in a long link there is none
 }

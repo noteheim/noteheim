@@ -11,6 +11,15 @@
 ### Fixed
 - the cursor in a checklist on Android is as high as the text, not as the whole row
 - the location window on Android is wider, and its texts and buttons aren't squeezed anymore. Neither are the ones under a location in the chat, also with large text
+- when two devices change the same note at the same time, or offline, both changes stay. Before, the later one replaced the other
+- choosing "Edit" on another note saves the change you were writing, instead of throwing it away
+- undo in a checklist brings back deleted items with their ticks
+- an item with a line break from an app like Pages stays an item, and keeps its box
+- "Turn into a snippet" keeps the spaces at the start of the first line, so lists and code stay as they were
+- a poll that was never shared ends on time on the screen too
+- the list of search results shows the word you searched for, also inside a long link
+- bold and italic work on several lines and on items of a list
+- "https://…" with nothing after it isn't a link anymore
 
 ## [0.4.0] - 2026-12-29
 

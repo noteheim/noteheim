@@ -1,6 +1,6 @@
 import { merge, parseList, plain } from "./list";
 import { parsePoll } from "./poll";
-import { parseSnippet, unmarked } from "./snippet";
+import { isSnippet, mergeText, parseSnippet, unmarked } from "./snippet";
 import type { Notes } from "./crypto";
 import type { Message, Op } from "./types";
 
@@ -74,9 +74,9 @@ export const metres = (m: number) => (m < 1000 ? `${Math.ceil(m)} m` : `${(m / 1
 /** Whether somebody shares it right now. */
 export const isLive = (p: Place | null, now = Date.now()) => !!p?.live && p.live > now;
 
-/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Checklists and snippets are merged. */
+/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Everything that somebody has written is merged, with checklists by item. */
 export function written(body: string, o: Op) {
   if (o.kind !== "edit") return body;
-  if (o.base !== undefined) return merge(o.base, o.body, body);
+  if (o.base !== undefined) return o.quiet || isSnippet(body) ? merge(o.base, o.body, body) : mergeText(o.base, o.body, body);
   return o.quiet && body && !parsePlace(body)?.live ? body : o.body;
 }

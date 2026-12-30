@@ -62,10 +62,11 @@ export function send(body: string, prepared: Prepared[] = [], id = uuid()) {
   return id;
 }
 
-export function edit(id: string, body: string) {
+/** Somebody has written `body` in a note that said `base`. */
+export function edit(id: string, base: string, body: string) {
   dequeue(store.outbox.filter((o) => o.id === id && o.kind === "edit" && !o.quiet && o.error)); // what was refused would stay in the way
   // A change to a message that is still being sent has to wait for it, in the same lane.
-  enqueue({ kind: "edit", id, body, files: [], lane: store.pending(id)?.lane ?? "text" });
+  enqueue({ kind: "edit", id, base, body, files: [], lane: store.pending(id)?.lane ?? "text" });
 }
 
 /** A change of a checklist or a snippet from `base`. It isn't marked as edited, because every tick is one. */
@@ -73,7 +74,7 @@ export function editList(id: string, base: string, body: string) {
   const ops = store.outbox.filter((o) => o.id === id);
   const last = ops.at(-1);
   // Two that are waiting become one. Not when the first one is on its way, because the server may have it already.
-  const joined = last?.base !== undefined && last.body === base && (ops.length > 1 || !aborts.has(id));
+  const joined = last?.quiet && last.base !== undefined && last.body === base && (ops.length > 1 || !aborts.has(id));
   if (joined) dequeue([last]);
   enqueue({ kind: "edit", quiet: true, id, base: joined ? last.base : base, body, files: [], lane: store.pending(id)?.lane ?? "text" });
 }

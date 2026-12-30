@@ -9,7 +9,8 @@ data class Entry(val text: String, val done: Boolean? = false)
 
 data class Checklist(val title: String, val rows: List<Entry>)
 
-private val ITEM = Regex("""^\s*[-*] \[([ xX])](?:\s+(.*))?$""")
+/** A text from somewhere else can have line breaks of another kind in it, which "." doesn't match. */
+private val ITEM = Regex("""^\s*[-*] \[([ xX])](?:\s+([\s\S]*))?$""")
 
 /** Any text, line by line. */
 fun checklistOf(body: String): Checklist {
@@ -150,7 +151,7 @@ fun retick(before: List<Entry>, texts: List<String>): List<Entry> {
     }
 }
 
-private val MARK = Regex("""^\s*(?:(?:[-*+•] )?(\[([ xX])]|☐|☑|✓|✅)\s*|[-*+•]\s+)(.*)$""")
+private val MARK = Regex("""^\s*(?:(?:[-*+•] )?(\[([ xX])]|☐|☑|✓|✅)\s*|[-*+•]\s+)([\s\S]*)$""")
 
 /** Lines from somewhere else, without the marks that lists have there. */
 fun pasted(text: String) = text.trimEnd('\n').split("\r\n", "\n").map { line ->

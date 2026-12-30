@@ -93,6 +93,7 @@ test.describe("without a browser", () => {
     const cases: [string, string, string][] = [
       ["Plan\n\n1. a\n2. b", "Plan", "1. a\n2. b"],
       ["## Plan\n1. a", "Plan", "1. a"],
+      ["Plan\n \n  - a\n  - b", "Plan", "  - a\n  - b"],
       ["one\ntwo\nthree\nfour", "", "one\ntwo\nthree\nfour"],
       ["- a\n\n- b", "", "- a\n\n- b"],
       ["", "", ""],
@@ -123,6 +124,11 @@ test.describe("without a browser", () => {
     expect(bold("a |bc |d")).toBe("a **|bc|** d");
     expect(bold("wo|rd")).toBe("**|word|**");
     expect(bold("|")).toBe("**|**");
+    expect(bold("|- a|")).toBe("- **|a|**");
+    expect(bold("|- a\n\n  - [ ] b |\nc")).toBe("|- **a**\n\n  - [ ] **b**| \nc");
+    expect(bold("|- **a**\n> **b**|")).toBe("|- a\n> b|");
+    expect(bold("|**a**\nb|")).toBe("|**a**\n**b**|");
+    expect(bold("|**a\nb**|")).toBe("|a\nb|");
     const list = (s: string) => run(s, (a, f, t) => prefix(a, f, t, "list"));
     expect(list("a\nb|c\nd")).toBe("a\n- b|c\nd");
     expect(list("|a\n\nb|")).toBe("|- a\n\n- b|");

@@ -105,6 +105,9 @@ test("ticks stay with their lines", ({ browserName }) => {
   ];
   for (const [before, now, after] of cases) expect(retick(rows(before), now.split(",")), `${before} > ${now}`).toEqual(rows(after));
   expect(pasted("- [x] milk\n* bread\n• eggs\n☑ tea\n[ ] 2 apples\n-5 °C\n").map((r) => (r.done ? "*" : "") + r.text)).toEqual(["*milk", "bread", "eggs", "*tea", "2 apples", "-5 °C"]);
+  // Pages and others have a line break of their own inside of a paragraph.
+  const soft = formatList({ title: "", rows: pasted("- [x] milk\u2028from the farm") });
+  expect(parseList(soft)?.rows).toEqual([{ text: "milk\u2028from the farm", done: true }]);
 });
 
 /* ---------- In the app ---------- */

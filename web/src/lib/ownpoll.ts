@@ -15,6 +15,13 @@ export class OwnPoll extends Poll {
       question, names, multiple, adding, revote, shuffle, right, until, options: options.map((text, id) => ({ id, text })),
       over: !!until && until <= Date.now(), version: 0, removed: 0, votes: 0, results: true, since: 0, ballots: new Map(), mine: null,
     };
+    if (until) this.expire(until);
+  }
+  /** A poll that the server doesn't know ends here. */
+  private expire(until: number) {
+    if (this.state.version || this.state.over) return;
+    if (until <= Date.now()) this.state = { ...this.state, over: true };
+    else setTimeout(() => this.expire(until), Math.min(until - Date.now(), 2 ** 31 - 1));
   }
   private request(method: string, path = "", body?: object) {
     return api<{ poll: View | null }>(method, `/api/messages/${this.id}/poll${path}`, body);
