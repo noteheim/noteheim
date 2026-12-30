@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- the cursor in a checklist on Android is as high as the text, not as the whole row
+
 ## [0.4.0] - 2026-12-29
 
 ### Added

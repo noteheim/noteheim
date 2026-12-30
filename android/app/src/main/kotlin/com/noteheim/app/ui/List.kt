@@ -65,7 +65,10 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.TileMode
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalContext
@@ -324,6 +327,14 @@ private fun Items(editor: ListEditor, modifier: Modifier) {
     val view = remember { BringIntoViewRequester() }
     val scope = rememberCoroutineScope()
     val style = LocalTextStyle.current.merge(color = c.ink, fontSize = 17.sp, lineHeight = 36.sp)
+    val line by remember { derivedStateOf { layout()?.getLineBottom(0) ?: 1f } }
+    // The cursor is as high as a line, much more than its text. This paints only the middle of every line.
+    val cursor = remember(line, c) {
+        Brush.verticalGradient(
+            .19f to Color.Transparent, .19f to c.link, .81f to c.link, .81f to Color.Transparent,
+            endY = line, tileMode = TileMode.Repeated,
+        )
+    }
     Box(
         Modifier.fillMaxWidth().bringIntoViewRequester(view).drawBehind {
             val l = layout() ?: return@drawBehind
@@ -346,7 +357,7 @@ private fun Items(editor: ListEditor, modifier: Modifier) {
             modifier.fillMaxWidth().padding(start = LEFT, end = RIGHT).semantics { contentDescription = "Items, one on each line" },
             inputTransformation = editor.input,
             textStyle = style,
-            cursorBrush = SolidColor(c.link),
+            cursorBrush = cursor,
             lineLimits = TextFieldLineLimits.MultiLine(),
             keyboardOptions = KeyboardOptions(KeyboardCapitalization.Sentences),
             onTextLayout = { layout = it },
