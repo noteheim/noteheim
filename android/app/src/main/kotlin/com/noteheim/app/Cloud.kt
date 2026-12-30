@@ -12,6 +12,12 @@ const val CLOUD = BuildConfig.CLOUD
 /** The website, where the scripts of others run: the check for robots and the payments. */
 const val SITE = BuildConfig.SITE
 
+/**
+ * The app from Google Play. It shows no prices and nothing in it leads to a payment, also not over a page of the website.
+ * The build checks that the code for payments isn't in it, so conditions have to use this directly.
+ */
+const val PLAY = BuildConfig.PLAY
+
 @Serializable
 data class Account(
     val plan: String,

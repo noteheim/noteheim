@@ -10,5 +10,6 @@ The server is in Rust, the web app in Svelte, the desktop apps use Tauri (GTK 4 
 (cd desktop && npm ci && npx tauri dev)      # Windows and macOS
 (cd web && npm run build && cd ../desktop && cargo run)   # Linux, needs libadwaita-1-dev and libwebkitgtk-6.0-dev
 (cd android && ./gradlew :app:assembleRelease)
+(cd android && ./gradlew :app:bundleRelease -Pplay)   # Google Play, without payments and its own updates
 scripts/memory.sh noteheim                  # fails over 10 MB
 ```

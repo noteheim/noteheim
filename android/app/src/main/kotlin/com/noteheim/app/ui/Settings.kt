@@ -85,6 +85,7 @@ import com.noteheim.app.Plans
 import com.noteheim.app.LinkKind
 import com.noteheim.app.Link
 import com.noteheim.app.Repo
+import com.noteheim.app.PLAY
 import com.noteheim.app.SITE
 import com.noteheim.app.Target
 import com.noteheim.app.Speech
@@ -441,13 +442,13 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         } else Column(arriving()) {
                             val plan = plans?.find(a.plan)
                             val more = plans?.after(a.plan)
-                            Section(if (plan == null) a.plan else if (a.plan == "free") plan.name else "${plan.name}, ${plan.year?.price?.takeIf { a.yearly } ?: plan.price}") {
+                            Section(if (plan == null) a.plan else if (PLAY || a.plan == "free") plan.name else "${plan.name}, ${plan.year?.price?.takeIf { a.yearly } ?: plan.price}") {
                                 LinearProgressIndicator({ (a.used.toFloat() / a.space).coerceIn(0f, 1f) }, Modifier.fillMaxWidth().height(8.dp), if (a.used > a.space * .9) c.danger else Marigold, c.field, drawStopIndicator = {})
-                                if (a.used > a.space * .9 && more != null) Quiet("You've used ${formatSpace(a.used)} of ${formatSpace(a.space)}. ${more.name} gives you ${more.space} for ${more.price}.")
+                                if (!PLAY && a.used > a.space * .9 && more != null) Quiet("You've used ${formatSpace(a.used)} of ${formatSpace(a.space)}. ${more.name} gives you ${more.space} for ${more.price}.")
                                 else Quiet("${formatSize(a.used)} of ${formatSpace(a.space)} used")
                                 if (a.grace != null) Text("${if (a.plan == "free") "Your plan has ended." else "Your files don't fit into your new plan."} You can read and download everything until ${longDate(a.grace)}. Then the oldest files are deleted until the rest fits, and your notes stay.", color = c.danger, fontSize = 15.sp)
                                 else if (a.until != null) Quiet("${if (a.renews) "Renews" else "Ends"} on ${longDate(a.until)}")
-                                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                                if (PLAY) Quiet(ELSEWHERE) else Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                                     if (a.plan != "power") Primary("Get more space") { ui.plans = "" } else Secondary("See plans") { ui.plans = "" }
                                     if (a.paid) Secondary("Manage payments", busy) { run { manage()?.let(uri::openUri) } }
                                 }
@@ -490,7 +491,8 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                             SelectionContainer { Quiet("Version ${BuildConfig.VERSION_NAME}") }
                             Quiet("© PoppyCake s. r. o.")
                         }
-                        Item("Website", SITE.substringAfter("://")) { uri.openUri(SITE) }
+                        if (PLAY) Item("Privacy policy", "What we do with your data") { uri.openUri("$LEGAL/privacy") }
+                        else Item("Website", SITE.substringAfter("://")) { uri.openUri(SITE) }
                         Item("License", "GPL-3.0, free software without any warranty") { uri.openUri("$SOURCE/blob/main/LICENSE") }
                         Item("Source code", SOURCE.substringAfter("://")) { uri.openUri(SOURCE) }
                         Item("Report a problem", "Opens the issues on GitHub") { uri.openUri("$SOURCE/issues") }

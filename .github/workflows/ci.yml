@@ -187,6 +187,18 @@ jobs:
       - run: mv android/app/build/outputs/apk/release/app-release.apk "Noteheim_$(node -p 'require("./web/package.json").version').apk"
       - uses: actions/upload-artifact@v7
         with: { name: android, path: "*.apk", if-no-files-found: error }
+      - run: ./gradlew :app:bundleRelease -Pplay
+        working-directory: android
+      - name: Nothing in the bundle for Google Play leads to a payment
+        run: |
+          mv android/app/build/outputs/bundle/release/app-release.aab "Noteheim_$(node -p 'require("./web/package.json").version').aab"
+          for s in /api/checkout /api/portal; do
+            unzip -p ./*.apk 'classes*.dex' | grep -ac "$s" || { echo "$s isn't even in the APK, look for something else"; exit 1; }
+            if unzip -p ./*.aab 'base/dex/*.dex' | grep -ac "$s"; then echo "$s is in the bundle"; exit 1; fi
+          done
+          if unzip -p ./*.aab base/manifest/AndroidManifest.xml | grep -ac REQUEST_INSTALL_PACKAGES; then echo "It may install apps"; exit 1; fi
+      - uses: actions/upload-artifact@v7
+        with: { name: google-play, path: "*.aab", if-no-files-found: error }
 
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -206,6 +218,7 @@ jobs:
           grep -qx "version = \"${TAG#v}\"" server/Cargo.toml
       - uses: actions/download-artifact@v8
         with: { path: files }
+      - run: rm -r files/google-play # goes only to Google Play
       - name: Docker image for both architectures
         run: |
           image=ghcr.io/${{ github.repository }}
@@ -232,6 +245,27 @@ jobs:
         run: |
           awk -v v="${TAG#v}" '/^## /{on = index($0, "[" v "]")} on && !/^## /' CHANGELOG.md > notes.md
           find files -type f -print0 | xargs -0 gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md
+
+  # Everybody on Google Play gets the release after Google has reviewed it. The secret is the key of a service account that
+  # may release Noteheim in the Play Console. Google refuses this until the app has been published there once by hand.
+  google-play:
+    needs: release
+    runs-on: ubuntu-24.04
+    steps:
+      - id: key
+        env: { KEY: "${{ secrets.PLAY_SERVICE_ACCOUNT }}" }
+        run: if [ -n "$KEY" ]; then echo "here=yes" >> "$GITHUB_OUTPUT"; else echo "::notice::No PLAY_SERVICE_ACCOUNT, so nothing goes to Google Play"; fi
+      - if: steps.key.outputs.here
+        uses: actions/download-artifact@v8
+        with: { name: google-play }
+      - if: steps.key.outputs.here
+        uses: r0adkll/upload-google-play@e738b9dd8f2476ea806d921b64aacd24f34515a5 # v1.1.5
+        with:
+          serviceAccountJsonPlainText: ${{ secrets.PLAY_SERVICE_ACCOUNT }}
+          packageName: com.noteheim.app
+          releaseFiles: "*.aab"
+          tracks: production
+          status: completed
 
   packages:
     needs: release

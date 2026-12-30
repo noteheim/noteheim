@@ -35,6 +35,7 @@ import com.noteheim.app.FileInfo
 import com.noteheim.app.LinkKind
 import com.noteheim.app.Links
 import com.noteheim.app.Message
+import com.noteheim.app.PLAY
 import com.noteheim.app.Repo
 import com.noteheim.app.Shareable
 import com.noteheim.app.Target
@@ -151,7 +152,7 @@ fun ShareDialog(x: Shareable, plans: () -> Unit, close: () -> Unit) {
                             Section(LinkKind.read, "Read-only link", if (snippet != null) "Anyone with it can read the snippet without signing in. When you change it, they see the new text." else "Anyone with it sees the checklist, and every change right away.")
                             if (long) Text("This snippet is too long for a link. ${if (now.read == null) "About 380,000 characters fit into one." else "Whoever has it sees the last version that wasn't."}", color = c.danger, fontSize = 15.sp)
                             val ended = me?.plan == "free" && now.write != null
-                            if (snippet == null) Section(LinkKind.write, "Link that can change it", if (ended) "Without Plus it only shows the checklist." else "Anyone with it can also tick, add, edit and delete items. The rest of your notes stays out of reach.")
+                            if (snippet == null) Section(LinkKind.write, "Link that can change it", if (ended && PLAY) "On your plan it only shows the checklist." else if (ended) "Without Plus it only shows the checklist." else "Anyone with it can also tick, add, edit and delete items. The rest of your notes stays out of reach.")
                         }
                         else -> Section(LinkKind.read, "", if (live) "Anyone with the link can follow this location without signing in, until it ends or you revoke it." else "Anyone with the link can open this ${if (target == Target.file) "file" else "location"} without signing in, until you revoke it.")
                     }

@@ -13,6 +13,9 @@ plugins {
 val version = Regex(""""version": "(\d+)\.(\d+)\.(\d+)"""").find(providers.fileContents(rootProject.layout.projectDirectory.file("../web/package.json")).asText.get())!!
 val (major, minor, patch) = version.destructured
 
+// -Pplay: the app for Google Play, where nothing may lead to a payment outside of it and only the store may update apps.
+val play = providers.gradleProperty("play").isPresent
+
 android {
     namespace = "com.noteheim.app"
     compileSdk { version = release(37) { minorApiLevel = 1 } }
@@ -26,6 +29,7 @@ android {
         // The hosted service and its website. Other addresses are only for development: -Pcloud=http://localhost:18787
         buildConfigField("String", "CLOUD", "\"${providers.gradleProperty("cloud").getOrElse("https://app.noteheim.com")}\"")
         buildConfigField("String", "SITE", "\"${providers.gradleProperty("site").getOrElse("https://noteheim.com")}\"")
+        buildConfigField("boolean", "PLAY", "$play")
     }
     signingConfigs {
         // The release key comes from the environment (GitHub secrets). Without it, the build is signed for testing only.
@@ -46,6 +50,7 @@ android {
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
+    if (play) for (type in listOf("debug", "release")) sourceSets.getByName(type).manifest.srcFile("src/play/AndroidManifest.xml")
     buildFeatures {
         compose = true
         buildConfig = true
@@ -121,7 +126,7 @@ abstract class InstallProfile : DefaultTask() {
     }
 }
 
-androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+if (!play) androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
     val task = tasks.register<InstallProfile>("installProfile") { compiled.from(tasks.named { it == "compileReleaseArtProfile" }) }
     variant.sources.assets!!.addGeneratedSourceDirectory(task, InstallProfile::assets)
 }

@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- a version of the Android app for Google Play. It has no prices or payments in it and is updated by Google Play. Plans you already have work in it too. The APK stays as it is
+
 ### Changed
 - the Linux app looks like a KDE app on KDE Plasma, also as a Flatpak. The window has the title bar of Plasma, buttons, menus and dialogs have the shapes of Breeze, and the colors and the font are the ones from System Settings and change together with them. Files are chosen in the dialog of KDE
 - on GNOME, the Linux app is closer to GNOME's own apps. Settings, switches, buttons, messages and the first page have the sizes, spacing and colors of GNOME 51, the logo is gone from the header bar, the bar has a shadow while notes are scrolled under it, and it gets as dark as the notes when a question opens on top of Settings
