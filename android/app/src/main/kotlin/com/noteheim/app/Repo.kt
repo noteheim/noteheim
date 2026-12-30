@@ -746,17 +746,18 @@ object Repo {
         return id
     }
 
-    fun edit(id: String, body: String) {
+    /** Somebody has written [body] in a note that said [base]. */
+    fun edit(id: String, base: String, body: String) {
         dequeue(outbox.value.filter { it.id == id && it.kind == Kind.Edit && !it.quiet && it.error != null }) // what was refused would stay in the way
         // A change to a message that is still being sent has to wait for it, in the same lane.
-        enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text)
+        enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, base = base)
     }
 
     /** A change of a checklist or a snippet from [base]. It isn't marked as edited, because every tick is one. */
     fun editList(id: String, base: String, body: String) {
         val ops = outbox.value.filter { it.id == id }
         // Two that are waiting become one. Not when the first one is on its way, because the server may have it already.
-        val joined = ops.lastOrNull()?.takeIf { it.base != null && it.body == base && (ops.size > 1 || id !in sending) }
+        val joined = ops.lastOrNull()?.takeIf { it.quiet && it.base != null && it.body == base && (ops.size > 1 || id !in sending) }
         if (joined != null) dequeue(listOf(joined))
         enqueue(Kind.Edit, id, body, emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, quiet = true, base = joined?.base ?: base)
     }

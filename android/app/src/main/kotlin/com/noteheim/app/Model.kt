@@ -101,7 +101,7 @@ data class Op(
     val moved: Boolean = false,
     /** An edit by the app and not by a person: the end of a live location. It never replaces what somebody wrote, and isn't marked as an edit. */
     val quiet: Boolean = false,
-    /** Of a checklist or a snippet: what it said before this change, so that it can be merged with other changes. */
+    /** What the note said before this change, so that it can be merged with other changes. */
     val base: String? = null,
     /** Set when the server refused it for good. The user decides what happens next. */
     val error: String? = null,

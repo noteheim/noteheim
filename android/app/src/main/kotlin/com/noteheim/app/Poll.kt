@@ -178,7 +178,11 @@ class Poll(private val id: String, private val note: NewPoll) {
     private fun text(about: String, data: String?, max: Int) = oneLine((notes.openPart(about, data) as? JsonPrimitive)?.contentOrNull.orEmpty(), max)
     fun nameOf(b: Ballot) = text("name", b.name, NAME).ifEmpty { "Somebody" }
 
-    private var ending: Job? = null
+    /** One that the server doesn't know ends here. */
+    private var ending: Job? = if (note.until == null || state.over) null else Polls.scope.launch {
+        delay(note.until - System.currentTimeMillis())
+        if (state.version == 0L) state = state.copy(over = true)
+    }
 
     private fun take(v: PollView?, live: Boolean = false) {
         known = true

@@ -31,7 +31,7 @@ import kotlinx.serialization.Serializable
 class PairLink(val server: String, val code: String)
 
 /** A change of a note that was being written when the app was closed. */
-@Serializable private class Unfinished(val id: String, val text: String)
+@Serializable private class Unfinished(val id: String, val text: String, val base: String? = null)
 
 private const val WAITS = "What you add goes in a new note, after you save or cancel this change."
 
@@ -95,6 +95,9 @@ class Ui : ViewModel() {
     var reveal by mutableStateOf("")
 
     private var aside = ""
+
+    /** What the note said when the change was started. Another device may write in it meanwhile. */
+    private var base = ""
     private var unfinished: Unfinished? = null
     private var stored: SharedPreferences? = null
     private var restored = false
@@ -116,11 +119,12 @@ class Ui : ViewModel() {
 
     private suspend fun goOn() {
         val m = Repo.find(unfinished!!.id)
-        val body = unfinished?.text ?: return // signed out meanwhile
+        val (body, before) = unfinished?.run { text to base } ?: return // signed out meanwhile
         unfinished = null
         if (m == null) text.setTextAndPlaceCursorAtEnd(join(text.text, body)) // it was deleted
         else if (editing == null && m.body != body.trim()) {
             edit(m)
+            base = before ?: m.body
             text.setTextAndPlaceCursorAtEnd(body)
         }
     }
@@ -168,7 +172,7 @@ class Ui : ViewModel() {
         snippet?.flush()
     }.edit()
         .putString("draft", if (editing != null) aside else text.text.toString())
-        .putString("edit", (editing?.let { Unfinished(it.id, text.text.toString()) } ?: unfinished)?.let { json.encodeToString(it) })
+        .putString("edit", (editing?.let { Unfinished(it.id, text.text.toString(), base) } ?: unfinished)?.let { json.encodeToString(it) })
         .putString("staged", json.encodeToString(staged.toList()))
         .apply()
 
@@ -191,14 +195,25 @@ class Ui : ViewModel() {
     /** Starting an edit sets the draft aside, and gives it back afterwards. */
     fun edit(m: Message?) {
         if (m != null) {
+            if (m.id == editing?.id) return
             if (editing == null) aside = text.text.toString()
+            else if (keep()) Repo.notice.value = "Your change of the other note was saved"
             editing = m
+            base = m.body
             text.setTextAndPlaceCursorAtEnd(m.body)
         } else if (editing != null) {
             editing = null
             stored?.edit()?.remove("edit")?.apply() // it would come back if the app crashed now
             text.setTextAndPlaceCursorAtEnd(aside)
         }
+    }
+
+    /** Saves the change. False if there is none. */
+    private fun keep(): Boolean {
+        val body = text.text.trim().toString()
+        if (body == base || !ready) return false
+        Repo.edit(editing!!.id, base, body)
+        return true
     }
 
     /** To the draft, also while a note is being changed. */
@@ -262,12 +277,12 @@ class Ui : ViewModel() {
 
     /** True if a new message was sent. */
     fun submit(): Boolean {
-        val body = text.text.trim().toString()
-        editing?.let { m ->
-            if (body != m.body && ready) Repo.edit(m.id, body)
+        if (editing != null) {
+            keep()
             edit(null)
             return false
         }
+        val body = text.text.trim().toString()
         if (!ready) return false
         // Ten to an album, like a contact sheet. The text belongs to the first.
         val chosen = staged.map { s ->

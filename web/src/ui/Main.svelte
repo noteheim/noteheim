@@ -8,7 +8,7 @@
   import { parsePoll } from "../lib/poll";
   import { store } from "../lib/store.svelte";
   import { remove } from "../lib/outbox";
-  import { clock, fold, matcher, matches } from "../lib/text";
+  import { clock, excerpt, fold, matcher } from "../lib/text";
   import type { Message } from "../lib/types";
   import { fade, grow, move, ui } from "../lib/ui.svelte";
   import Bubble from "./Bubble.svelte";
@@ -279,12 +279,6 @@
       ? clock.format(at)
       : d.toLocaleDateString([], { dateStyle: "short" });
   }
-  /** One line that starts shortly before the match. */
-  function line(m: Message) {
-    const s = text(m);
-    const from = (matches(s, query)[0]?.[0] ?? 0) - 24;
-    return from > 0 ? "…" + s.slice(s.indexOf(" ", from) + 1, from + 240) : s.slice(0, 240);
-  }
 
   /** Shows a match in the chat. Higher numbers are older. */
   async function go(to: number) {
@@ -512,7 +506,7 @@
           {#each found.slice(0, Math.max(rows, index + 2)) as m, i (m.id)}
             <li>
               <button aria-current={i === index} title={text(m).slice(0, 600)} onclick={() => pick(i)}>
-                <span>{#if only}<b>{parseSnippet(m.body)?.title || "Snippet"}</b>&ensp;{/if}{line(only ? { ...m, body: unmarked(parseSnippet(m.body)?.text ?? m.body) } : m)}</span><time datetime={new Date(m.created_at).toISOString()}>{shortDate(m.created_at)}</time>
+                <span>{#if only}<b>{parseSnippet(m.body)?.title || "Snippet"}</b>&ensp;{/if}{excerpt(text(only ? { ...m, body: unmarked(parseSnippet(m.body)?.text ?? m.body) } : m), query)}</span><time datetime={new Date(m.created_at).toISOString()}>{shortDate(m.created_at)}</time>
               </button>
             </li>
           {/each}

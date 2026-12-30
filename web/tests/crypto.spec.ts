@@ -84,7 +84,7 @@ test("search finds letters with a stroke, languages without spaces and emoji, an
 
 test("only an address is a link", () => {
   const links = (body: string) => parse(body).flatMap((p) => (p.kind === "link" ? p.url : []));
-  for (const text of ["awww...", "Awww...so cute", "www...", "ewww.no"]) expect(links(text)).toEqual([]);
+  for (const text of ["awww...", "Awww...so cute", "www...", "ewww.no", "it starts with https://… or http://...", "(https://)"]) expect(links(text)).toEqual([]);
   expect(links("see (www.jam.example), https://a.b/x_(y).")).toEqual(["https://www.jam.example", "https://a.b/x_(y)"]);
   for (const text of ["“https://a.b/c”", "„https://a.b/c“", "»https://a.b/c«", "«https://a.b/c».", "‘https://a.b/c’", "[https://a.b/c]", "https://a.b/c…", "Https://a.b/c", "HTTPS://a.b/c"]) expect(links(text), text).toEqual(["https://a.b/c"]);
   expect(links("Www.jam.example https://a.b/?x[]=1&y[1]")).toEqual(["https://Www.jam.example", "https://a.b/?x[]=1&y[1]"]);

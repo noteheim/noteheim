@@ -64,10 +64,10 @@ fun metres(m: Double) = if (m < 1000) "${ceil(m).toInt()} m" else "${(if (m < 10
 
 fun isLive(p: Place?, now: Long = System.currentTimeMillis()) = p?.live != null && p.live > now
 
-/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Checklists and snippets are merged. */
+/** What the note says after a change. A quiet one only fills an empty note or moves a live location. Everything that somebody has written is merged, with checklists by item. */
 fun written(body: String, o: Op) = when {
     o.kind != Kind.Edit -> body
-    o.base != null -> mergeNotes(o.base, o.body, body)
+    o.base != null -> if (o.quiet || parseSnippet(body) != null) mergeNotes(o.base, o.body, body) else mergeText(o.base, o.body, body)
     o.quiet && body.isNotEmpty() && parsePlace(body)?.live == null -> body
     else -> o.body
 }

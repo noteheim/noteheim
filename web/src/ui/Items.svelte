@@ -84,8 +84,14 @@
     field.setSelectionRange(at(from), at(to));
   }
 
-  function typed() {
+  /** The texts of ticked items that aren't there anymore. Undo brings back only the text. */
+  const gone = new Set<string>();
+  function typed(e?: Event) {
+    const before = new Map(rows.map((r) => [r.text, r.done]));
     rows = retick(rows, field.value.split("\n"));
+    if ((e as InputEvent)?.inputType?.startsWith("history")) rows = rows.map((r) => (gone.has(r.text) && !before.has(r.text) ? { ...r, done: true } : r));
+    const now = new Set(rows.map((r) => r.text));
+    for (const [text, done] of before) if (text && !now.has(text)) gone[done ? "add" : "delete"](text);
     changed(1000);
   }
   function add() {

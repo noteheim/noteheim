@@ -18,7 +18,8 @@ import com.noteheim.app.piece
 import com.noteheim.app.run
 import com.noteheim.app.words
 
-private const val ADDRESS = """(?:https?://|(?<![\p{L}\p{N}_])www\.(?=[\p{L}\p{N}]))[^\s<>"]+"""
+/** After "https://" there has to be something, and not only the end of the sentence. */
+private const val ADDRESS = """(?:https?://(?![.,;:!?'"*…“”„‘’‚«»‹›)\]])|(?<![\p{L}\p{N}_])www\.(?=[\p{L}\p{N}]))[^\s<>"]+"""
 
 /** The same rules as web/src/lib/text.ts. */
 private val token = Regex("""```(?:[\w+-]*\n)?([\s\S]+?)```|`([^`\n]+)`|($ADDRESS)""", RegexOption.IGNORE_CASE)
@@ -121,6 +122,15 @@ fun matches(text: String, query: String): Sequence<IntRange> {
             at.first + from until at.first + after
         }
     }
+}
+
+/** What fits in one line, starting shortly before the match. */
+fun excerpt(text: String, query: String): String {
+    val match = matches(text, query).firstOrNull()?.first ?: 0
+    val from = match - 24
+    if (from <= 0) return text.take(240)
+    val space = text.indexOf(' ', from)
+    return "…" + text.substring(if (space in from until match) space + 1 else from).take(240) // in a long link there is none
 }
 
 /** What to highlight in the note that the search is showing. */

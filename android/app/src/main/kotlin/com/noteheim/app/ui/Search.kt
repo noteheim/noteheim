@@ -303,8 +303,7 @@ fun line(m: Message, query: String, titled: Boolean = false): AnnotatedString = 
 private fun line(m: Message, query: String): String {
     val all = listOfNotNull(m.preview?.title, m.preview?.description, readable(m.body)) + m.files.map { it.name }
     val s = all.filter { it.isNotEmpty() }.joinToString(" ").replace(Regex("\\s+"), " ")
-    val from = (matches(s, query).firstOrNull()?.first ?: 0) - 24
-    return if (from > 0) "…" + s.substring(s.indexOf(' ', from) + 1).take(240) else s.take(240)
+    return excerpt(s, query)
 }
 
 @Composable

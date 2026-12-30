@@ -40,6 +40,21 @@ export interface Change {
   end: number;
 }
 
+/** What a line starts with before its text: quotes, items, tasks and headings. */
+const START = /^(?:[ \t]|> ?|[-*+] (?:\[[ xX]\] )?|\d{1,9}[.)] |#{1,6} )*/;
+
+/** The parts of a selection that marks can go around: the text of each line, without what the line starts with. */
+function texts(all: string, from: number, to: number) {
+  const parts: [number, number][] = [];
+  for (let at = from; at < to; at = lineEnd(all, at) + 1) {
+    const [line, last] = [lineStart(all, at), lineEnd(all, at)];
+    let [a, b] = [Math.max(at, line + START.exec(all.slice(line, last))![0].length), Math.min(to, last)];
+    while (b > a && /\s/.test(all[b - 1])) b--;
+    if (a < b) parts.push([a, b]);
+  }
+  return parts;
+}
+
 /** Bold, italic and code, or back without them. Without a selection it's the word at the cursor. */
 export function mark(all: string, from: number, to: number, sign: string): Change {
   if (from === to) {
@@ -49,9 +64,23 @@ export function mark(all: string, from: number, to: number, sign: string): Chang
   while (from < to && /\s/.test(all[from])) from++;
   while (to > from && /\s/.test(all[to - 1])) to--;
   const n = sign.length;
+  const parts = texts(all, from, to);
+  if (parts.length === 1) [[from, to]] = parts;
   const text = all.slice(from, to);
+  const has = (s: string) => s.length >= 2 * n && s.startsWith(sign) && s.endsWith(sign);
+  if (parts.length > 1 && (!has(text) || text.slice(n, -n).includes(sign))) {
+    const off = parts.every(([a, b]) => has(all.slice(a, b)));
+    let [made, at] = ["", from];
+    for (const [a, b] of parts) {
+      const part = all.slice(a, b);
+      made += all.slice(at, a) + (off ? part.slice(n, -n) : has(part) ? part : sign + part + sign);
+      at = b;
+    }
+    made += all.slice(at, to);
+    return { from, to, text: made, start: from, end: from + made.length };
+  }
   if (all.slice(from - n, from) === sign && all.slice(to, to + n) === sign && from >= n) return { from: from - n, to: to + n, text, start: from - n, end: to - n };
-  if (text.length >= 2 * n && text.startsWith(sign) && text.endsWith(sign)) return { from, to, text: text.slice(n, -n), start: from, end: to - 2 * n };
+  if (has(text)) return { from, to, text: text.slice(n, -n), start: from, end: to - 2 * n };
   return { from, to, text: sign + text + sign, start: from + n, end: to + n };
 }
 

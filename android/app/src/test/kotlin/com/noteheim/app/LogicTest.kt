@@ -3,6 +3,7 @@ package com.noteheim.app
 import com.noteheim.app.ui.isBigEmoji
 import com.noteheim.app.ui.matches
 import com.noteheim.app.ui.address
+import com.noteheim.app.ui.excerpt
 import com.noteheim.app.ui.href
 import com.noteheim.app.ui.matches
 import com.noteheim.app.ui.onlyLink
@@ -241,7 +242,10 @@ class LogicTest {
         assertEquals("https://a.b/?x[]=1&y[1]", trimLink("https://a.b/?x[]=1&y[1]"))
         for (s in listOf("”", "“", "«", "».", "’", "]", "…", "”).")) assertEquals(s, "https://a.b/c", trimLink("https://a.b/c$s"))
         assertEquals(listOf("https://a.b/c", "https://a.b/D", "https://Www.a.b"), listOf("Https://a.b/c", "HTTPS://a.b/D", "Www.a.b").map(::href))
-        for (s in listOf("Awww... that is cute", "ewwww.gross", "www...")) assertEquals(s, emptyList<IntRange>(), address.each(s).toList())
+        for (s in listOf("Awww... that is cute", "ewwww.gross", "www...", "https://… or http://...", "(https://)")) assertEquals(s, emptyList<IntRange>(), address.each(s).toList())
+        val link = "https://shop.example.com/customers/2026/december/orders/invoice-4711.pdf"
+        assertEquals("…rs/2026/december/orders/invoice-4711.pdf for the tax", excerpt("$link for the tax", "invoice"))
+        assertEquals("…many words before the invoice", excerpt("some of the many words before the invoice", "invoice"))
         for (s in listOf("👍", "❤️ 🎉", "👨‍👩‍👧", "🇸🇰")) assertTrue(s, isBigEmoji(s))
         for (s in listOf("", "ok 👍", "1", "👍👍👍👍", "…", "->")) assertFalse(s, isBigEmoji(s))
     }
@@ -437,6 +441,7 @@ class LogicTest {
         assertEquals("geo:1,2", written("geo:1,2", quiet("text")))
         assertEquals("end", written(live, quiet("end")))
         assertEquals("new", written("mine", op(1, Kind.Edit, "a", "new")))
+        assertEquals("one!\n\n  two\nthree", written("one\n\n  two\nthree", op(1, Kind.Edit, "a", "one!\n\n  two").copy(base = "one\n\n  two")))
         assertEquals("mine", written("mine", op(1, Kind.Delete, "a")))
         val shown = overlay(listOf(message("a", 1, "")), listOf(quiet("text"))).single()
         assertEquals("text" to null, shown.body to shown.edited_at)
@@ -640,6 +645,10 @@ class LogicTest {
         for ((before, now, after) in cases) assertEquals("$before > $now", rows(after), retick(rows(before), now.split(",")))
         val lines = pasted("- [x] milk\n* bread\n• eggs\n☑ tea\n[ ] 2 apples\n-5 °C\n")
         assertEquals(listOf("*milk", "bread", "eggs", "*tea", "2 apples", "-5 °C"), lines.map { (if (it.done == true) "*" else "") + it.text })
+        // Pages and others have a line break of their own inside of a paragraph.
+        val soft = pasted("- [x] milk\u2028from the farm")
+        assertEquals(listOf(Entry("milk\u2028from the farm", true)), soft)
+        assertEquals(soft, parseList(formatList(Checklist("", soft)))?.rows)
     }
 
     /** The same as VOTES in web/tests/polls.spec.ts. */
@@ -770,6 +779,7 @@ class LogicTest {
         val cases = listOf(
             "Plan\n\n1. a\n2. b" to Snippet("Plan", "1. a\n2. b"),
             "## Plan\n1. a" to Snippet("Plan", "1. a"),
+            "Plan\n \n  - a\n  - b" to Snippet("Plan", "  - a\n  - b"),
             "one\ntwo\nthree\nfour" to Snippet("", "one\ntwo\nthree\nfour"),
             "- a\n\n- b" to Snippet("", "- a\n\n- b"),
             "" to Snippet("", ""),
@@ -799,6 +809,11 @@ class LogicTest {
         assertEquals("a **|bc|** d", bold("a |bc |d"))
         assertEquals("**|word|**", bold("wo|rd"))
         assertEquals("**|**", bold("|"))
+        assertEquals("- **|a|**", bold("|- a|"))
+        assertEquals("|- **a**\n\n  - [ ] **b**| \nc", bold("|- a\n\n  - [ ] b |\nc"))
+        assertEquals("|- a\n> b|", bold("|- **a**\n> **b**|"))
+        assertEquals("|**a**\n**b**|", bold("|**a**\nb|"))
+        assertEquals("|a\nb|", bold("|**a\nb**|"))
         fun line(s: String, kind: Prefix) = run(s) { a, f, t -> prefix(a, f, t, kind) }
         assertEquals("a\n- b|c\nd", line("a\nb|c\nd", Prefix.Bullet))
         assertEquals("|- a\n\n- b|", line("|a\n\nb|", Prefix.Bullet))
