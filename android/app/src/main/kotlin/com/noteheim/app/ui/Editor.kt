@@ -285,7 +285,7 @@ fun EditorScreen(editor: PhotoEditor, done: () -> Unit, close: () -> Unit) {
 }
 
 @Composable
-private fun Word(text: String, color: Color, enabled: Boolean, click: () -> Unit) =
+fun Word(text: String, color: Color, enabled: Boolean, click: () -> Unit) =
     TextButton(click, enabled = enabled) { Text(text, color = color.copy(alpha = if (enabled) 1f else .35f), fontSize = 16.sp, fontWeight = FontWeight.SemiBold) }
 
 @Composable

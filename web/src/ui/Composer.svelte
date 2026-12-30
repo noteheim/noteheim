@@ -1,7 +1,7 @@
 <script lang="ts">
   import { onMount, tick, untrack } from "svelte";
   import type { Edits } from "../lib/edit";
-  import { blur, formatDuration, formatSize, isVideo, transparent, type Prepared } from "../lib/media";
+  import { blur, estimate, formatDuration, formatSize, isVideo, pick, transparent, type Prepared } from "../lib/media";
   import { isTouch, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
   import { parsePlace } from "../lib/geo";
   import { parseList } from "../lib/list";
@@ -20,11 +20,12 @@
   let { signIn }: { signIn: () => void } = $props();
 
   let text = $state(localStorage.getItem("draft") ?? "");
-  /** `original` is what was added, `clear` if it's transparent, and `source` is the same with the changes from the editor. */
-  interface Staged { p: Prepared; url: string; original: File; source: File; edits?: Edits; clear: boolean }
+  /** `original` is what was added, `clear` if it's transparent, and `source` is the same with the changes from the editor. `quality`: what a video is compressed to, by the pixels of the shorter side. */
+  interface Staged { p: Prepared; url: string; original: File; source: File; edits?: Edits; clear: boolean; quality: number | "original" }
   let staged = $state.raw<Staged[]>([]);
   /** Not remembered, so that nobody sends large files forever because of one. */
   let compress = $state(true);
+  let sizing = $state.raw<Staged | null>(null);
   let changing = $state.raw<Staged | null>(null);
   let preparing = $state(0);
   /** Photos whose changes are being made. Opened now, they would still be without them. */
@@ -42,10 +43,26 @@
   /** The change that was being written when the app was closed. */
   let unfinished: { id: string; text: string; base?: string } | null = JSON.parse(localStorage.getItem("edit") ?? "null");
 
-  const photos = $derived(staged.filter((s) => s.p.kind));
   const total = (sizes: number[]) => formatSize(sizes.reduce((a, b) => a + b, 0));
-  const before = $derived(total(photos.map((s) => s.source.size)));
-  const after = $derived(total(photos.map((s) => s.p.file.size)));
+  /** What becomes of a video. Those that browsers can't read are always converted. */
+  const shapeOf = ({ p, quality }: Staged) => (quality === "original" ? undefined : pick(p, quality)) ?? (p.shapes![0]?.native && p.shapes![0]);
+  const sizeOf = (s: Staged) => {
+    const to = s.p.kind === "video" && shapeOf(s);
+    return to ? Math.min(s.source.size, estimate(to, s.p.info.duration!)) : s.p.file.size;
+  };
+  const isFile = (s: Staged) => !!s.p.kind && !compress;
+  const seen = $derived(staged.filter((s) => s.p.kind));
+  const videos = $derived(seen.filter((s) => s.p.kind === "video"));
+  const what = $derived([seen.length > videos.length && "images", videos.length && "videos"].filter(Boolean).join(" and "));
+  const before = $derived(total(seen.map((s) => s.source.size)));
+  const after = $derived(total(seen.map(sizeOf)));
+
+  function resize(old: Staged, short?: number) {
+    sizing = null;
+    // Only a size is remembered, so that nobody sends large files forever because of one.
+    if (short) localStorage.setItem("video", String(short));
+    staged = staged.map((s) => (s.p === old.p ? { ...s, quality: short ?? "original" } : s));
+  }
 
   async function poll() {
     if (!store.local) return void (ui.poll = true);
@@ -138,7 +155,7 @@
   async function stage(original: File, source: File, edits?: Edits, clear?: boolean): Promise<Staged> {
     tools = await import("../lib/prepare");
     const p = await tools.prepare(source);
-    return { p, url: p.info.width && !(isVideo(p.info) && !p.thumb) ? URL.createObjectURL(p.thumb ?? p.file) : "", original, source, edits, clear: clear ?? transparent(p.info.thumbhash) };
+    return { p, url: p.info.width && !(isVideo(p.info) && !p.thumb) ? URL.createObjectURL(p.thumb ?? p.file) : "", original, source, edits, quality: Number(localStorage.getItem("video")) || 720, clear: clear ?? transparent(p.info.thumbhash) };
   }
 
   async function changed(old: Staged, result: { file: File; edits: Edits } | null) {
@@ -173,7 +190,7 @@
     const body = text.trim();
     // Ten to an album, like a contact sheet. The text belongs to the first.
     const groups = [];
-    for (let i = 0; i < staged.length; i += 10) groups.push(staged.slice(i, i + 10).map((s) => (compress || !s.p.kind ? s.p : tools.plain(s.source))));
+    for (let i = 0; i < staged.length; i += 10) groups.push(staged.slice(i, i + 10).map((s) => (isFile(s) ? tools.plain(s.source) : s.p.kind === "video" ? { ...s.p, shrink: shapeOf(s) } : s.p)));
     if (groups.length) groups.forEach((g, i) => wrote(send(i ? "" : body, g), g));
     else send(body);
     staged.forEach((s) => URL.revokeObjectURL(s.url));
@@ -311,19 +328,23 @@
         <ul>
           {#each staged as s (s.p.info.id)}
             {const { p, url } = $derived(s)}
-            {const file = $derived(!compress && !!p.kind)}
+            {const file = $derived(isFile(s))}
             <li title={file ? s.source.name : p.info.name} animate:shift out:fade>
               {#if url && !file}
                 <img src={url} alt="" style:background-image={blur(p.info.thumbhash) && `url(${blur(p.info.thumbhash)})`} />
                 {#if p.kind === "photo"}<button class="change" disabled={redone.includes(s)} aria-label="Edit {p.info.name}" title="Crop, rotate, draw or write on it" onclick={() => (changing = s)}><span><Icon name="edit" size={14} /></span></button>{/if}
+                {#if p.kind === "video" && p.shapes!.length > (p.shapes![0]?.native ? 1 : 0)}
+                  {const size = $derived(shapeOf(s)?.short)}
+                  <button class="change" aria-label="Quality of {p.info.name}" title="Choose the quality" onclick={() => (sizing = { ...s })}><span class="size-of"><Icon name="settings" size={14} />{size ? `${size}p` : "Original"}</span></button>
+                {/if}
               {:else}<span class="name">{file ? s.source.name : p.info.name}</span><span class="size">{p.info.duration && !file ? formatDuration(p.info.duration) : formatSize(file ? s.source.size : p.info.size)}</span>{/if}
               <button aria-label="Remove {p.info.name}" onclick={() => unstage(p.info.id)}><Icon name="close" size={14} /></button>
             </li>
           {/each}
           {#if preparing}<li class="wait">Reading…</li>{/if}
         </ul>
-        {#if photos.length}
-          <label class="compress" transition:grow><input class="tick" type="checkbox" bind:checked={compress} />Compress images<span>{compress ? (before === after ? "" : `${after} instead of ${before}`) : `Sent as files, ${before}`}</span></label>
+        {#if seen.length}
+          <label class="compress" transition:grow><input class="tick" type="checkbox" bind:checked={compress} />Compress {what}<span>{compress ? (before === after ? "" : `${videos.length ? "about " : ""}${after} instead of ${before}`) : `Sent as files, ${before}`}</span></label>
         {/if}
       </div>
     {/if}
@@ -338,7 +359,7 @@
         {#if picker}<div class="picker" out:fade {@attach emoji}></div>{/if}
       {/if}
       {#if recording || !(ready || preparing || text.trim() || ui.editing)}
-        <Memo bind:recording keep={(p) => (staged = [...staged, { p, url: "", original: p.file, source: p.file, clear: false }])} />
+        <Memo bind:recording keep={(p) => (staged = [...staged, { p, url: "", original: p.file, source: p.file, clear: false, quality: "original" }])} />
       {:else}
       <!-- mousedown would move the focus and close the phone's keyboard -->
       <button class="send" aria-label={ui.editing ? "Save changes" : "Save"} disabled={ui.editing ? !text.trim() && !ui.editing.files.length : !ready} onmousedown={(e) => e.preventDefault()} onclick={submit}>
@@ -348,6 +369,14 @@
     </div>
   </div>
 </footer>
+
+<!-- With a new key it can be opened again while it fades out. -->
+{#key sizing}{#if sizing}
+  {const s = $derived(sizing)}
+  {#await import("./Quality.svelte") then { default: Quality }}
+    <Quality p={s.p} url={s.url} file={s.source} shape={shapeOf(s) || undefined} done={(to) => resize(s, to?.short)} close={() => (sizing = null)} />
+  {/await}
+{/if}{/key}
 
 {#if changing}
   {const s = $derived(changing)}
@@ -382,6 +411,7 @@
   li .size, .wait { color: var(--quiet); }
   li .change { inset: 0; width: auto; height: auto; border-radius: 10px; background: none; }
   .change span { position: absolute; left: 4px; bottom: 4px; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: rgb(28 35 38 / 0.7); }
+  .change .size-of { display: flex; align-items: center; gap: 3px; width: auto; padding: 0 8px 0 6px; border-radius: 12px; font-size: 12px; font-weight: 600; }
   .change:focus-visible { outline-offset: -3px; }
   .compress { display: flex; align-items: center; gap: 9px; width: fit-content; max-width: 100%; min-height: 36px; padding: 0 14px; font-size: 14px; cursor: pointer; }
   .compress span { color: var(--quiet); }

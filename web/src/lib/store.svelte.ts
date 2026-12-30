@@ -11,6 +11,8 @@ class Store {
   outbox = $state.raw<Op[]>([]);
   /** Fraction uploaded, by file id. */
   progress = $state<Record<string, number>>({});
+  /** The file that is being compressed, and `progress` says how far it is. */
+  compressing = $state("");
   online = $state(false);
   /** Goes up with every new one. What the server doesn't repeat has to be loaded again then. */
   connection = $state(0);

@@ -2,12 +2,16 @@ import { expect, type Browser, type Page } from "@playwright/test";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { cropped, dragged, NONE, toPicture, turned, type Box, type Edits } from "../src/lib/edit";
+import { estimate, pick, shapes, type Prepared } from "../src/lib/media";
 import { test, type Server } from "./server";
 
 const sample = (name: string) => readFileSync(join(import.meta.dirname, "pictures", name));
-const save = (p: Page) => p.getByRole("button", { name: "Save", exact: true }).click();
 const saved = (p: Page) => p.getByTitle("Saved", { exact: true });
 const removes = (p: Page) => p.getByRole("button", { name: /^Remove / });
+async function save(p: Page) {
+  await p.getByRole("button", { name: "Save", exact: true }).click();
+  await expect(removes(p)).toHaveCount(0); // they leave with an animation, and attach() counts them
+}
 const compress = (p: Page) => p.getByRole("checkbox", { name: "Compress images" });
 
 async function attach(p: Page, ...names: string[]) {
@@ -154,8 +158,116 @@ test("a video without sound plays by itself", async ({ server, browser }) => {
   await expect.poll(() => playing(b, "silent.webm")).toBe(true);
   await expect(b.getByRole("button", { name: "Open silent.webm" }).locator("video")).toHaveJSProperty("loop", true);
   await expect(b.getByRole("button", { name: "Open sound.webm" }).locator("video")).toHaveCount(0);
-  await expect(calm.locator(".album button")).toHaveCount(2);
+  // One with a sound does it too when it's alone, without the sound.
+  await attach(a, "sound.webm");
+  await save(a);
+  await expect(b.locator(".album button")).toHaveCount(3);
+  await expect.poll(() => b.locator("article").last().locator("video").evaluate((v: HTMLVideoElement) => v.muted && !v.paused && v.currentTime > 0)).toBe(true);
+  await expect(calm.locator(".album button")).toHaveCount(3);
   await expect(calm.locator("article video")).toHaveCount(0);
+});
+
+test("a video has sizes that make it smaller", () => {
+  const shorts = (...a: Parameters<typeof shapes>) => shapes(...a).map((s) => s.short);
+  expect(shorts(3840, 2160, 60e6, 10)).toEqual([1080, 720, 480, 360, 240, 144]);
+  expect(shorts(1080, 1920, 20e6, 10)).toEqual([1080, 720, 480, 360, 240, 144]); // 16 Mbit/s, so its own size helps too
+  expect(shorts(1920, 1080, 5e6, 10)).toEqual([720, 480, 360, 240, 144]);
+  expect(shorts(426, 240, 12e6, 200)).toEqual([144]);
+  expect(shorts(426, 240, 12e6, 200, true)).toEqual([240, 144]);
+  expect(shorts(1920, 1080, 90e9, 3 * 3600)).toEqual([240, 144]); // the others would be bigger than a gigabyte
+  for (const [size, seconds] of [[0, 1], [1000, 0], [1000, Infinity], [1000, NaN]]) expect(shapes(640, 480, size, seconds)).toEqual([]);
+  for (const s of shapes(1081, 607, 3e6, 10)) {
+    expect([s.width % 2, s.height % 2]).toEqual([0, 0]);
+    expect(estimate(s, 10)).toBeLessThan(3e6);
+  }
+  expect(shapes(1080, 1920, 20e6, 10)[1]).toMatchObject({ width: 720, height: 1280, bitrate: 2.5e6 });
+  const wanted = (width: number, height: number, size: number, short: number) => pick({ info: { width, height }, shapes: shapes(width, height, size, 10) } as Prepared, short)?.short;
+  expect(wanted(1920, 1080, 20e6, 720)).toBe(720);
+  expect(wanted(960, 540, 20e6, 720)).toBe(540);
+  expect(wanted(960, 540, 1e6, 720)).toBeUndefined();
+  expect(wanted(960, 540, 1e6, 480)).toBe(480);
+});
+
+const quality = (p: Page) => p.getByRole("button", { name: "Quality of portrait.webm" });
+/** Moves the slider all the way. */
+async function choose(p: Page, end: "Home" | "End", size: string) {
+  await quality(p).click();
+  const slider = p.getByRole("slider", { name: "Quality" });
+  await slider.press(end);
+  await expect(slider).toHaveAttribute("aria-valuetext", size);
+  await p.getByRole("button", { name: "Done" }).click();
+  await expect(p.getByRole("dialog")).toHaveCount(0);
+  await expect(quality(p)).toHaveText(size);
+}
+const video = (p: Page) => p.locator("article").last().locator("video");
+
+test("a video is compressed to the size that was chosen", async ({ server, browser }) => {
+  test.slow(); // WebKit compresses without the graphics card
+  const [a, b] = [await server.device(browser), await server.device(browser)];
+  test.skip(!(await writesH264(a)), "this browser can't write it");
+  await attach(a, "portrait.webm");
+  await expect(quality(a)).toHaveText("240p");
+  await quality(a).click();
+  // It plays as sharp as it will be.
+  const blurred = () => a.locator("dialog .stage").evaluate((e) => parseFloat(getComputedStyle(e).filter.slice("blur(".length)) || 0);
+  await expect.poll(blurred).toBe(0);
+  await a.getByRole("slider", { name: "Quality" }).press("Home");
+  await expect.poll(blurred).toBeGreaterThan(0.5);
+  await expect.poll(() => a.locator("dialog video").evaluate((v: HTMLVideoElement) => !v.paused && v.currentTime > 0)).toBe(true);
+  await a.getByRole("button", { name: "Cancel" }).click();
+  await choose(a, "Home", "144p");
+  await expect(a.locator(".compress")).toContainText("instead of");
+  await save(a);
+  await expect(b.getByRole("button", { name: "Open portrait.mp4" })).toBeVisible({ timeout: 20_000 });
+  await expect.poll(() => video(b).evaluate((v: HTMLVideoElement) => [v.videoWidth, v.videoHeight, Math.floor(v.duration * 10)])).toEqual([144, 192, 15]); // Safari's AAC is up to 0.06 s longer
+  const small = await fromViewer(b);
+  expect(small.bytes.length).toBeLessThan(sample("portrait.webm").length * 0.7);
+
+  // The size is remembered, the original isn't.
+  await attach(a, "portrait.webm");
+  await expect(quality(a)).toHaveText("144p");
+  await choose(a, "End", "Original");
+  await save(a);
+  await expect(b.getByRole("button", { name: "Open portrait.webm" })).toBeVisible();
+  expect((await fromViewer(b)).bytes.equals(sample("portrait.webm"))).toBe(true);
+
+  await attach(a, "portrait.webm");
+  await expect(quality(a)).toHaveText("144p");
+  await a.getByRole("checkbox", { name: "Compress videos" }).click();
+  await save(a);
+  const file = await downloaded(b, () => b.getByRole("button", { name: "Save portrait.webm" }).click());
+  expect(file.bytes.equals(sample("portrait.webm"))).toBe(true);
+});
+
+test("a video that is being compressed can be deleted, and goes on after the app was closed", async ({ server, browser, browserName, playwright }) => {
+  test.slow(); // WebKit compresses without the graphics card
+  // With a profile on the disk. WebKit doesn't store files in a private window.
+  const context = await playwright[browserName].launchPersistentContext("");
+  const [a, b] = [await context.newPage(), await server.device(browser)];
+  await a.goto(server.url);
+  await server.signIn(a);
+  await a.getByLabel("Note", { exact: true }).waitFor();
+  test.skip(!(await writesH264(a)), "this browser can't write it");
+  // It never ends, so there is time to do something else.
+  await a.evaluate(() => void Object.assign(VideoEncoder.prototype, { encode: () => {}, flush: () => new Promise(() => {}) }));
+  await attach(a, "portrait.webm");
+  await save(a);
+  await expect(a.getByText("Compressing")).toBeVisible();
+  await attach(a, "portrait.webm");
+  await save(a);
+  await expect(a.locator("article")).toHaveCount(2);
+  await a.locator(".album button").first().dispatchEvent("contextmenu", { clientX: 50, clientY: 50, bubbles: true });
+  await a.getByRole("menuitem", { name: "Delete" }).click();
+  await a.getByRole("button", { name: "Delete" }).click();
+  await expect(a.locator("article")).toHaveCount(1);
+  // The other one doesn't wait for it.
+  await expect(a.getByText("Compressing")).toBeVisible();
+  await a.reload();
+  await expect(b.getByRole("button", { name: "Open portrait.mp4" })).toBeVisible({ timeout: 20_000 });
+  await expect(saved(a)).toHaveCount(1);
+  await expect(b.locator("article")).toHaveCount(1);
+  await expect.poll(() => video(b).evaluate((v: HTMLVideoElement) => v.videoWidth)).toBe(240);
+  await context.close();
 });
 
 async function writesH264(p: Page) {

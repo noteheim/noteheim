@@ -362,6 +362,7 @@ fun Main(ui: Ui) {
     Over(ui.photo) { editor ->
         EditorScreen(editor, { ui.change(context.applicationContext, editor) }) { ui.photo = null }
     }
+    Over(ui.video) { video -> QualityScreen(video, { ui.resize(video, it) }) { ui.video = null } }
     ui.sharing?.let {
         ShareDialog(it, {
             ui.sharing = null
@@ -420,7 +421,7 @@ private fun Stream(ui: Ui, messages: List<Message>, list: LazyListState, top: Dp
                         pruned = { ui.pruning = "" },
                     )
                 }
-                CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "", LocalCovered provides (ui.viewing != null || ui.photo != null || ui.snippet != null)) {
+                CompositionLocalProvider(LocalSearch provides if (m.id == match) query else "", LocalCovered provides (ui.viewing != null || ui.photo != null || ui.video != null || ui.snippet != null)) {
                     Bubble(m, op, progress, removed, ui.selected.isNotEmpty(), m.id in ui.selected || m.id == ui.highlight || m.id == ui.menu?.first?.id || m.id == ui.editing?.id || m.id == ui.list?.id || m.id == ui.snippet?.id, actions)
                 }
                 // It stays until it has faded out, the way it was when it was open.

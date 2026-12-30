@@ -15,6 +15,7 @@
     event: {
       async listen(name, f) {
         listeners[name] = f; // The page listens again after somebody has signed in, and the older one is gone by then.
+        return () => listeners[name] === f && delete listeners[name];
       },
     },
   };

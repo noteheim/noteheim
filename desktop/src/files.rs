@@ -41,7 +41,6 @@ pub struct Source {
     pub url: String,
     pub key: String,
     pub size: u64,
-    #[cfg_attr(target_os = "linux", allow(dead_code))]
     pub mime: String,
     pub name: String,
 }
@@ -126,16 +125,15 @@ pub fn opens_safely(name: &str) -> bool {
     safe_name(name).rsplit_once('.').is_some_and(|(_, e)| SAFE.contains(&e.to_ascii_lowercase().as_str()))
 }
 
-/// The first and last byte a player asks for with "bytes=0-" or "bytes=0-1", at most 4 MiB. It asks again for the rest.
-#[cfg(not(target_os = "linux"))]
-pub fn range(header: Option<&str>, size: u64) -> Option<(u64, u64)> {
+/// The first and last byte a player asks for with "bytes=0-" or "bytes=0-1", but not more than `most` of them. It asks again for the rest.
+pub fn range(header: Option<&str>, size: u64, most: u64) -> Option<(u64, u64)> {
     let (from, to) = header.unwrap_or("bytes=0-").strip_prefix("bytes=")?.split_once('-')?;
     let (from, to) = match (from, to) {
         ("", n) => (size.checked_sub(n.parse().ok()?)?, size),
         (n, "") => (n.parse().ok()?, size),
         (a, b) => (a.parse().ok()?, b.parse::<u64>().ok()?.checked_add(1)?.min(size)),
     };
-    (from < to).then(|| (from, to.min(from + 4 * 1024 * 1024) - 1))
+    (from < to).then(|| (from, to.min(from.saturating_add(most)) - 1))
 }
 
 /// Links that may be opened in another program.
@@ -219,15 +217,14 @@ mod tests {
     }
 
     #[test]
-    #[cfg(not(target_os = "linux"))]
     fn ranges() {
-        assert_eq!(range(None, 10), Some((0, 9)));
-        assert_eq!(range(Some("bytes=0-1"), 10), Some((0, 1)));
-        assert_eq!(range(Some("bytes=4-99"), 10), Some((4, 9)));
-        assert_eq!(range(Some("bytes=-3"), 10), Some((7, 9)));
-        assert_eq!(range(Some("bytes=5-"), 1 << 30), Some((5, 4 * 1024 * 1024 + 4)));
+        assert_eq!(range(None, 10, 4096), Some((0, 9)));
+        assert_eq!(range(Some("bytes=0-1"), 10, 4096), Some((0, 1)));
+        assert_eq!(range(Some("bytes=4-99"), 10, 4096), Some((4, 9)));
+        assert_eq!(range(Some("bytes=-3"), 10, 4096), Some((7, 9)));
+        assert_eq!(range(Some("bytes=5-"), 1 << 30, 4096), Some((5, 4100)));
         for bad in ["bytes=10-", "bytes=5-4", "bytes=x-", "bytes=0-18446744073709551615", "items=0-1"] {
-            assert_eq!(range(Some(bad), 10), None, "{bad}");
+            assert_eq!(range(Some(bad), 10, 4096), None, "{bad}");
         }
     }
 }

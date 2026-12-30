@@ -8,6 +8,7 @@ import android.graphics.Bitmap
 import android.graphics.ColorSpace
 import android.graphics.ImageDecoder
 import android.media.MediaMetadataRetriever
+import android.net.ConnectivityManager
 import android.net.Uri
 import android.os.Build
 import android.provider.MediaStore
@@ -71,7 +72,14 @@ data class Staged(
     val photo: Boolean = false,
     /** The original is transparent. */
     val clear: Boolean = false,
+    /** What a video can be compressed to. That happens after it was sent, because it takes a while. */
+    val shapes: List<Shape> = emptyList(),
+    /** What it is compressed to, by the pixels of the shorter side. 0: it stays as it is. */
+    val quality: Int = 720,
 ) {
+    /** Only a GIF has a [source] and moves, and that one is small already. */
+    val video get() = source == null && file.isVideo && file.isVisual
+
     val ids get() = setOfNotNull(file.id, source?.id, original?.id)
 }
 
@@ -113,7 +121,7 @@ suspend fun stage(info: FileInfo): Staged = withContext(Dispatchers.IO) {
             info.mime == "image/svg+xml" -> Staged(info)
             info.mime == "image/gif" -> gif(info, file)
             info.mime.startsWith("image/") -> picture(info, file)
-            info.mime.startsWith("video/") -> Staged(video(info, file))
+            info.mime.startsWith("video/") -> video(info, file).let { Staged(it, shapes = if (it.isVisual) shapes(it.width!!, it.height!!, it.size, it.duration ?: 0.0) else emptyList()) }
             info.isAudio -> Staged(measured(info, file))
             else -> Staged(info)
         }
@@ -270,8 +278,11 @@ private fun forSaving(f: FileInfo, file: File): FileInfo {
 /** Whether something can be seen through the picture. The hash has a bit for it. */
 fun transparent(hash: String?) = hash != null && runCatching { java.util.Base64.getDecoder().decode(hash)[2] < 0 }.getOrDefault(false)
 
-/** Moves in the chat without a tap, like a GIF. Not a big one, that could be expensive on mobile data. */
-val FileInfo.movesAlone get() = silent == true && isVideo && size <= 20_000_000
+/** Moves in the chat without a tap and without a sound, like a GIF. Not a big one, that could be expensive on mobile data. */
+val FileInfo.movesAlone get() = isVideo && size <= 20_000_000
+
+/** It's on this phone, or getting it costs nothing. */
+fun free(context: Context, f: FileInfo) = here(f) != null || copyOf(context, f).length() == f.size || !context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
 
 private val blurs = LruCache<String, ImageBitmap>(200)
 

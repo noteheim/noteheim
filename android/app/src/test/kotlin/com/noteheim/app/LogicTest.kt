@@ -21,6 +21,7 @@ import okio.buffer
 import org.junit.Assert.assertArrayEquals
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -987,6 +988,26 @@ class LogicTest {
         assertEquals(listOf(new), stagedFrom(json.encodeToString(listOf(new))))
         assertEquals(setOf("a", "b", "c"), new.ids)
         assertEquals(emptyList<Staged>(), stagedFrom("[]"))
+    }
+
+    /** The same numbers as in web/tests/pictures.spec.ts. */
+    @Test
+    fun aVideoHasSizesThatMakeItSmaller() {
+        fun shorts(width: Int, height: Int, size: Long, seconds: Double) = shapes(width, height, size, seconds).map { it.short }
+        assertEquals(listOf(1080, 720, 480, 360, 240, 144), shorts(3840, 2160, 60_000_000, 10.0))
+        assertEquals(listOf(1080, 720, 480, 360, 240, 144), shorts(1080, 1920, 20_000_000, 10.0))
+        assertEquals(listOf(720, 480, 360, 240, 144), shorts(1920, 1080, 5_000_000, 10.0))
+        assertEquals(listOf(144), shorts(426, 240, 12_000_000, 200.0))
+        for ((size, seconds) in listOf(1000L to 0.0, 0L to 1.0, 1000L to Double.NaN)) assertEquals(emptyList<Int>(), shorts(640, 480, size, seconds))
+        for (s in shapes(1081, 607, 3_000_000, 10.0)) assertTrue("$s", s.width % 2 == 0 && s.height % 2 == 0 && s.estimate(10.0) < 3_000_000)
+        assertEquals(Shape(720, 720, 1280, 2_500_000), shapes(1080, 1920, 20_000_000, 10.0)[1])
+        fun wanted(width: Int, height: Int, size: Long, short: Int) = Staged(FileInfo("a", "a.mp4", "video/mp4", size, width, height), shapes = shapes(width, height, size, 10.0)).pick(short)?.short
+        assertEquals(720, wanted(1920, 1080, 20_000_000, 720))
+        assertEquals(540, wanted(960, 540, 20_000_000, 720))
+        assertNull(wanted(960, 540, 1_000_000, 720))
+        assertEquals(480, wanted(960, 540, 1_000_000, 480))
+        assertNull(wanted(1920, 1080, 20_000_000, 0))
+        assertNull(wanted(1920, 1080, 20_000_000, -1))
     }
 
     /** The same files as in web/tests/pictures.spec.ts. */

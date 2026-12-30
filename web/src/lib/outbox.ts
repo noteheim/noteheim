@@ -1,10 +1,11 @@
 import { key, notes } from "./account";
+import { alone, gtk } from "./platform";
 import { api, ApiError, refused, uuid, type Refusal } from "./api";
 import { shareKey } from "./crypto";
 import * as db from "./db";
 import { parsePlace, written } from "./geo";
 import { lock } from "./guest.svelte";
-import type { Prepared } from "./media";
+import type { Prepared, Shape } from "./media";
 import * as reminders from "./reminders";
 import { fitsLink, isSnippet } from "./snippet";
 import { store } from "./store.svelte";
@@ -26,8 +27,8 @@ let most = 900_000;
 const WAVE = 1000;
 
 const uploads = new Map<string, db.Upload>();
-/** What is on its way, by note. */
-export const aborts = new Map<string, AbortController>();
+/** What is on its way, by the number of the operation. A note can be deleted in one lane while it is still compressed in the other. */
+export const aborts = new Map<number, AbortController>();
 
 let lastN = 0;
 const nextN = () => (lastN = Math.max(lastN + 1, Date.now() * 1000 + Math.floor(Math.random() * 1000)));
@@ -51,10 +52,14 @@ function dequeue(ops: Op[], keepFiles = false) {
   void db.removeOps(ops, keepFiles);
 }
 
-export function send(body: string, prepared: Prepared[] = [], id = uuid()) {
-  const files: FileInfo[] = prepared.map(({ file, thumb, info }) => {
-    uploads.set(info.id, { file, thumb });
-    if (file.size <= COPY_LIMIT) void db.putUpload(info.id, { file, thumb });
+/** `shrink`: what a video is compressed to first. */
+export type Outgoing = Prepared & { shrink?: Shape };
+
+export function send(body: string, prepared: Outgoing[] = [], id = uuid()) {
+  const files: FileInfo[] = prepared.map(({ file, thumb, info, shrink }) => {
+    const upload = { file, thumb, shrink };
+    uploads.set(info.id, upload);
+    if (file.size <= COPY_LIMIT) void db.putUpload(info.id, upload);
     return info;
   });
   if (!body && !files.length) return;
@@ -74,7 +79,7 @@ export function editList(id: string, base: string, body: string) {
   const ops = store.outbox.filter((o) => o.id === id);
   const last = ops.at(-1);
   // Two that are waiting become one. Not when the first one is on its way, because the server may have it already.
-  const joined = last?.quiet && last.base !== undefined && last.body === base && (ops.length > 1 || !aborts.has(id));
+  const joined = last?.quiet && last.base !== undefined && last.body === base && !aborts.has(last.n);
   if (joined) dequeue([last]);
   enqueue({ kind: "edit", quiet: true, id, base: joined ? last.base : base, body, files: [], lane: store.pending(id)?.lane ?? "text" });
 }
@@ -123,8 +128,9 @@ export function remind(id: string, remind_at: number | null) {
 }
 
 export function remove(id: string) {
-  aborts.get(id)?.abort();
-  dequeue(store.outbox.filter((o) => o.id === id));
+  const ops = store.outbox.filter((o) => o.id === id);
+  for (const o of ops) aborts.get(o.n)?.abort();
+  dequeue(ops);
   // Sent even if the message never left this device: the request may already have been on its way.
   enqueue({ kind: "delete", id, body: "", files: [], lane: "text" });
 }
@@ -170,12 +176,12 @@ export async function pump(lane: Op["lane"]) {
         at += some.length;
         const together = some.filter((o) => store.waits(o)); // it may have been deleted since the wave began
         if (!together.length) continue;
-        for (const o of together) aborts.set(o.id, new AbortController());
+        for (const o of together) aborts.set(o.n, new AbortController());
         const errors = await deliver(together, saved);
         together.forEach((op, i) => {
           const e = errors[i];
-          const { aborted } = aborts.get(op.id)!.signal;
-          aborts.delete(op.id);
+          const { aborted } = aborts.get(op.n)!.signal;
+          aborts.delete(op.n);
           if (!e) sent.push(op);
           else if (aborted) return; // deleted while sending
           // Anything but a clear refusal by the server is worth repeating. Repeats are harmless.
@@ -243,7 +249,7 @@ async function deliver(ops: Op[], saved: Message[]): Promise<unknown[]> {
       const m = await settle(op);
       if (m) saved.push(m);
     } else if (op.kind === "create") {
-      if (op.files.length) await upload(op, aborts.get(op.id)!.signal);
+      if (op.files.length) await upload(op, aborts.get(op.n)!.signal);
       return await create(ops, saved);
     } else if (op.kind === "delete") {
       const m = store.messages.find((m) => m.id === op.id) ?? (await db.getMessage(op.id));
@@ -260,7 +266,61 @@ async function deliver(ops: Op[], saved: Message[]): Promise<unknown[]> {
   }
 }
 
+/**
+ * Compresses the videos of a new note. All of it happens before the first byte is sent: the server may have a part of the
+ * file already when this is repeated, and that has to be a part of the same one. So only one tab may do it.
+ */
+async function compress(op: Op, signal: AbortSignal) {
+  for (const { id, silent } of op.files) {
+    const known = await localFile(id);
+    if (!known?.shrink && !known?.made) continue;
+    await alone(`video ${id}`, async () => {
+      let file = (!known.made && (await db.getUpload(id))) || known; // another tab may have done it
+      if (file.shrink) {
+        store.compressing = id;
+        try {
+          file = await smaller(file, silent, signal, (part) => (store.progress[id] = part));
+          signal.throwIfAborted();
+          uploads.set(id, file);
+          if (file.file.size <= COPY_LIMIT) await db.putUpload(id, file);
+        } finally {
+          store.compressing = "";
+          delete store.progress[id];
+        }
+      }
+      signal.throwIfAborted();
+      op.files = op.files.map((f) => (f.id === id ? { ...f, ...file.made } : f));
+      store.outbox = [...store.outbox];
+      store.snapshot();
+      await db.putOp(op);
+    });
+  }
+}
+
+/** The same video compressed, or as it was when that doesn't work or doesn't help. */
+async function smaller({ file: blob, thumb, shrink }: db.Upload, silent = false, signal: AbortSignal, progress: (part: number) => void): Promise<db.Upload> {
+  const from = blob instanceof File ? blob : new File([blob], "video", { type: blob.type });
+  const { native, width, height } = shrink!;
+  let to: File | null = null;
+  try {
+    // When it's stopped, the next note doesn't wait for what the encoder still has to do.
+    const stopped = new Promise<never>((_, no) => signal.addEventListener("abort", () => no(signal.reason), { once: true }));
+    const inPage = async () => (await import("./video")).shrink(from, shrink!, signal, progress);
+    // WebKitGTK writes a bad picture twice a second and stands still meanwhile. It's only for when the app can't do it.
+    const inApp = async () => (await import("./convert")).convert(from, shrink!, silent, signal, progress);
+    const work = gtk ? inApp().catch((e) => (native || signal.aborted ? Promise.reject(e) : inPage())) : inPage();
+    to = await Promise.race([work, stopped]);
+  } catch (e) {
+    signal.throwIfAborted();
+    console.warn("The video couldn't be compressed", e);
+  }
+  if (to && (native || to.size < from.size)) return { file: to, thumb, made: { name: to.name, mime: to.type, size: to.size, width, height } };
+  // Without a size it's a file and not a video.
+  return { file: blob, thumb, made: native ? { width: null, height: null } : {} };
+}
+
 async function upload(op: Op, signal: AbortSignal) {
+  await compress(op, signal);
   for (const f of op.files) {
     const file = await localFile(f.id);
     if (!file) throw new ApiError(410, "The app was closed before this file was sent. Please add it again.");
@@ -360,6 +420,7 @@ async function settle(op: Op): Promise<Message | undefined> {
   if (op.kind === "create" ? old : !old) return; // done already, or deleted
   let m: Message;
   if (op.kind === "create") {
+    await compress(op, aborts.get(op.n)!.signal);
     for (const { id } of op.files) {
       const upload = uploads.get(id);
       if (upload) await db.putUpload(id, upload); // also the big ones, which would otherwise be sent from the original
@@ -405,6 +466,7 @@ addEventListener("storage", async (e) => {
  */
 export async function moveToOutbox() {
   halt();
+  for (const a of aborts.values()) a.abort(); // compressing a video takes long, and it can start again
   while (busy.size) await new Promise((r) => setTimeout(r, 10)); // what is being settled has to be there, or still in the outbox
   const messages = await db.allMessages();
   const ops = (messages ?? []).flatMap((m): Op[] => {

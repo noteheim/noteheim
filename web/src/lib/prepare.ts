@@ -1,9 +1,10 @@
 import { rgbaToThumbHash } from "thumbhash";
 import { uuid } from "./api";
 import { newKey } from "./crypto";
-import { transparent, type Prepared } from "./media";
-import { nativeWebp } from "./platform";
+import { shapes, transparent, type Prepared, type Shape } from "./media";
+import { gtk, hold, invoke, nativeWebp, release } from "./platform";
 import type { FileInfo } from "./types";
+import { ui } from "./ui.svelte";
 import { isAudio } from "./wave";
 
 /* What happens to a file before it's sent, and to a picture before it's saved. Only loaded when there is one. */
@@ -21,6 +22,10 @@ const TYPES: Record<string, string> = {
   md: "text/markdown",
   webp: "image/webp",
   heic: "image/heic",
+  wmv: "video/x-ms-wmv",
+  avi: "video/x-msvideo",
+  mkv: "video/x-matroska",
+  flv: "video/x-flv",
 };
 
 const describe = (file: File): FileInfo => ({
@@ -52,7 +57,7 @@ export async function prepare(file: File, waveform?: string): Promise<Prepared> 
       const video = await import("./gif").then((m) => m.toVideo(file)).catch(() => null);
       if (video instanceof File) {
         const moving = await prepare(video);
-        if (moving.info.width) return { ...moving, kind: "gif" };
+        if (moving.info.width) return { ...moving, kind: "gif", shapes: undefined };
       } else if (video === "still") as.kind = "photo";
     }
     if (info.mime.startsWith("image/") && info.mime !== "image/svg+xml") {
@@ -68,17 +73,20 @@ export async function prepare(file: File, waveform?: string): Promise<Prepared> 
       }
       if (as.thumb && as.thumb.size > Math.min(as.file.size, THUMB_LIMIT)) as.thumb = null;
     } else if (info.mime.startsWith("video/")) {
-      const video = await firstFrame(url);
-      info.duration = Number.isFinite(video.duration) ? video.duration : null;
-      as.thumb = await draw(video, video.videoWidth, video.videoHeight, info);
+      const video = await look(file, url);
+      info.duration = Number.isFinite(video.seconds) ? video.seconds : null;
+      as.thumb = await draw(video.picture, video.width, video.height, info);
       if (as.thumb.size > THUMB_LIMIT) as.thumb = null;
-      if (await isSilent(file).catch(() => false)) info.silent = true;
+      if (video.silent) info.silent = true;
+      Object.assign(as, { kind: "video", shapes: video.shapes });
     } else if (isAudio(info)) Object.assign(info, waveform ? { waveform } : await import("./measure").then((m) => m.measure(file)));
   } catch {
     // This browser can't show it. It is still saved, as a plain file.
+    if (info.mime.startsWith("video/")) ui.say(`${info.name} can't be read here, so it is sent as a file`, 5000);
     info.width = info.height = null;
     as.thumb = null;
     delete as.kind;
+    delete as.shapes;
   } finally {
     URL.revokeObjectURL(url);
   }
@@ -94,6 +102,37 @@ async function compress(p: Prepared, img: HTMLImageElement) {
   if (small.size >= file.size && COMMON.test(info.mime)) return;
   p.file = new File([small], renamed(info.name, small.type), { type: small.type });
   Object.assign(info, { name: p.file.name, mime: small.type, size: small.size, width: c.width, height: c.height });
+}
+
+interface Look {
+  width: number;
+  height: number;
+  seconds: number;
+  silent: boolean;
+  picture: CanvasImageSource;
+  shapes: Shape[];
+}
+
+async function look(file: File, url: string): Promise<Look> {
+  // Not in one line with the import, otherwise a video that can't be read counts as a part of the app that didn't load.
+  const { inspect } = await import("./video");
+  const seen = await inspect(file).catch(() => null);
+  if (seen) return seen;
+  if (!gtk) {
+    const picture = await firstFrame(url);
+    return { width: picture.videoWidth, height: picture.videoHeight, seconds: picture.duration, silent: await isSilent(file).catch(() => false), picture, shapes: [] };
+  }
+  // Nothing in a browser reads a WMV, but the app does.
+  const id = uuid();
+  try {
+    await hold(file, id);
+    const { picture: src, duration, ...rest } = await invoke("look", { id });
+    const picture = Object.assign(new Image(), { src });
+    await picture.decode();
+    return { ...rest, picture, seconds: duration, shapes: shapes(rest.width, rest.height, file.size, duration, true).map((s) => ({ ...s, native: true })) };
+  } finally {
+    release(id);
+  }
 }
 
 function firstFrame(url: string) {

@@ -37,7 +37,7 @@ fn stream(request: Request<Vec<u8>>) -> Result<HttpResponse<Vec<u8>>> {
         return Err("Not a video or a sound".into());
     }
     let header = request.headers().get("range").and_then(|h| h.to_str().ok());
-    let (from, to) = range(header, file.size).ok_or("Invalid range")?;
+    let (from, to) = range(header, file.size, 4 * 1024 * 1024).ok_or("Invalid range")?;
     let mut body = Vec::with_capacity((to + 1 - from) as usize);
     file.read(from, to + 1, &mut body)?;
     HttpResponse::builder()

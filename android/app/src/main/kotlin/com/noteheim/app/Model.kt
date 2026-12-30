@@ -109,6 +109,8 @@ data class Op(
     val need: Long = 0,
     /** A file is too large for the plan. */
     val big: Boolean = false,
+    /** What its videos are compressed to before they are sent, by the id of the file. */
+    val shrink: Map<String, Shape> = emptyMap(),
 )
 
 /** What somebody has written in a snippet and what isn't in the outbox yet. It comes back if the app or the phone dies. [base] is null for a new one. */

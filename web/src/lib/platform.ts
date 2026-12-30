@@ -22,6 +22,24 @@ export async function nativeWebp(c: HTMLCanvasElement, quality: number): Promise
   return webp?.byteLength ? new Blob([webp], { type: "image/webp" }) : null;
 }
 
+/* ---------- Videos and sounds in the Linux app, see desktop/src/linux/media.rs ---------- */
+
+const PIECE = 8 * 1024 * 1024;
+/** Hands a file over to the app and returns its id there. */
+export async function hold(file: Blob, id: string) {
+  for (let offset = 0; offset < file.size || !offset; offset += PIECE)
+    await invoke("hold", await file.slice(offset, offset + PIECE).arrayBuffer(), { headers: { id, offset: String(offset) } });
+}
+export const release = (id: string) => void invoke("release", { id }).catch(() => {});
+
+let media: Promise<string> | undefined;
+/** Where a player finds a file. The url of one that was handed over is "held:" and its id. */
+export async function mediaUrl(source: { url: string; key: string; size: number; mime: string; name: string }) {
+  const start = await (media ??= invoke("media"));
+  if (!start) throw new Error("There is no server");
+  return start + encodeURIComponent(JSON.stringify(source));
+}
+
 /** What a click on a link to it would do. */
 export function download(name: string, file: Blob) {
   const a = document.createElement("a");
@@ -191,7 +209,7 @@ if (gtk) {
 function guessType(path: string) {
   const types: Record<string, string> = {
     png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", webp: "image/webp", svg: "image/svg+xml",
-    avif: "image/avif", mp4: "video/mp4", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska",
+    avif: "image/avif", mp4: "video/mp4", m4v: "video/mp4", wmv: "video/x-ms-wmv", avi: "video/x-msvideo", mpg: "video/mpeg", "3gp": "video/3gpp", webm: "video/webm", mov: "video/quicktime", mkv: "video/x-matroska",
     mp3: "audio/mpeg", ogg: "audio/ogg", wav: "audio/wav", m4a: "audio/mp4", flac: "audio/flac",
     pdf: "application/pdf", html: "text/html", htm: "text/html", txt: "text/plain", zip: "application/zip",
   };

@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { loadFile, loadThumb } from "../lib/files";
+  import { again, loadFile, loadThumb, play } from "../lib/files";
   import { blur, formatDuration, isVideo, movesAlone } from "../lib/media";
   import { store } from "../lib/store.svelte";
   import { localFile } from "../lib/outbox";
@@ -38,16 +38,18 @@
   let moving = $state(false);
   /** Loaded when it's seen for the first time, and only plays while it is. */
   const move = (el: HTMLVideoElement) => {
-    let url: Promise<string> | undefined;
+    let stop: (() => void) | undefined;
     let seen = false;
+    const go = () => void (seen && el.play().catch(() => {}));
+    el.oncanplay = () => el.paused && go();
     const screen = new IntersectionObserver((e) => {
       seen = e.at(-1)!.isIntersecting;
       if (!seen) return el.pause();
-      url ??= loadFile(f).then((b) => (el.src = URL.createObjectURL(b)));
-      url.then(() => (seen ? el.play() : undefined)).catch(() => {});
+      if (stop) go();
+      else stop = play(f, true)(el);
     });
     screen.observe(el);
-    return () => (screen.disconnect(), void url?.then(URL.revokeObjectURL, () => {}));
+    return () => (screen.disconnect(), stop?.());
   };
 </script>
 
@@ -62,7 +64,7 @@
   style:background-image={blur(f.thumbhash) && `url(${blur(f.thumbhash)})`}
 >
   {#if src}<img class={{ loaded }} {src} onload={() => (loaded = true)} alt={f.name} decoding="async" draggable="false" />{/if}
-  {#if movesAlone(f) && !store.removed.has(f.id)}<!-- svelte-ignore a11y_media_has_caption --><video class={{ loaded: moving }} {@attach move} onplaying={() => (moving = true)} muted loop playsinline disablepictureinpicture tabindex="-1"></video>{/if}
+  {#if movesAlone(f) && (f.silent || !crop) && !store.removed.has(f.id) && store.compressing !== f.id}<!-- svelte-ignore a11y_media_has_caption --><video class={{ loaded: moving }} {@attach move} {@attach again} onplaying={() => (moving = true)} muted playsinline disablepictureinpicture tabindex="-1"></video>{/if}
   {#if part !== undefined}
     <span class="center" style:--part={part} out:fade><span class="ring"></span></span>
   {:else if store.removed.has(f.id)}
@@ -70,7 +72,8 @@
   {:else if isVideo(f) && !moving}
     <span class="center"><Icon name="play" size={26} /></span>
   {/if}
-  {#if f.duration && !moving}<span class="duration">{formatDuration(f.duration)}</span>{/if}
+  {#if store.compressing === f.id}<span class="duration">Compressing</span>
+  {:else if f.duration && !(moving && f.silent)}<span class="duration">{formatDuration(f.duration)}{#if moving}<Icon name="muted" size={14} />{/if}</span>{/if}
 </button>
 
 <style>
@@ -81,5 +84,5 @@
   .center { position: absolute; inset: 0; margin: auto; width: 50px; height: 50px; display: grid; place-items: center; border-radius: 50%; background: rgb(28 35 38 / 0.62); color: #fff; }
   .ring { transition: --part 0.3s; width: 38px; height: 38px; border-radius: 50%; background: conic-gradient(#fff calc(var(--part) * 360deg), rgb(255 255 255 / 0.25) 0); mask: radial-gradient(circle, transparent 15px, #000 16px); }
   .removed { position: absolute; left: 8px; right: 8px; top: 50%; translate: 0 -50%; width: fit-content; margin: auto; padding: 4px 10px; border-radius: 10px; background: rgb(28 35 38 / 0.72); color: #fff; font-size: 13px; text-align: center; }
-  .duration { position: absolute; left: 8px; top: 8px; padding: 1px 7px; border-radius: 10px; background: rgb(28 35 38 / 0.62); color: #fff; font-size: 12px; }
+  .duration { display: flex; align-items: center; gap: 4px; position: absolute; left: 8px; top: 8px; padding: 1px 7px; border-radius: 10px; background: rgb(28 35 38 / 0.62); color: #fff; font-size: 12px; }
 </style>
