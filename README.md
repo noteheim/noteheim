@@ -56,7 +56,7 @@ What to know before you trust it:
 - Whoever has the link that can change a checklist can also empty it. The server sees when they change it, but not what.
 - Whoever has the voting link of a poll can vote again from another browser. The server sees when somebody votes, but not their name or choice.
 - Transcripts are made on your device. Turning them on downloads the languages you choose from GitHub.
-- Update checks send anonymous stats. To stop them, turn off "Check for updates" in Settings of the apps, and set `NOTEHEIM_UPDATES=off` on the server.
+- Update checks send anonymous stats. To stop them, turn off "Check for updates automatically" in Settings of the apps, and set `NOTEHEIM_UPDATES=off` on the server. The apps then check only when you press "Check now".
 
 More about [the encryption](https://noteheim.com/encrypted-notes) and [privacy in Noteheim Cloud](https://noteheim.com/privacy).
 

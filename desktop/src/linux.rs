@@ -346,7 +346,10 @@ async fn answer(request: &webkit::URISchemeRequest, command: &str) -> Result<Rep
         }
         "updates" => return Ok(Reply::Json(json!(update::updates()))),
         "set_updates" => update::set(args["on"] == true)?,
-        "check_update" => return Ok(Reply::Json(json!(blocking(update::check).await?))),
+        "check_update" => {
+            let by_hand = args["byHand"] == true;
+            return Ok(Reply::Json(json!(blocking(move || update::check(by_hand)).await?)));
+        }
         "install_update" => {
             blocking(update::install).await?;
             restart();

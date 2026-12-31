@@ -236,12 +236,25 @@ export async function sharedContent() {
 
 /* ---------- Updates of the desktop app ---------- */
 
-/** Null when they are turned off with NOTEHEIM_UPDATES, so the switch can't change it. */
+/** If the app checks by itself. Null when it's turned off with NOTEHEIM_UPDATES, so nothing here can change it. */
 export const updates = (): Promise<boolean | null> => invoke("updates").catch(() => null);
 
+/** `install` is false in a Flatpak, which the app can't update by itself. */
+type Newer = { version: string; install: boolean };
+
 export async function checkForUpdate() {
-  const version: string | null = await invoke("check_update").catch(() => null);
-  if (version && (await updates())) ui.update = version;
+  const found: Newer | null = await invoke("check_update", { byHand: false }).catch(() => null);
+  if (found?.install && (await updates())) ui.update = found.version;
+}
+
+/** Null when this is the newest version. Throws when nobody could tell. */
+export async function checkNow(): Promise<Newer | null> {
+  const late = new Promise<never>((_, failed) => setTimeout(failed, 20_000));
+  // An answer that comes at once looks as if nothing has happened.
+  const shown = new Promise((done) => setTimeout(done, 600));
+  const found = await Promise.race([invoke("check_update", { byHand: true }) as Promise<Newer | null>, late]).finally(() => shown);
+  ui.update = found?.install ? found.version : "";
+  return found;
 }
 
 export async function setUpdates(on: boolean) {

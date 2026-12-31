@@ -1,6 +1,6 @@
 //! Downloads the new package and gives it to the package manager.
 
-use super::{id, switch, switched_on, turned_off, ADDRESS};
+use super::{id, switch, switched_on, turned_off, Newer, ADDRESS};
 use crate::{linux::data_dir, linux::text, Result};
 use minisign_verify::{PublicKey, Signature};
 use serde::Deserialize;
@@ -12,6 +12,9 @@ struct Update {
     url: String,
     signature: String,
 }
+
+/// The newest release, whatever it was asked for. Update checks don't tell a Flatpak about it.
+const LATEST: &str = "https://github.com/noteheim/noteheim/releases/latest/download/latest.json";
 
 /// What the last check has found.
 static FOUND: Mutex<Option<Update>> = Mutex::new(None);
@@ -28,7 +31,7 @@ fn kind() -> Option<&'static str> {
     }
 }
 
-/// If the app checks for updates. None when that can't be changed, because of `NOTEHEIM_UPDATES=off`.
+/// If the app checks for updates by itself. None when it never checks, because of `NOTEHEIM_UPDATES=off`.
 pub fn updates() -> Option<bool> {
     (!turned_off(std::env::var("NOTEHEIM_UPDATES").ok()) && kind().is_some()).then(|| switched_on(&data_dir()))
 }
@@ -37,15 +40,20 @@ pub fn set(on: bool) -> Result<()> {
     switch(&data_dir(), on)
 }
 
-/// The version to update to, None when this is the newest one.
-pub fn check() -> Result<Option<String>> {
-    let Some(kind) = kind().filter(|_| updates() == Some(true)) else { return Ok(None) };
+/// The version to update to, None when this is the newest one. `by_hand` also when the app doesn't check by itself.
+pub fn check(by_hand: bool) -> Result<Option<Newer>> {
+    let Some(kind) = kind().filter(|_| updates().is_some_and(|on| on || by_hand)) else { return Ok(None) };
+    if by_hand && kind == "flatpak" {
+        let latest: serde_json::Value = serde_json::from_reader(ureq::get(LATEST).call().map_err(text)?.into_reader()).map_err(text)?;
+        let version = latest["version"].as_str().ok_or("There is no version")?.to_string();
+        return Ok((version != super::version()).then_some(Newer { version, install: false }));
+    }
     let address = format!("{ADDRESS}/linux-{}-{kind}/{}", std::env::consts::ARCH, super::version());
     let answer = ureq::get(&address).set("X-Device", &id(&data_dir())?).call().map_err(text)?;
     let found: Option<Update> = if answer.status() == 204 { None } else { Some(serde_json::from_reader(answer.into_reader()).map_err(text)?) };
-    let version = found.as_ref().map(|u| u.version.clone());
+    let newer = found.as_ref().map(|u| Newer { version: u.version.clone(), install: true });
     *FOUND.lock().unwrap() = found;
-    Ok(version)
+    Ok(newer)
 }
 
 pub fn install() -> Result<()> {

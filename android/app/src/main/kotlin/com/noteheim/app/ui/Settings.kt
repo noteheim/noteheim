@@ -293,7 +293,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         }
                         Transcripts { go(Page.Speech) }
                         MapSwitch()
-                        UpdateSwitch()
+                        UpdateRows()
                         AboutItem { go(Page.About) }
                         Item("Delete all notes on this phone") {
                             ask = Question("Delete all notes and files on this phone? There is no other copy of them.", "Delete all") {
@@ -311,7 +311,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         Item("Change password", "Signs out your other devices") { go(Page.Password) }
                         Transcripts { go(Page.Speech) }
                         MapSwitch()
-                        UpdateSwitch()
+                        UpdateRows()
                         AboutItem { go(Page.About) }
                         Item("Sign out", click = ::signOut)
                     }
@@ -534,12 +534,45 @@ private fun Transcripts(open: () -> Unit) =
 private fun AboutItem(open: () -> Unit) = Item("About", "Version ${BuildConfig.VERSION_NAME}, license and source code", open)
 
 @Composable
-private fun UpdateSwitch() {
+private fun UpdateRows() {
+    val c = LocalPalette.current
     val context = LocalContext.current
     val scope = rememberCoroutineScope()
+    val uri = LocalUriHandler.current
+    val mine = "You have version ${BuildConfig.VERSION_NAME}"
+    if (remember { Updates.byStore(context) }) return Item("Updates", "$mine. Opens Google Play") { uri.openUri("https://play.google.com/store/apps/details?id=${context.packageName}") }
     if (!remember { Updates.possible(context) }) return
+    val found by Updates.found.collectAsState()
+    val updating by Updates.busy.collectAsState()
+    var checking by remember { mutableStateOf(false) }
+    /** What the last check by hand came to. */
+    var answer by remember { mutableStateOf(mine) }
+    HorizontalDivider(color = c.staff)
+    Box(Modifier.heightIn(min = 64.dp).padding(horizontal = 20.dp, vertical = 8.dp).semantics { liveRegion = LiveRegionMode.Polite }, Alignment.Center) {
+        val newer = found
+        val detail = if (checking) "Checking…" else if (newer != null) "Noteheim ${newer.version} is here, you have ${BuildConfig.VERSION_NAME}" else answer
+        Entry("Updates", detail, if (updating) "Updating…" else if (newer != null) "Update" else "Check now", checking || updating, main = newer != null) {
+            if (newer != null) return@Entry Repo.update()
+            scope.launch {
+                checking = true
+                val shown = launch { delay(600) } // An answer that comes at once looks as if nothing has happened.
+                answer = try {
+                    Updates.checkNow(context)
+                    "You have the newest version, ${BuildConfig.VERSION_NAME}"
+                } catch (_: IOException) {
+                    "The check didn't work. Are you online?"
+                }
+                shown.join()
+                checking = false
+            }
+        }
+    }
     var on by remember { mutableStateOf(Updates.on(context)) }
-    Toggle("Check for updates", "Update checks send anonymous stats", on) { on = it; scope.launch { Updates.switch(context, it) } }
+    Toggle("Check for updates automatically", "Once a day. Update checks send anonymous stats", on) {
+        on = it
+        answer = mine
+        scope.launch { Updates.switch(context, it) }
+    }
 }
 
 @Composable
@@ -613,14 +646,14 @@ fun Secondary(label: String, disabled: Boolean = false, modifier: Modifier = Mod
 ) { Text(label, fontSize = 16.sp, fontWeight = FontWeight.Normal, textAlign = TextAlign.Center) }
 
 @Composable
-fun Entry(title: String, detail: String?, action: String?, busy: Boolean, run: () -> Unit) {
+fun Entry(title: String, detail: String?, action: String?, busy: Boolean, main: Boolean = false, run: () -> Unit) {
     val c = LocalPalette.current
     Row(Modifier.fillMaxWidth().heightIn(min = 48.dp), Arrangement.spacedBy(12.dp), Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(title, color = c.ink)
             if (detail != null) Text(detail, color = c.quiet, fontSize = 13.sp)
         }
-        if (action != null) Secondary(action, busy, click = run)
+        if (action != null) if (main) Primary(action, busy, run) else Secondary(action, busy, click = run)
     }
 }
 

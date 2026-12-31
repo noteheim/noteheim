@@ -26,14 +26,17 @@ object Updates {
 
     private fun prefs(context: Context) = context.getSharedPreferences("updates", Context.MODE_PRIVATE)
 
-    /** Apps from Google Play are updated by Google Play. A debug build checks only with an address for development. */
-    fun possible(context: Context): Boolean {
-        if (PLAY) return false // whoever has installed it
+    /** Apps from Google Play are updated by Google Play. */
+    fun byStore(context: Context): Boolean {
+        if (PLAY) return true // whoever has installed it
         val packages = context.packageManager
         @Suppress("DEPRECATION")
         val store = if (Build.VERSION.SDK_INT >= 30) packages.getInstallSourceInfo(context.packageName).installingPackageName else packages.getInstallerPackageName(context.packageName)
-        return store != "com.android.vending" && !(BuildConfig.DEBUG && BuildConfig.CLOUD.startsWith("https://"))
+        return store == "com.android.vending"
     }
+
+    /** A debug build checks only with an address for development. */
+    fun possible(context: Context) = !byStore(context) && !(BuildConfig.DEBUG && BuildConfig.CLOUD.startsWith("https://"))
 
     fun on(context: Context) = prefs(context).getBoolean("on", true)
 
@@ -54,15 +57,35 @@ object Updates {
         val now = SystemClock.elapsedRealtime()
         if (!on(context) || !possible(context) || checked.let { it != null && now - it < 24 * 3600_000 }) return
         try {
-            val release = http.newCall(request(id(context))).run { if (it.code == 200) json.decodeFromString<Release>(it.body.string()) else null }
+            val release = ask(context)
             checked = now
             if (on(context)) found.value = release
-            if (release == null) folder(context).deleteRecursively()
         } catch (_: IOException) {
             // Again the next time the app is opened.
-        } catch (_: IllegalArgumentException) {
-            // Not an answer from us, like the sign-in page of a hotel's Wi-Fi.
         }
+    }
+
+    /** Asks right now, also when the app doesn't do it by itself. Throws when nobody could tell. */
+    suspend fun checkNow(context: Context) {
+        found.value = ask(context)
+        checked = SystemClock.elapsedRealtime()
+    }
+
+    /** Null when this is the newest version. */
+    private suspend fun ask(context: Context): Release? {
+        val release = http.newCall(request(id(context))).run {
+            try {
+                when (it.code) {
+                    200 -> json.decodeFromString<Release>(it.body.string())
+                    204 -> null
+                    else -> throw IOException("The check answered with ${it.code}")
+                }
+            } catch (e: IllegalArgumentException) {
+                throw IOException(e) // Not an answer from us, like the sign-in page of a hotel's Wi-Fi.
+            }
+        }
+        if (release == null) folder(context).deleteRecursively()
+        return release
     }
 
     private fun request(id: String) =
