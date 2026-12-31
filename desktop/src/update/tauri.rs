@@ -1,6 +1,6 @@
 //! Tauri downloads and installs the new version.
 
-use super::{id, switch, switched_on, turned_off, ADDRESS};
+use super::{id, switch, switched_on, turned_off, Newer, ADDRESS};
 use crate::Result;
 use std::{path::PathBuf, sync::Mutex};
 use tauri::{
@@ -29,7 +29,7 @@ fn folder(app: &AppHandle) -> Result<PathBuf> {
     app.path().app_data_dir().map_err(|e| e.to_string())
 }
 
-/// If the app checks for updates. None when that can't be changed, because of `NOTEHEIM_UPDATES=off`.
+/// If the app checks for updates by itself. None when it never checks, because of `NOTEHEIM_UPDATES=off`.
 #[tauri::command]
 pub fn updates(app: AppHandle) -> Result<Option<bool>> {
     if turned_off(std::env::var("NOTEHEIM_UPDATES").ok()) || platform().is_none() {
@@ -43,20 +43,20 @@ pub fn set_updates(app: AppHandle, on: bool) -> Result<()> {
     switch(&folder(&app)?, on)
 }
 
-/// The version to update to, None when this is the newest one.
+/// The version to update to, None when this is the newest one. `by_hand` also when the app doesn't check by itself.
 #[tauri::command]
-pub async fn check_update(app: AppHandle, found: State<'_, Found>) -> Result<Option<String>> {
-    let Some(platform) = platform().filter(|_| updates(app.clone()) == Ok(Some(true))) else { return Ok(None) };
+pub async fn check_update(app: AppHandle, found: State<'_, Found>, by_hand: bool) -> Result<Option<Newer>> {
+    let Some(platform) = platform().filter(|_| matches!(updates(app.clone()), Ok(Some(on)) if on || by_hand)) else { return Ok(None) };
     let id = id(&folder(&app)?)?;
     let address = format!("{ADDRESS}/{platform}/{}", app.package_info().version).parse().map_err(|_| "Invalid address")?;
     let check = || app.updater_builder().endpoints(vec![address])?.header("X-Device", id)?.build();
     let update = check().map_err(|e| e.to_string())?.check().await.map_err(|e| e.to_string())?;
-    let version = update.as_ref().map(|u| u.version.clone());
+    let newer = update.as_ref().map(|u| Newer { version: u.version.clone(), install: true });
     *found.0.lock().unwrap() = update.map(|mut u| {
         u.headers.clear(); // the download is somewhere else, where nobody needs the number
         u
     });
-    Ok(version)
+    Ok(newer)
 }
 
 #[tauri::command]

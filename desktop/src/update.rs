@@ -22,6 +22,14 @@ const ADDRESS: &str = match option_env!("NOTEHEIM_UPDATE_URL") {
     None => "https://app.noteheim.com/api/update",
 };
 
+/// What the page gets when there is a newer version.
+#[derive(serde::Serialize)]
+pub struct Newer {
+    version: String,
+    /// False in a Flatpak, which is updated together with the other ones on the computer.
+    install: bool,
+}
+
 /// The app has the same version as the web app in it.
 #[cfg(target_os = "linux")]
 pub fn version() -> &'static str {
@@ -32,7 +40,7 @@ fn turned_off(value: Option<String>) -> bool {
     value.is_some_and(|v| ["off", "false", "no", "0"].contains(&v.trim().to_lowercase().as_str()))
 }
 
-/// The "Check for updates" switch. Not in the page's storage, because only a webview can read that.
+/// The "Check for updates automatically" switch. Not in the page's storage, because only a webview can read that.
 fn switched_on(dir: &Path) -> bool {
     !turned_off(std::fs::read_to_string(dir.join("updates")).ok())
 }

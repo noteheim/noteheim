@@ -275,15 +275,7 @@ fun Main(ui: Ui) {
                         Box(Modifier.padding(start = 10.dp)) { Logo(30.dp) }
                         Title("Noteheim", Modifier.padding(start = 10.dp))
                         Box(Modifier.weight(1f).padding(start = 10.dp)) { Connecting(!online && !Repo.local) }
-                        if (update != null) TextButton({
-                            scope.launch {
-                                try {
-                                    Updates.install(context.applicationContext)
-                                } catch (_: IOException) {
-                                    say(context, "The update couldn't be downloaded. Please try again later.")
-                                }
-                            }
-                        }, arriving(), enabled = !updating) {
+                        if (update != null) TextButton({ Repo.update() }, arriving(), enabled = !updating) {
                             if (updating) CircularProgressIndicator(Modifier.padding(end = 8.dp).size(14.dp), color = c.quiet, strokeWidth = 2.dp)
                             Text(if (updating) "Updating…" else "Update", color = if (updating) c.quiet else c.link, fontWeight = FontWeight.SemiBold)
                         }

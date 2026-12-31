@@ -6,7 +6,7 @@
   import { getAccount, getPlans, manage, nextPlan, setFull, type Account, type Plans } from "../lib/cloud";
   import { parsePlace } from "../lib/geo";
   import { formatSize, formatSpace } from "../lib/media";
-  import { gtk, isTouch, openLink, setUpdates, updates } from "../lib/platform";
+  import { checkNow, gtk, installUpdate, isTouch, openLink, setUpdates, updates } from "../lib/platform";
   import { canPush, setPush } from "../lib/reminders";
   import { listLinks, revokeLink, type Link } from "../lib/linked";
   import { parseList } from "../lib/list";
@@ -192,13 +192,29 @@
     signedOut();
   }
 
-  let checking = $state<boolean | null>(null);
-  if (isDesktop) void updates().then((on) => (checking = on));
+  /** Undefined until the app has answered, null when it never checks. */
+  let daily = $state<boolean | null>();
+  if (isDesktop) void updates().then((on) => (daily = on));
+  const mine = `You have version ${version}`;
+  let checking = $state(false);
+  /** What the last check by hand came to. */
+  let answer = $state(mine);
+  async function check() {
+    checking = true;
+    try {
+      const found = await checkNow();
+      answer = found ? `Noteheim ${found.version} is here. Flatpak installs it with your other updates` : `You have the newest version, ${version}`;
+    } catch {
+      answer = "The check didn't work. Are you online?";
+    }
+    checking = false;
+  }
   async function switchUpdates() {
-    const on = !checking;
+    const on = !daily;
     try {
       await setUpdates(on);
-      checking = on;
+      daily = on;
+      answer = mine;
     } catch {
       ui.say("The setting couldn't be saved.");
     }
@@ -220,8 +236,15 @@
 
 {#snippet updateRow()}
   {#if isDesktop}
-    <button class="row" role="switch" aria-checked={checking ?? false} onclick={switchUpdates} disabled={checking === null}>
-      <span>Check for updates<small>{checking === null ? "Turned off on this computer" : "Update checks send anonymous stats"}</small></span>
+    {#if daily !== null}
+      <!-- One button for all of it, so that it keeps the focus. -->
+      <div class="row">
+        <span role="status">Updates<small>{checking ? "Checking…" : ui.update ? `Noteheim ${ui.update} is here, you have ${version}` : answer}</small></span>
+        <button class={ui.update ? "primary" : "secondary"} onclick={ui.update ? installUpdate : check} disabled={checking || ui.updating}>{ui.updating ? "Updating…" : ui.update ? "Update" : "Check now"}</button>
+      </div>
+    {/if}
+    <button class="row" role="switch" aria-checked={daily ?? false} onclick={switchUpdates} disabled={daily == null}>
+      <span>Check for updates automatically<small>{daily === null ? "Turned off on this computer" : "Once a day. Update checks send anonymous stats"}</small></span>
       <span class="switch"></span>
     </button>
   {/if}
@@ -482,6 +505,8 @@
   nav { margin: 8px -20px 0; }
   .row { width: 100%; min-height: 60px; padding: 8px 20px; display: flex; align-items: center; justify-content: space-between; gap: 12px; text-align: left; border-top: 1px solid var(--line); }
   a.row { color: inherit; text-decoration: none; }
+  div.row { background: none !important; } /* Only the button in it can be pressed. */
+  .row > button { flex: none; }
   .row :global(svg) { flex: none; color: var(--quiet); }
   .row:active:not(:disabled) { background: var(--field); }
   .row:focus-visible { outline-offset: -2px; }

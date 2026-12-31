@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- "Check now" in Settings of the desktop and Android apps looks for a new version right away and says what it has found. It works also when automatic checks are turned off. In the app from Google Play it opens Google Play, and in Flatpak it tells you about a new version, which Flatpak then installs
+
 ## [0.5.0] - 2026-12-31
 
 ### Added

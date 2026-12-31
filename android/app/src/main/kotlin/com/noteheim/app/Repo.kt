@@ -183,6 +183,17 @@ object Repo {
 
     val signedIn get() = me.value != null && api.session.run { key.isNotEmpty() && token.isNotEmpty() }
 
+    /** Goes on when the screen that asked for it is closed. */
+    fun update() {
+        scope.launch {
+            try {
+                Updates.install(context)
+            } catch (_: IOException) {
+                say(context, "The update couldn't be downloaded. Please try again later.")
+            }
+        }
+    }
+
     /** The app came to the front. Never trusts a connection from before: the phone may have slept or moved. */
     fun start() {
         front.value = true
