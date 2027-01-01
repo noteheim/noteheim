@@ -77,6 +77,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.lifecycle.compose.LifecycleResumeEffect
 import com.noteheim.app.Account
 import com.noteheim.app.BuildConfig
 import com.noteheim.app.Device
@@ -91,9 +92,11 @@ import com.noteheim.app.Target
 import com.noteheim.app.Speech
 import com.noteheim.app.Updates
 import com.noteheim.app.addPerson as add
+import com.noteheim.app.allowExact
 import com.noteheim.app.changePassword as change
 import com.noteheim.app.createPairCode
 import com.noteheim.app.deleteAccount
+import com.noteheim.app.exact
 import com.noteheim.app.formatSize
 import com.noteheim.app.formatSpace
 import com.noteheim.app.getAccount
@@ -292,6 +295,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                             }
                         }
                         Transcripts { go(Page.Speech) }
+                        ExactReminders()
                         MapSwitch()
                         UpdateRows()
                         AboutItem { go(Page.About) }
@@ -310,6 +314,7 @@ fun Settings(ui: Ui, signedOut: () -> Unit, setUpSync: () -> Unit, close: () -> 
                         if (me.is_admin) Item("People", "Who can use this server") { go(Page.People) }
                         Item("Change password", "Signs out your other devices") { go(Page.Password) }
                         Transcripts { go(Page.Speech) }
+                        ExactReminders()
                         MapSwitch()
                         UpdateRows()
                         AboutItem { go(Page.About) }
@@ -573,6 +578,18 @@ private fun UpdateRows() {
         answer = mine
         scope.launch { Updates.switch(context, it) }
     }
+}
+
+/** Only while they can ring late. */
+@Composable
+private fun ExactReminders() {
+    val context = LocalContext.current
+    var punctual by remember { mutableStateOf(exact(context)) }
+    LifecycleResumeEffect(Unit) {
+        punctual = exact(context) // back from the settings of the phone
+        onPauseOrDispose { }
+    }
+    if (!punctual) Item("Reminders", "Can ring late. Allow alarms to get them on time") { allowExact(context) }
 }
 
 @Composable

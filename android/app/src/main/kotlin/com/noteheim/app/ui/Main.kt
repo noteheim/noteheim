@@ -108,7 +108,9 @@ import com.noteheim.app.Repo
 import com.noteheim.app.Shareable
 import com.noteheim.app.Speech
 import com.noteheim.app.Updates
+import com.noteheim.app.allowExact
 import com.noteheim.app.canRing
+import com.noteheim.app.exact
 import com.noteheim.app.coordinates
 import com.noteheim.app.formatList
 import com.noteheim.app.formatSnippet
@@ -231,6 +233,11 @@ fun Main(ui: Ui) {
     fun answered() {
         if (ui.reminded && !canRing(context)) ask = Question("Notifications of Noteheim are turned off, so reminders can't ring on this phone.", "Open settings", danger = false) {
             context.startActivity(Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS).putExtra(Settings.EXTRA_APP_PACKAGE, context.packageName))
+        } else if (ui.reminded && !exact(context)) {
+            // Only once. Later it's in Settings.
+            val said = context.getSharedPreferences("said", Context.MODE_PRIVATE)
+            if (!said.getBoolean("exact", false)) ask = Question("Reminders can ring late on this phone. To get them right on time, allow Noteheim to set alarms.", "Open settings", danger = false) { allowExact(context) }
+            said.edit().putBoolean("exact", true).apply()
         }
         ui.reminded = false
     }
