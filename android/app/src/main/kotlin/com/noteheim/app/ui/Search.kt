@@ -245,7 +245,6 @@ fun RowScope.SearchBar(search: Search, complete: Boolean, focus: FocusManager) {
 @Composable
 fun Matches(search: Search, complete: Boolean, pick: (Int) -> Unit) {
     val c = LocalPalette.current
-    val context = LocalContext.current
     val rows = rememberLazyListState()
     val found = search.found
     val index = search.index
@@ -276,18 +275,26 @@ fun Matches(search: Search, complete: Boolean, pick: (Int) -> Unit) {
             LazyColumn(Modifier.heightIn(max = this@BoxWithConstraints.maxHeight * .45f), rows) {
                 itemsIndexed(found, { _, m -> m.id }) { i, m ->
                     if (i > 0) HorizontalDivider(color = c.staff)
-                    Row(
-                        Modifier.fillMaxWidth().background(if (i == index) Marigold.copy(alpha = .26f) else Color.Transparent)
-                            .semantics { selected = i == index }.clickable { pick(i) }.heightIn(min = 48.dp).padding(horizontal = 16.dp),
-                        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
-                    ) {
-                        Text(remember(m, query, only) { line(m, query, only) }, Modifier.weight(1f), c.ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(remember(m.created_at, LocalToday.current) { (if (DateUtils.isToday(m.created_at)) DateFormat.getTimeFormat(context) else DateFormat.getDateFormat(context)).format(Date(m.created_at)) }, color = c.quiet, fontSize = 13.sp, maxLines = 1)
-                    }
+                    NoteRow(m, remember(m, query, only) { line(m, query, only) }, i == index) { pick(i) }
                 }
                 if (found.isNotEmpty() && !complete) item { Text("Older notes are still on their way to this phone.", Modifier.padding(16.dp, 14.dp), c.quiet) }
             }
         }
+    }
+}
+
+/** A note in a list over the chat. */
+@Composable
+fun NoteRow(m: Message, text: AnnotatedString, chosen: Boolean, pick: () -> Unit) {
+    val c = LocalPalette.current
+    val context = LocalContext.current
+    Row(
+        Modifier.fillMaxWidth().background(if (chosen) Marigold.copy(alpha = .26f) else Color.Transparent)
+            .semantics { selected = chosen }.clickable(onClick = pick).heightIn(min = 48.dp).padding(horizontal = 16.dp),
+        Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
+    ) {
+        Text(text, Modifier.weight(1f), c.ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        Text(remember(m.created_at, LocalToday.current) { (if (DateUtils.isToday(m.created_at)) DateFormat.getTimeFormat(context) else DateFormat.getDateFormat(context)).format(Date(m.created_at)) }, color = c.quiet, fontSize = 13.sp, maxLines = 1)
     }
 }
 

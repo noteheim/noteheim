@@ -45,7 +45,7 @@
   const watch = (el: Element) => whileSeen(el, () => look(m.id));
   const op = $derived(store.pending(m.id));
   /** A sound with nothing under it has the time of the note on its own last line. */
-  const ending = $derived(m.body || m.remind_at || m.edited_at || working !== undefined ? undefined : others.slice(-1).find((f) => isAudio(f) && !store.removed.has(f.id)));
+  const ending = $derived(m.body || m.remind_at || m.pinned_at || m.edited_at || working !== undefined ? undefined : others.slice(-1).find((f) => isAudio(f) && !store.removed.has(f.id)));
   const selecting = $derived(ui.selected.size > 0);
   /** The note that the menu or the editing is about. */
   const active = $derived(ui.menu?.message.id === m.id || ui.editing?.id === m.id || ui.list?.id === m.id || ui.snippet?.id === m.id);
@@ -103,7 +103,7 @@
 
 {#snippet marked(text: string)}{#each split(text, search) as piece, i}{#if i % 2}<mark>{piece}</mark>{:else}{piece}{/if}{/each}{/snippet}
 {#snippet stamp()}<span class="stamp">
-        {#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved" in:fade><Icon name="check" size={14} /></span>{/if}
+        {#if m.pinned_at}<span title="Pinned"><Icon name="tack" size={14} /></span>{/if}{#if m.remind_at}<span class="reminder" title="Reminder"><Icon name="bell" size={14} />{reminder(m.remind_at)}</span>{/if}{#if m.edited_at}<span>edited</span>{/if}<time datetime={new Date(m.created_at).toISOString()}>{time}</time>{#if op?.error}<span class="failed" title={op.error}><Icon name="alert" size={14} /></span>{:else if op}<span class="late" title="Waiting to be saved"><Icon name="clock" size={14} /></span>{:else}<span title="Saved" in:fade><Icon name="check" size={14} /></span>{/if}
       </span>{/snippet}
 
 <!-- svelte-ignore a11y_no_noninteractive_element_interactions -->

@@ -33,6 +33,7 @@ import androidx.compose.foundation.content.MediaType
 import androidx.compose.foundation.content.consume
 import androidx.compose.foundation.content.contentReceiver
 import androidx.compose.foundation.content.hasMediaType
+import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -77,12 +78,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.withTransform
+import androidx.compose.ui.input.nestedscroll.NestedScrollConnection
+import androidx.compose.ui.input.nestedscroll.NestedScrollSource
+import androidx.compose.ui.input.nestedscroll.nestedScroll
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.clearAndSetSemantics
@@ -123,6 +130,7 @@ import com.noteheim.app.parseList
 import com.noteheim.app.parsePlace
 import com.noteheim.app.parsePoll
 import com.noteheim.app.parseSnippet
+import com.noteheim.app.pinned
 import com.noteheim.app.readable
 import com.noteheim.app.tidy
 import com.noteheim.app.toSnippet
@@ -246,7 +254,23 @@ fun Main(ui: Ui) {
     LaunchedEffect(ui.reminded) { if (ui.reminded) request() }
     LaunchedEffect(reminders) { if (reminders && !ui.reminded) request() } // set on another device
 
+    val pins by Repo.pins.collectAsState()
+    val pinned = remember(pins, outbox, gone) { pinned(pins.values.filter { it.id !in gone }, outbox) }
+    /** The list of pinned notes is open. */
+    var pinning by remember { mutableStateOf(false) }
+    if (pinned.size < 2 || search.on) pinning = false
+    fun showPin(m: Message) {
+        pinning = false
+        focus.clearFocus()
+        search.jump(m)
+    }
+
     BackHandler(search.on) { search.close() }
+    BackHandler(pinning) { pinning = false }
+    val slop = with(LocalDensity.current) { 10.dp.toPx() }
+    val passing = remember(list, slop) { Passing(list, slop) }
+    val atNewest by remember { derivedStateOf { !list.canScrollBackward } }
+    LaunchedEffect(atNewest, pinned.firstOrNull()?.id) { passing.hidden = false }
     BackHandler(ui.editing != null) { ui.edit(null) }
     BackHandler(ui.selected.isNotEmpty()) { ui.selected = emptySet() }
     ask?.let { Ask(it) { ask = null } }
@@ -292,7 +316,10 @@ fun Main(ui: Ui) {
                 }
             }
         }
-        Box(Modifier.weight(1f).fillMaxWidth().background(c.canvas).staff(c.staff), Alignment.TopCenter) {
+        AnimatedVisibility(pinned.isNotEmpty() && !search.on && (pinning || !passing.hidden), Modifier.widthIn(max = 760.dp)) {
+            PinBar(pinned, pinning) { if (pinned.size > 1) pinning = !pinning else pinned.firstOrNull()?.let(::showPin) }
+        }
+        Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(passing).background(c.canvas).staff(c.staff), Alignment.TopCenter) {
             if (messages.isEmpty() && !complete && !Repo.local) Late(300) { Empty("Loading your notes…") }
             else if (messages.isEmpty()) Empty("Write something down, or share a file here." + if (Repo.local) "" else " It shows up on all your devices.")
             // With the list of matches open, there is room to bring even the oldest note out from under it.
@@ -314,6 +341,8 @@ fun Main(ui: Ui) {
                     search.pick(it)
                 }
             }
+            if (pinning) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { pinning = false } })
+            androidx.compose.animation.AnimatedVisibility(pinning, enter = fadeIn(tween(120)), exit = fadeOut(tween(120))) { PinList(pinned, ::showPin) }
         }
         Composer(ui) { scope.launch { toNewest() } }
     }
@@ -491,6 +520,7 @@ private fun Menu(ui: Ui, shown: Boolean, m: Message, file: FileInfo?, sent: Bool
             Repo.editList(m.id, m.body, body)
             ui.openSnippet(m.copy(body = body), write = true)
         })
+        Item(Icons.tack, if (m.pinned_at == null) "Pin" else "Unpin", choose { Repo.pin(m.id, m.pinned_at == null) })
         Item(Icons.bell, if (planned(m) != null) "Change reminder" else "Remind me", choose { remind(context, m) { ui.reminded = true } })
         Item(Icons.select, "Select", choose { ui.toggle(m.id) })
         Item(Icons.trash, "Delete", choose { delete(listOf(m.id)) }, danger = true)
@@ -643,6 +673,20 @@ private fun DayPill(time: Long) {
         Modifier.background(Color(0xB83C4A50), RoundedCornerShape(12.dp)).padding(horizontal = 11.dp, vertical = 3.dp),
         Color.White, fontSize = 13.sp, fontWeight = FontWeight.Medium,
     )
+}
+
+/** The pinned messages are out of the way while somebody scrolls up, and come back when they scroll down. */
+private class Passing(private val list: LazyListState, private val slop: Float) : NestedScrollConnection {
+    var hidden by mutableStateOf(false)
+    private var way = 0f
+
+    override fun onPostScroll(consumed: Offset, available: Offset, source: NestedScrollSource): Offset {
+        way = if (way * consumed.y < 0) consumed.y else way + consumed.y
+        // Near the newest one, the notes could all fit without the bar.
+        val far = list.firstVisibleItemIndex > 1 || list.firstVisibleItemScrollOffset > 10 * slop
+        if (way < -slop || (way > slop && far)) hidden = way > 0
+        return Offset.Zero
+    }
 }
 
 /** The date of the topmost message, while scrolling. */

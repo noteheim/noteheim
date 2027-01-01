@@ -207,7 +207,7 @@ fun Bubble(m: Message, op: Op?, allProgress: State<Map<String, Float>>, allRemov
                             val stamp = @Composable { Stamp(m, op, if (big) Color.White else c.quietOnNote, if (big) Scrim else null) }
                             val working = Speech.working[m.id]
                             // A sound with nothing under it has the time of the note on its own last line.
-                            val ending = others.lastOrNull()?.takeIf { it.isAudio && it.id !in removed && m.body.isEmpty() && m.remind_at == null && m.edited_at == null && working == null }
+                            val ending = others.lastOrNull()?.takeIf { it.isAudio && it.id !in removed && m.body.isEmpty() && m.remind_at == null && m.pinned_at == null && m.edited_at == null && working == null }
                             for (f in others) {
                                 val gone = f.id in removed
                                 if (!f.isAudio || gone) {
@@ -359,6 +359,7 @@ private fun Stamp(m: Message, op: Op?, color: Color, background: Color?) {
         Arrangement.spacedBy(4.dp),
         Alignment.CenterVertically,
     ) {
+        if (m.pinned_at != null) Icon(Icons.tack.value, "Pinned", Modifier.size(14.dp), color)
         m.remind_at?.let { at ->
             Icon(Icons.bell.value, "Reminder", Modifier.size(14.dp), color)
             Text(remember(at, LocalToday.current) { reminderLabel(context, at) }, Modifier.padding(end = 4.dp), color, fontSize = 12.sp, lineHeight = 16.sp, maxLines = 1)

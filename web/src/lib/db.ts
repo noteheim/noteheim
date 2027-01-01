@@ -8,7 +8,7 @@ import { ui } from "./ui.svelte";
  */
 const opened: Promise<IDBDatabase | null> = new Promise((resolve) => {
   try {
-    const req = indexedDB.open("noteheim", 2);
+    const req = indexedDB.open("noteheim", 3);
     req.onupgradeneeded = ({ oldVersion }) => {
       const db = req.result;
       if (!oldVersion) {
@@ -17,10 +17,13 @@ const opened: Promise<IDBDatabase | null> = new Promise((resolve) => {
         db.createObjectStore("uploads"); // file id -> { file, thumb }
         db.createObjectStore("meta");
       }
-      // Since 0.3. Only the few notes that have such a value are in these.
+      // Only the few notes that have such a value are in these.
       const messages = req.transaction!.objectStore("messages");
-      messages.createIndex("remind_at", "remind_at");
-      messages.createIndex("title", "preview.title");
+      if (oldVersion < 2) {
+        messages.createIndex("remind_at", "remind_at");
+        messages.createIndex("title", "preview.title");
+      }
+      messages.createIndex("pinned_at", "pinned_at");
     };
     req.onsuccess = () => {
       // Another tab has a newer version of the app and waits for this one.
@@ -86,6 +89,7 @@ export async function messagesBefore(before: number, limit: number, until = befo
 export const getMessage = (id: string) => tx<Message>(["messages"], "readonly", (t) => t.objectStore("messages").get(id));
 /** Those that have a reminder, also an old one. */
 export const withReminder = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("remind_at").getAll())) ?? [];
+export const withPin = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("pinned_at").getAll())) ?? [];
 /** Single links whose page nobody could open yet. */
 export const withoutTitle = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("title").getAll(""))) ?? [];
 /** Oldest first, or undefined when the browser refuses storage. */

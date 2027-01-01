@@ -4,6 +4,7 @@
 
 ### Added
 - "Check now" in Settings of the desktop and Android apps looks for a new version right away and says what it has found. It works also when automatic checks are turned off. In the app from Google Play it opens Google Play, and in Flatpak it tells you about a new version, which Flatpak then installs
+- Pin messages from their menu. The one you pinned last stays above the chat, and a click on it takes you to the message; when there are several, it opens a list of them. It makes room while you scroll up and comes back when you scroll down. Pins are encrypted and the same on all your devices
 
 ### Changed
 - In the Android app from Google Play, reminders can ring late on Android 14 and newer until you allow alarms for Noteheim. The app asks when you set your first reminder, and it's in Settings too. The APK rings on time as before

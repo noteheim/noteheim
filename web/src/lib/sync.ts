@@ -268,7 +268,7 @@ async function improve(m: Message, mine: typeof notes) {
     return;
   }
   // The server ignores it if the note has changed in the meantime. The result arrives through the stream.
-  const data = mine.seal(m.id, { body: m.body, files: m.files, preview: m.preview, remind_at: m.remind_at });
+  const data = mine.seal(m.id, { body: m.body, files: m.files, preview: m.preview, remind_at: m.remind_at, pinned_at: m.pinned_at });
   await api("PATCH", `/api/messages/${m.id}`, { data, seq: m.seq, push_at: await pushAt(future(m.remind_at)) });
 }
 
@@ -305,6 +305,7 @@ async function backfill() {
       oldest = before = page.messages.at(-1)?.created_at ?? before;
       const messages = page.messages.map(open);
       if (!(await db.saveMessages(messages, { oldest: before, complete: !page.more }))) (store.volatile = true), store.merge(messages, true);
+      store.track(messages);
       store.atStart = false; // more to scroll to
       store.complete = !page.more;
     }
