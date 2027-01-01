@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+## [0.6.0] - 2027-01-01
+
 ### Added
 - "Check now" in Settings of the desktop and Android apps looks for a new version right away and says what it has found. It works also when automatic checks are turned off. In the app from Google Play it opens Google Play, and in Flatpak it tells you about a new version, which Flatpak then installs
 
@@ -164,7 +166,8 @@ Updating the server and the apps is recommended.
 - `noteheim passwd <name>` - sets a new password, the first sign-in after it has to be on a device that already has the notes
 - `noteheim erase <name>` - deletes an account's notes, so it can start again when the password is lost
 
-[Unreleased]: https://github.com/noteheim/noteheim/compare/v0.5.0...HEAD
+[Unreleased]: https://github.com/noteheim/noteheim/compare/v0.6.0...HEAD
+[0.6.0]: https://github.com/noteheim/noteheim/compare/v0.5.0...v0.6.0
 [0.5.0]: https://github.com/noteheim/noteheim/compare/v0.4.0...v0.5.0
 [0.4.0]: https://github.com/noteheim/noteheim/compare/v0.3.0...v0.4.0
 [0.3.0]: https://github.com/noteheim/noteheim/compare/v0.2.0...v0.3.0
