@@ -55,13 +55,15 @@ data class Message(
     val remind_at: Long? = null,
     /** When it was pinned, in ms. */
     val pinned_at: Long? = null,
+    /** When it was put in the archive, in ms. Null for what is in the chat. */
+    val archived_at: Long? = null,
 ) : Shareable
 
 @Serializable data class Preview(val title: String = "", val description: String = "")
 
 /** What is encrypted in [WireMessage.data]. */
 @Serializable
-data class Content(val body: String = "", val files: List<FileInfo> = emptyList(), val preview: Preview? = null, val remind_at: Long? = null, val pinned_at: Long? = null)
+data class Content(val body: String = "", val files: List<FileInfo> = emptyList(), val preview: Preview? = null, val remind_at: Long? = null, val pinned_at: Long? = null, val archived_at: Long? = null)
 
 const val UNREADABLE = "This note can't be decrypted."
 
@@ -83,7 +85,7 @@ data class WireMessage(
     /** With [mine] when that is what was [stored], because the server doesn't send it back. */
     fun open(notes: Notes, mine: Content = Content()): Message {
         val content = if (deleted) Content() else if (data == null) mine else notes.open(id, data) ?: Content(UNREADABLE)
-        return Message(id, content.body, created_at, edited_at, deleted, seq, content.files, content.preview, content.remind_at, content.pinned_at)
+        return Message(id, content.body, created_at, edited_at, deleted, seq, content.files, content.preview, content.remind_at, content.pinned_at, content.archived_at)
     }
 }
 
@@ -96,6 +98,8 @@ data class Op(
     val body: String = "",
     val files: List<FileInfo> = emptyList(),
     val remind_at: Long? = null,
+    /** Null brings it back to the chat. */
+    val archived_at: Long? = null,
     /** Text never waits behind a large upload: each lane is sent in order, independently. */
     val lane: Lane,
     val created_at: Long,
@@ -119,7 +123,7 @@ data class Op(
 /** What somebody has written in a snippet and what isn't in the outbox yet. It comes back if the app or the phone dies. [base] is null for a new one. */
 @Serializable data class Draft(val id: String, val base: String? = null, val body: String)
 
-@Serializable enum class Kind { Create, Edit, Remind, Pin, Delete }
+@Serializable enum class Kind { Create, Edit, Remind, Pin, Archive, Delete }
 
 @Serializable enum class Lane { Text, Upload }
 
@@ -226,22 +230,27 @@ fun overlay(messages: List<Message>, outbox: List<Op>): List<Message> {
         val edited = if (by == null && body == m.body) m else m.copy(body = body, edited_at = by?.created_at ?: m.edited_at, preview = null)
         val remind = mine.lastOrNull { it.kind == Kind.Remind }
         val pin = mine.lastOrNull { it.kind == Kind.Pin }
-        if (remind == null && pin == null) edited
-        else edited.copy(remind_at = if (remind == null) m.remind_at else remind.remind_at, pinned_at = if (pin == null) m.pinned_at else pin.pinned_at)
+        val archive = mine.lastOrNull { it.kind == Kind.Archive }
+        if (remind == null && pin == null && archive == null) edited
+        else edited.copy(
+            remind_at = if (remind == null) m.remind_at else remind.remind_at, pinned_at = if (pin == null) m.pinned_at else pin.pinned_at,
+            archived_at = if (archive == null) m.archived_at else archive.archived_at,
+        )
     }
     val waiting = outbox.filter { it.kind == Kind.Create && it.id !in known }.map { op ->
         val mine = ops.getValue(op.id)
         Message(
             op.id, mine.fold(op.body, ::written), op.created_at, files = op.files,
             remind_at = mine.lastOrNull { it.kind == Kind.Remind }?.remind_at, pinned_at = mine.lastOrNull { it.kind == Kind.Pin }?.pinned_at,
+            archived_at = mine.lastOrNull { it.kind == Kind.Archive }?.archived_at,
         )
     }
     // Everything else in the outbox is newer than what the server has.
     return (stored + waiting).let { all -> if (outbox.any { it.moved }) all.sortedBy { it.created_at } else all }
 }
 
-/** What is pinned, the last one first. */
-fun pinned(pins: List<Message>, outbox: List<Op>) = overlay(pins.filter { !it.deleted }, outbox).filter { it.pinned_at != null }.sortedByDescending { it.pinned_at }
+/** What is pinned in the chat, the last one first. */
+fun pinned(pins: List<Message>, outbox: List<Op>) = overlay(pins.filter { !it.deleted }, outbox).filter { it.pinned_at != null && it.archived_at == null }.sortedByDescending { it.pinned_at }
 
 /** The changes that create these notes on a server, numbered from [n]. */
 fun movedOps(messages: List<Message>, now: Long, n: Long): List<Op> {
@@ -252,7 +261,8 @@ fun movedOps(messages: List<Message>, now: Long, n: Long): List<Op> {
         // Other devices would ring again for the ones that are over.
         val remind = m.remind_at?.takeIf { it > now }?.let { Op(next++, Kind.Remind, m.id, remind_at = it, lane = lane, created_at = now) }
         val pin = m.pinned_at?.let { Op(next++, Kind.Pin, m.id, lane = lane, created_at = now, pinned_at = it) }
-        listOfNotNull(create, remind, pin)
+        val archive = m.archived_at?.let { Op(next++, Kind.Archive, m.id, archived_at = it, lane = lane, created_at = now) }
+        listOfNotNull(create, remind, pin, archive)
     }
 }
 

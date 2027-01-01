@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteStatement
 
 /** The tables, also for the tests. */
 val SCHEMA = listOf(
-    "CREATE TABLE message (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL, json TEXT NOT NULL, remind_at INTEGER, kind INTEGER, pinned_at INTEGER) WITHOUT ROWID",
+    "CREATE TABLE message (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL, json TEXT NOT NULL, remind_at INTEGER, kind INTEGER, pinned_at INTEGER, archived_at INTEGER) WITHOUT ROWID",
     "CREATE INDEX message_order ON message(created_at) WHERE deleted = 0",
     "CREATE INDEX message_remind ON message(remind_at) WHERE remind_at IS NOT NULL",
     "CREATE INDEX message_kind ON message(kind, created_at) WHERE kind IS NOT NULL",
@@ -17,6 +17,7 @@ val SCHEMA = listOf(
     // What the search goes through. In its own table, so that the other queries don't have to read it.
     "CREATE TABLE search (id TEXT PRIMARY KEY, words TEXT NOT NULL) WITHOUT ROWID",
     "CREATE INDEX message_pin ON message(pinned_at) WHERE pinned_at IS NOT NULL",
+    "CREATE INDEX message_archive ON message(created_at) WHERE archived_at IS NOT NULL",
 )
 
 /** From version 0.2 (2), and from what came shortly after it (3). [Db.index] does the rest, because the app would wait for it here with an empty screen. */
@@ -31,10 +32,13 @@ val UPGRADE = listOf(
 val REINDEX = UPGRADE.takeLast(1)
 
 /** From version 0.5 (5) and everything before it. */
-val PINS = listOf("ALTER TABLE message ADD COLUMN pinned_at INTEGER", SCHEMA.last())
+val PINS = listOf("ALTER TABLE message ADD COLUMN pinned_at INTEGER", SCHEMA[SCHEMA.size - 2])
+
+/** From the version with pins (6) and everything before it. */
+val ARCHIVE = listOf("ALTER TABLE message ADD COLUMN archived_at INTEGER", SCHEMA.last())
 
 /** Never replaces a newer version. */
-const val SAVE = "INSERT OR REPLACE INTO message SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (SELECT 1 FROM message WHERE id = ?1 AND seq >= ?3)"
+const val SAVE = "INSERT OR REPLACE INTO message SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8, ?9 WHERE NOT EXISTS (SELECT 1 FROM message WHERE id = ?1 AND seq >= ?3)"
 
 private const val SNIPPET = 1L
 private const val UNTITLED = 2L
@@ -46,13 +50,14 @@ fun kind(m: Message) = if (parseSnippet(m) != null) SNIPPET else if (m.preview?.
 const val FOUND = 500
 
 /** This device's copy of everything. Rows hold the message as JSON next to the columns that are searched by. */
-class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 6) {
+class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 7) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
 
     override fun onCreate(db: SQLiteDatabase) = SCHEMA.forEach(db::execSQL)
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = ((if (from < 4) UPGRADE else if (from < 5) REINDEX else emptyList()) + PINS).forEach(db::execSQL)
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) =
+        ((if (from < 4) UPGRADE else if (from < 5) REINDEX else emptyList()) + (if (from < 6) PINS else emptyList()) + ARCHIVE).forEach(db::execSQL)
 
     /** Fills what [UPGRADE] has added. */
     @Synchronized fun index() {
@@ -89,6 +94,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 6) {
             m.remind_at?.let { sql.bindLong(6, it) }
             kind(m)?.let { sql.bindLong(7, it) }
             m.pinned_at?.let { sql.bindLong(8, it) }
+            m.archived_at?.let { sql.bindLong(9, it) }
             sql.executeInsert()
             index.bindLong(3, m.seq)
             index.index(m)
@@ -99,11 +105,16 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 6) {
     private fun messages(query: String, vararg values: Any): List<Message> = readableDatabase.rawQuery(query, values.map { "$it" }.toTypedArray())
         .use { c -> buildList { while (c.moveToNext()) add(json.decodeFromString<Message>(c.getString(0))) } }
 
-    /** Oldest first. */
-    fun before(time: Long, limit: Int): List<Message> = messages("SELECT json FROM message WHERE deleted = 0 AND created_at < ? ORDER BY created_at DESC LIMIT ?", time, limit).asReversed()
+    /** Everything in the archive, oldest first. */
+    fun archived(): List<Message> = messages("SELECT json FROM message WHERE archived_at IS NOT NULL AND deleted = 0 ORDER BY created_at")
+
+    fun anyArchived(): Boolean = readableDatabase.rawQuery("SELECT 1 FROM message WHERE archived_at IS NOT NULL AND deleted = 0 LIMIT 1", null).use { it.moveToFirst() }
+
+    /** What is in the chat, oldest first. */
+    fun before(time: Long, limit: Int): List<Message> = messages("SELECT json FROM message WHERE deleted = 0 AND archived_at IS NULL AND created_at < ? ORDER BY created_at DESC LIMIT ?", time, limit).asReversed()
 
     /** From [time] on, oldest first. */
-    fun from(time: Long, limit: Int): List<Message> = messages("SELECT json FROM message WHERE deleted = 0 AND created_at >= ? ORDER BY created_at LIMIT ?", time, limit)
+    fun from(time: Long, limit: Int): List<Message> = messages("SELECT json FROM message WHERE deleted = 0 AND archived_at IS NULL AND created_at >= ? ORDER BY created_at LIMIT ?", time, limit)
 
     /** The time of the newest note, 0 without any. */
     fun newest(): Long = readableDatabase.rawQuery("SELECT max(created_at) FROM message WHERE deleted = 0", null).use { c -> if (c.moveToFirst()) c.getLong(0) else 0 }
@@ -127,7 +138,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 6) {
         return readableDatabase.rawQuery("SELECT 1 FROM message WHERE kind = $SNIPPET LIMIT 1", null).use { it.moveToFirst() }
     }
 
-    /** Newest first, with this phone's unsent changes. */
+    /** Newest first, with this phone's unsent changes. Also what is in the archive. */
     fun search(query: String, snippets: Boolean, outbox: List<Op>): List<Message> {
         val wanted = words(query)
         if (wanted.isEmpty() && !snippets) return emptyList()
@@ -181,6 +192,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 6) {
             put("seq", m.seq)
             put("json", json.encodeToString(m))
             put("kind", kind(m))
+            put("archived_at", m.archived_at)
         }
         if (writableDatabase.update("message", row, "id = ? AND seq = ?", arrayOf(m.id, "${m.seq - 1}")) != 1) return false
         writableDatabase.execSQL("INSERT OR REPLACE INTO search VALUES (?, ?)", arrayOf(m.id, searchable(m)))
@@ -193,7 +205,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 6) {
 
     /** Replaces all notes with the changes that create them, in one step, so none can be lost on the way. */
     fun toOutbox(now: Long) = writableDatabase.transaction {
-        for (op in movedOps(before(Long.MAX_VALUE, Int.MAX_VALUE), now, now * 1000)) put(op)
+        for (op in movedOps(messages("SELECT json FROM message WHERE deleted = 0 ORDER BY created_at"), now, now * 1000)) put(op)
         delete("message", null, null)
         delete("search", null, null)
         delete("meta", null, null)

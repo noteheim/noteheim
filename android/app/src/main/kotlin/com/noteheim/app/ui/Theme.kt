@@ -91,6 +91,8 @@ object Icons {
     val alert = icon("M12 8v5M12 16.5v.01M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18")
     val copy = icon("M9 9h11v11H9zM15 9V4H4v11h5")
     val edit = icon("M4 20l1-4L16.5 4.5l3 3L8 19z")
+    val archive = icon("M4 5h16v4H4zM5.500 9v10.500h13V9M10 13h4")
+    val unarchive = icon("M4 5h16v4H4zM5.500 9v10.500h13V9M12 16.500v-5M9.500 13.500l2.500-2.500 2.500 2.500")
     val trash = icon("M5 7h14M10 7V4h4v3M7 7l1 13h8l1-13")
     val download = icon("M12 4v11M7 11l5 5 5-5M5 20h14")
     val select = icon("M12 21a9 9 0 1 0 0-18 9 9 0 0 0 0 18M8 12.5l3 3 5-6")

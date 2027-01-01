@@ -96,7 +96,7 @@
   dialog { display: flex; flex-direction: column; }
   header { flex: none; display: flex; align-items: center; padding: 8px; }
   h1 { flex: 1; margin: 0 0 0 16px; font-size: 20px; font-weight: 650; }
-  .page { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 0 24px 24px; }
+  .page { flex: auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 0 24px 24px; }
   p { margin: 0; font-size: 15px; color: var(--quiet); }
   p.danger { margin-bottom: 12px; color: var(--danger); }
   .why { margin-bottom: 20px; font-size: 16px; color: var(--ink); }

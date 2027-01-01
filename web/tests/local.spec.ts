@@ -147,6 +147,23 @@ test("a reminder rings without a server and then on the other device", async ({ 
   await expect(other.getByTitle("Reminder")).toHaveCount(1);
 });
 
+test("the archive moves to a server too", async ({ server, browser }) => {
+  const app = await start(browser, server);
+  for (const text of ["here", "put away"]) await write(app, text);
+  await expect(saved(app)).toHaveCount(2);
+  await menu(app, "put away", "Archive");
+  await expect(bubbles(app)).toHaveCount(1);
+  await setUpSync(app, server);
+  await expect(saved(app)).toHaveCount(1);
+  const other = await server.device(browser);
+  for (const page of [app, other]) {
+    await expect(bubbles(page)).toHaveText([/here/]);
+    await page.getByRole("button", { name: "Search", exact: true }).click();
+    await page.getByRole("button", { name: "Archive", exact: true }).click();
+    await expect(bubbles(page)).toHaveText([/put away/]);
+  }
+});
+
 test("notes survive when the app is closed in the middle of the sign-in", async ({ server, browser }) => {
   const app = await start(browser, server);
   for (const text of ["one", "two", "three"]) await write(app, text);

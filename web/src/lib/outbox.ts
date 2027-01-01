@@ -108,7 +108,7 @@ export function dropDraft() {
 export async function takeDraft() {
   const draft: Draft | null = JSON.parse(localStorage.getItem("snippet") ?? "null");
   if (!draft) return;
-  const known = store.visible.some((m) => m.id === draft.id) || (await db.getMessage(draft.id));
+  const known = store.notes.some((m) => m.id === draft.id) || (await db.getMessage(draft.id));
   if (draft.base !== null) editList(draft.id, draft.base, draft.body);
   else if (!known) send(draft.body, [], draft.id);
   dropDraft();
@@ -130,6 +130,13 @@ export function remind(id: string, remind_at: number | null) {
 export function pin(id: string, on: boolean) {
   enqueue({ kind: "pin", id, body: "", files: [], pinned_at: on ? Date.now() : null, lane: store.pending(id)?.lane ?? "text" });
   store.track(store.messages.filter((m) => m.id === id));
+}
+
+/** Into the archive, or back to the chat. */
+export function archive(ids: string[], on: boolean) {
+  for (const id of ids) enqueue({ kind: "archive", id, body: "", files: [], archived_at: on ? Date.now() : null, lane: store.pending(id)?.lane ?? "text" });
+  const what = ids.length === 1 ? "Message" : `${ids.length} messages`;
+  ui.say(on ? `${what} archived, search can open the archive` : `${what} moved back to the chat`);
 }
 
 export function remove(id: string) {
@@ -231,6 +238,7 @@ function refuse(lost: [Op, ApiError][]) {
     dequeue([op]);
     if (op.kind === "remind") ui.say("The reminder couldn't be saved");
     if (op.kind === "pin") ui.say(`The message couldn't be ${op.pinned_at ? "" : "un"}pinned`);
+    if (op.kind === "archive") ui.say(op.archived_at ? "The message couldn't be archived" : "The message couldn't be moved back to the chat");
     if (op.base !== undefined) ui.say(`The ${isSnippet(op.body) ? "snippet" : "checklist"} couldn't be saved. ${message}`);
   }
   if (!failed.size) return;
@@ -375,12 +383,13 @@ export async function change(op: Op) {
     if (!edited && m.body === UNREADABLE) throw new ApiError(400, UNREADABLE); // would replace what is there
     const { files } = m;
     const body = written(m.body, op);
-    const content: Pick<Message, "body" | "files" | "preview" | "remind_at" | "pinned_at"> = {
+    const content: Pick<Message, "body" | "files" | "preview" | "remind_at" | "pinned_at" | "archived_at"> = {
       body,
       files,
       preview: edited ? preview(body, files) : m.preview,
       remind_at: reminded ? op.remind_at : m.remind_at,
       pinned_at: op.kind === "pin" ? op.pinned_at : m.pinned_at,
+      archived_at: op.kind === "archive" ? op.archived_at : m.archived_at,
     };
     // What is behind its public link goes along, so the server has to be asked only once.
     const link = store.lists.find((l) => l.id === op.id && l.seq && l.seq === m!.seq);
@@ -444,6 +453,7 @@ async function settle(op: Op): Promise<Message | undefined> {
     m = { ...old!, seq: old!.seq! + 1 };
     if (op.kind === "remind") m.remind_at = op.remind_at;
     else if (op.kind === "pin") m.pinned_at = op.pinned_at;
+    else if (op.kind === "archive") m.archived_at = op.archived_at;
     else {
       const body = written(m.body, op);
       Object.assign(m, { body, ...(!op.quiet && { edited_at: op.created_at }), ...(body !== m.body && { preview: preview(body, m.files) }) });
@@ -485,10 +495,11 @@ export async function moveToOutbox() {
     const lane = m.files.length ? "upload" : "text";
     const create: Op = { n: nextN(), kind: "create", id: m.id, body: m.body, files: m.files, lane, created_at: m.created_at, moved: true };
     const change = { id: m.id, body: "", files: [], lane, created_at: Date.now() } satisfies Partial<Op>;
-    const ops = [create];
+    const ops: Op[] = [create];
     // Other devices would ring again for the ones that are over.
     if (future(m.remind_at)) ops.push({ ...change, n: nextN(), kind: "remind", remind_at: m.remind_at });
     if (m.pinned_at) ops.push({ ...change, n: nextN(), kind: "pin", pinned_at: m.pinned_at });
+    if (m.archived_at) ops.push({ ...change, n: nextN(), kind: "archive", archived_at: m.archived_at });
     return ops;
   });
   if (!messages || !(await db.toOutbox(ops))) {
