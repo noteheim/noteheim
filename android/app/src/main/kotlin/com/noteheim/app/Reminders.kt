@@ -7,7 +7,10 @@ import android.app.PendingIntent
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.net.Uri
 import android.os.Build
+import android.provider.Settings
+import androidx.annotation.RequiresApi
 import androidx.core.app.NotificationCompat
 import androidx.work.Constraints
 import androidx.work.CoroutineWorker
@@ -60,14 +63,24 @@ fun canRing(context: Context) = context.getSystemService(NotificationManager::cl
     areNotificationsEnabled() && getNotificationChannel(CHANNEL)?.importance != NotificationManager.IMPORTANCE_NONE
 }
 
+/**
+ * False when reminders can ring late, until exact alarms are allowed in the settings of the phone. They always are in the
+ * APK, except on Android 12, where they can be turned off. In the app from Google Play they start turned off from Android 14 on.
+ */
+fun exact(context: Context) = Build.VERSION.SDK_INT < 31 || context.getSystemService(AlarmManager::class.java).canScheduleExactAlarms()
+
+/** Where they are allowed. Only when [exact] is false, older versions don't have it. */
+@RequiresApi(31)
+fun allowExact(context: Context) =
+    context.startActivity(Intent(Settings.ACTION_REQUEST_SCHEDULE_EXACT_ALARM, Uri.fromParts("package", context.packageName, null)))
+
 /** Null when there is nothing to wait for. */
 fun alarm(context: Context, at: Long?) {
     val alarms = context.getSystemService(AlarmManager::class.java)
     val intent = PendingIntent.getBroadcast(context, 0, Intent(context, ReminderReceiver::class.java), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
     when {
         at == null -> alarms.cancel(intent)
-        // Only on Android 12 it can be turned off in the settings.
-        Build.VERSION.SDK_INT < 31 || alarms.canScheduleExactAlarms() -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
+        exact(context) -> alarms.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
         else -> alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, at, intent)
     }
 }
@@ -92,7 +105,7 @@ private fun show(context: Context, manager: NotificationManager, m: Message) {
     manager.notify(m.id, 0, notification)
 }
 
-/** The alarm. Android forgets it when the phone restarts and when the app is updated, so it's set again then. */
+/** The alarm. Android forgets it when the phone restarts and when the app is updated, so it's set again then, and once exact ones are allowed. */
 class ReminderReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val result = goAsync()

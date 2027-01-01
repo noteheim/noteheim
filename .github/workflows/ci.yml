@@ -197,6 +197,7 @@ jobs:
             if unzip -p ./*.aab 'base/dex/*.dex' | grep -ac "$s"; then echo "$s is in the bundle"; exit 1; fi
           done
           if unzip -p ./*.aab base/manifest/AndroidManifest.xml | grep -ac REQUEST_INSTALL_PACKAGES; then echo "It may install apps"; exit 1; fi
+          if unzip -p ./*.aab base/manifest/AndroidManifest.xml | grep -ac USE_EXACT_ALARM; then echo "Only calendars and alarm clocks may have this"; exit 1; fi
       - uses: actions/upload-artifact@v7
         with: { name: google-play, path: "*.aab", if-no-files-found: error }
 
