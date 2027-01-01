@@ -491,7 +491,7 @@
   dialog { display: flex; flex-direction: column; }
   header { flex: none; display: flex; align-items: center; padding: 8px; }
   /* Scrolls instead of the dialog, so its scrollbar isn't mistaken for a click next to the dialog. */
-  .page { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 0 20px 8px; }
+  .page { flex: auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; padding: 0 20px 8px; }
   h1 { flex: 1; margin: 0 0 0 12px; font-size: 20px; font-weight: 650; }
   header .icon-button + h1 { margin-left: 4px; }
   h2 { margin: 0; font-size: 16px; font-weight: 600; }

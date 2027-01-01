@@ -90,6 +90,8 @@ object Repo {
 
     val me = MutableStateFlow<Me?>(null)
     val messages = MutableStateFlow<List<Message>>(emptyList())
+    /** Everything in the archive, oldest first, while it's open. */
+    val archive = MutableStateFlow<List<Message>?>(null)
     val outbox = MutableStateFlow<List<Op>>(emptyList())
     val online = MutableStateFlow(false)
 
@@ -490,12 +492,14 @@ object Repo {
             if (atStart) Long.MIN_VALUE else have.firstOrNull()?.created_at ?: Long.MIN_VALUE,
             if (atEnd.value) Long.MAX_VALUE else have.lastOrNull()?.created_at ?: Long.MAX_VALUE,
         )
+        archive.update { all -> all?.let { merge(it, incoming.filter { m -> m.deleted || m.archived_at != null || all.any { a -> a.id == m.id } }, Long.MIN_VALUE) } }
     }
 
     private fun hide(id: String) {
         shown++
         gone.update { it + id }
         messages.update { all -> all.filter { it.id != id } }
+        archive.update { all -> all?.filter { it.id != id } }
     }
 
     /** Nothing is known to be on this phone anymore. */
@@ -504,6 +508,7 @@ object Repo {
         gone.value = emptySet()
         messages.value = emptyList()
         pins.value = emptyMap()
+        archive.value = null
         cursor = 0
         complete.value = false
         atStart = false
@@ -568,7 +573,7 @@ object Repo {
             return
         }
         // The server ignores it if the note has changed in the meantime. The result arrives through the socket.
-        val data = withContext(Dispatchers.Default) { notes.seal(m.id, Content(m.body, m.files, m.preview, m.remind_at, m.pinned_at)) }
+        val data = withContext(Dispatchers.Default) { notes.seal(m.id, Content(m.body, m.files, m.preview, m.remind_at, m.pinned_at, m.archived_at)) }
         api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to data, "seq" to m.seq, "push_at" to pushAt(future(m.remind_at))))
     }
 
@@ -617,6 +622,12 @@ object Repo {
         }
     }
 
+    suspend fun openArchive() {
+        // One that was just archived isn't marked in the database yet.
+        val waiting = outbox.value.filter { it.kind == Kind.Archive }.map { it.id }
+        archive.value = read { (archived() + waiting.mapNotNull(::get).filter { !it.deleted }).distinctBy { it.id }.sortedBy { it.created_at } }
+    }
+
     /** A page of what is before the messages that are loaded. */
     suspend fun loadOlder(): Unit = window.withLock {
         val oldest = messages.value.firstOrNull()
@@ -656,13 +667,15 @@ object Repo {
         atEnd.value = true
     }
 
-    /** With [snippets] only those, and all of them without a [q]. */
-    suspend fun search(q: String, snippets: Boolean = false): List<Message> {
+    /** With [snippets] only those, and all of them without a [q]. Also what is in the archive. */
+    suspend fun search(q: String, snippets: Boolean): List<Message> {
         val mine = outbox.value
         return withContext(Dispatchers.IO) { db.search(q, snippets, mine) }
     }
 
     suspend fun anySnippet() = outbox.value.any { parseSnippet(it.body) != null } || withContext(Dispatchers.IO) { db.anySnippet() }
+
+    suspend fun anyArchived() = outbox.value.any { it.archived_at != null } || withContext(Dispatchers.IO) { db.anyArchived() }
 
     private fun expired(e: ApiException): Boolean {
         if (e.status != 401) return false
@@ -749,10 +762,10 @@ object Repo {
     private val running = HashSet<Lane>()
     private val sending = HashMap<String, Job>()
 
-    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false, base: String? = null, shrink: Map<String, Shape> = emptyMap(), pinnedAt: Long? = null) {
+    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false, base: String? = null, shrink: Map<String, Shape> = emptyMap(), pinnedAt: Long? = null, archivedAt: Long? = null) {
         val now = System.currentTimeMillis()
         last = maxOf(last + 1, now * 1000)
-        val op = Op(last, kind, id, body, files, remindAt, lane, now, quiet = quiet, base = base, shrink = shrink, pinned_at = pinnedAt)
+        val op = Op(last, kind, id, body, files, remindAt, archivedAt, lane, now, quiet = quiet, base = base, shrink = shrink, pinned_at = pinnedAt)
         outbox.update { it + op }
         scope.launch(disk) { db.put(op) }
         pump(lane)
@@ -829,6 +842,14 @@ object Repo {
     fun pin(id: String, on: Boolean) {
         enqueue(Kind.Pin, id, "", emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, pinnedAt = if (on) System.currentTimeMillis() else null)
         track(messages.value.filter { it.id == id })
+    }
+
+    /** Into the archive, or back to the chat. */
+    fun archive(ids: Collection<String>, on: Boolean) {
+        val at = if (on) System.currentTimeMillis() else null
+        for (id in ids) enqueue(Kind.Archive, id, "", emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, archivedAt = at)
+        val what = if (ids.size == 1) "Message" else "${ids.size} messages"
+        say(context, if (on) "$what archived, search can open the archive" else "$what moved back to the chat")
     }
 
     /** As the server has it. */
@@ -928,6 +949,7 @@ object Repo {
             dequeue(listOf(op))
             if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
             if (op.kind == Kind.Pin) say(context, "The message couldn't be ${if (op.pinned_at == null) "un" else ""}pinned")
+            if (op.kind == Kind.Archive) say(context, if (op.archived_at != null) "The message couldn't be archived" else "The message couldn't be moved back to the chat")
             if (op.base != null) notice.value = "The ${if (parseSnippet(op.body) == null) "checklist" else "snippet"} couldn't be saved. ${e.message}"
             return
         }
@@ -1060,6 +1082,7 @@ object Repo {
         val body = written(old.body, op)
         val m = if (op.kind == Kind.Remind) old.copy(remind_at = op.remind_at, seq = old.seq + 1)
         else if (op.kind == Kind.Pin) old.copy(pinned_at = op.pinned_at, seq = old.seq + 1)
+        else if (op.kind == Kind.Archive) old.copy(archived_at = op.archived_at, seq = old.seq + 1)
         else old.copy(body = body, edited_at = if (op.quiet) old.edited_at else op.created_at, preview = if (body == old.body) old.preview else preview(body, old.files), seq = old.seq + 1)
         keep(listOf(m))
     }
@@ -1117,6 +1140,7 @@ object Repo {
             val content = Content(
                 body, m.files, if (edited) preview(body, m.files) else m.preview,
                 if (reminded) op.remind_at else m.remind_at, if (op.kind == Kind.Pin) op.pinned_at else m.pinned_at,
+                if (op.kind == Kind.Archive) op.archived_at else m.archived_at,
             )
             // A new reminder is sent even if it's due already, because this phone may have been offline until now.
             val pushAt = pushAt(if (reminded) op.remind_at else future(m.remind_at))

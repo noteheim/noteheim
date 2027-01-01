@@ -117,11 +117,11 @@
 <style>
   dialog { --top: min(8dvh, 70px); width: min(100%, 460px); max-width: none; max-height: calc(100dvh - 2 * var(--top)); margin: var(--top) auto auto; padding: 0; border: 0; border-radius: 16px; background: var(--bar); color: var(--ink); overflow: hidden; }
   dialog, form { display: flex; flex-direction: column; }
-  form { flex: 1; min-height: 0; }
+  form { flex: auto; min-height: 0; }
   header { flex: none; display: flex; align-items: center; gap: 8px; padding: 12px 12px 10px 20px; }
   header button { min-height: 40px; }
   h1 { flex: 1; margin: 0; font-size: 20px; font-weight: 650; }
-  .page { flex: 1; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; display: grid; gap: 14px; padding: 4px 20px 20px; }
+  .page { flex: auto; min-height: 0; overflow: hidden auto; overscroll-behavior: contain; display: grid; gap: 14px; padding: 4px 20px 20px; }
   .question { font-weight: 600; }
   fieldset { display: grid; gap: 8px; min-width: 0; margin: 0; padding: 0; border: 0; }
   legend { padding: 0 0 6px; font-size: 14px; color: var(--quiet); }

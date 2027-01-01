@@ -7,7 +7,7 @@
   import { parsePlace, readable } from "../lib/geo";
   import { parsePoll } from "../lib/poll";
   import { store } from "../lib/store.svelte";
-  import { remove } from "../lib/outbox";
+  import { archive, remove } from "../lib/outbox";
   import { clock, excerpt, fold, matcher } from "../lib/text";
   import type { Message } from "../lib/types";
   import { fade, grow, move, ui } from "../lib/ui.svelte";
@@ -43,6 +43,8 @@
   /** Only snippets, also all of them. There is a button for it when there are any. */
   let only = $state(false);
   let any = $state(false);
+  /** Something is in the archive, so there is a button that opens it. */
+  let stashed = $state(false);
   let input = $state<HTMLInputElement>();
   let panel = $state<HTMLElement>();
   let list = $state<HTMLElement>();
@@ -54,9 +56,25 @@
   /** The times of the first and last note that is drawn. No browser can lay out 100,000 notes, so a jump far back draws only what is around it. */
   let from = $state(-Infinity);
   let to = $state(Infinity);
+  /** The archive is open, and not the chat. */
+  const archived = $derived(!!store.archive);
   const drawn = $derived(from === -Infinity && to === Infinity ? store.visible : store.visible.filter((m) => m.created_at >= from && m.created_at <= to));
   // So many come at once only when this device has just got an account and all its notes wait to be sent.
   let count = 0;
+  let was = false;
+  $effect.pre(() => {
+    if (archived === was) return;
+    was = archived;
+    untrack(() => {
+      ui.selected = new Set();
+      last = undefined;
+      unseen = false;
+      from = store.visible.at(-PART)?.created_at ?? -Infinity;
+      to = Infinity;
+      move(scroller, { opacity: [0, 1] }, 200);
+      void tick().then(() => toBottom()).then(look);
+    });
+  });
   $effect.pre(() => {
     const { length } = store.visible;
     if (length > count + 10 * PART && untrack(() => from) === -Infinity) from = store.visible.at(-PART)!.created_at;
@@ -203,11 +221,14 @@
       seen?.observe(end);
     }
   }
+  // Everything that has come so far may be in the archive.
+  $effect(() => void (store.complete && look()));
   async function older() {
     if (from !== -Infinity) {
       const first = store.visible.findIndex((m) => m.created_at >= from);
       from = store.visible[first - PART]?.created_at ?? -Infinity;
-    } else {
+    } else if (archived) return;
+    else {
       const oldest = store.messages[0];
       await store.loadOlder();
       if (store.messages[0] === oldest) return;
@@ -258,15 +279,22 @@
   /** The matches as they are on this device now: with unsent edits, and without the deleted ones. */
   const found = $derived.by(() => {
     if (!results) return [];
-    const here = new Map(store.visible.map((m) => [m.id, m]));
+    const here = new Map(store.notes.map((m) => [m.id, m]));
     const oldest = store.messages[0]?.created_at ?? Infinity;
-    return results.flatMap((m) => here.get(m.id) ?? (m.created_at < oldest && !store.gone.has(m.id) ? m : []));
+    const gone = new Set(store.outbox.flatMap((o) => (o.kind === "delete" ? o.id : [])));
+    return results.flatMap((m) => here.get(m.id) ?? (m.created_at < oldest && !store.gone.has(m.id) && !gone.has(m.id) ? m : []));
   });
   const index = $derived(Math.min(at, found.length - 1));
   const current = $derived<Message | undefined>(found[index]);
 
   // Already while the first letters are typed.
-  $effect(() => void (searching && store.all(true).then((all) => (any = all.some((m) => !m.files.length && isSnippet(m.body))))));
+  $effect(() => {
+    if (searching) void store.all(true).then((all) => {
+      any = all.some((m) => !m.files.length && isSnippet(m.body));
+      stashed = all.some((m) => m.archived_at);
+    });
+  });
+  const shelf = $derived(stashed && !archived && !results);
 
   let asked = 0;
   let shown = "";
@@ -293,7 +321,7 @@
       const same = found.findIndex((m) => m.id === reading);
       if (same >= 0) return void (at = same);
       rows = 100;
-      void go(0);
+      void go(0, false);
     }, 150);
     return () => clearTimeout(timer);
   });
@@ -313,13 +341,18 @@
       : d.toLocaleDateString([], { dateStyle: "short" });
   }
 
-  /** Shows a match in the chat. Higher numbers are older. */
-  async function go(to: number) {
+  /** Shows a match in the chat or in the archive. Higher numbers are older. Only typing doesn't `turn` from one to the other. */
+  async function go(to: number, turn = true) {
     if (!found[to]) return;
     at = to;
     const m = found[to];
     await tick();
     list?.children[to]?.scrollIntoView({ block: "nearest" });
+    if (!m.archived_at === archived) {
+      if (!turn) return;
+      await show(!!m.archived_at);
+      await tick();
+    }
     if (!(await reach(m.created_at))) return;
     const el = document.getElementById(`m-${m.id}`);
     if (!el) return;
@@ -337,7 +370,7 @@
   /** Loads the history back to a moment and draws what is around it. False if another jump started in the meantime. */
   async function reach(time: number) {
     const mine = ++jumps;
-    while (mine === jumps && !store.atStart && store.messages[0]?.created_at >= time) {
+    while (mine === jumps && !archived && !store.atStart && store.messages[0]?.created_at >= time) {
       if (from === -Infinity) from = store.messages[0].created_at; // what is loaded now isn't drawn yet
       await store.loadOlder(time);
     }
@@ -365,16 +398,21 @@
   // Runs again with every change until the note is here. The app may have been opened by a reminder from another device.
   $effect(() => {
     const id = ui.reveal;
-    const here = store.visible.find((m) => m.id === id);
+    const here = store.notes.find((m) => m.id === id);
     if (id) void untrack(() => reveal(id, here));
   });
   async function reveal(id: string, here?: Message) {
-    const m = here ?? (await getMessage(id));
+    const stored = here ?? (await getMessage(id));
+    const m = here ?? (stored && store.overlay([stored]).find((m) => m.id === id));
     if (!m || m.deleted || ui.reveal !== id) return;
     ui.reveal = "";
     ui.settings = false;
     ui.viewing = null;
     closeSearch();
+    if (!m.archived_at === archived) {
+      await show(!!m.archived_at);
+      await tick();
+    }
     if (!(await reach(m.created_at))) return;
     document.getElementById(`m-${id}`)?.scrollIntoView({ block: "center" });
     scrolled = scroller.scrollTop;
@@ -421,6 +459,15 @@
     jumps++;
   }
 
+  async function show(archive: boolean) {
+    if (archive) await store.openArchive();
+    else store.archive = null;
+  }
+  function archiveSelected() {
+    archive([...ui.selected], !archived);
+    ui.selected = new Set();
+  }
+
   const selected = $derived(store.visible.filter((m) => ui.selected.has(m.id)));
   // One of them may be deleted on another device.
   $effect(() => {
@@ -450,6 +497,7 @@
       if (pinning) pinning = false;
       else if (ui.selected.size) ui.selected = new Set();
       else if (searching) closeSearch();
+      else if (archived) void show(false);
     }
   }
 
@@ -471,12 +519,12 @@
 {#snippet row(m: Message, title: string, said: string, chosen: boolean, onclick: () => void)}
   <li>
     <button aria-current={chosen} title={text(m).slice(0, 600)} {onclick}>
-      <span>{#if title}<b>{title}</b>&ensp;{/if}{said}</span><time datetime={new Date(m.created_at).toISOString()}>{shortDate(m.created_at)}</time>
+      <span>{#if title}<b>{title}</b>&ensp;{/if}{said}</span>{#if m.archived_at}<i role="img" aria-label="In the archive" title="In the archive"><Icon name="archive" size={16} /></i>{/if}<time datetime={new Date(m.created_at).toISOString()}>{shortDate(m.created_at)}</time>
     </button>
   </li>
 {/snippet}
 
-{#if !gtk || searching || ui.selected.size}
+{#if !gtk || archived || searching || ui.selected.size}
 <header data-tauri-drag-region="deep" transition:grow>
   {#if ui.selected.size}
     <div class="column" in:fade>
@@ -484,6 +532,7 @@
       <h1>{ui.selected.size} selected</h1>
       <div class="tools">
         <button class="icon-button" aria-label="Copy text" disabled={!chosen} onclick={copySelected}><Icon name="copy" /></button>
+        <button class="icon-button" aria-label={archived ? "Unarchive" : "Archive"} onclick={archiveSelected}><Icon name={archived ? "unarchive" : "archive"} /></button>
         <button class="icon-button" aria-label="Delete" onclick={deleteSelected}><Icon name="trash" /></button>
       </div>
     </div>
@@ -509,6 +558,12 @@
           onclick={(e) => { listing = false; try { e.currentTarget.showPicker(); } catch { /* the browser opens it by itself */ } }}
         />
       </label>
+    </div>
+  {:else if archived}
+    <div class="column" in:fade>
+      <button class="icon-button" aria-label="Back to the chat" onclick={() => show(false)}><Icon name="back" /></button>
+      <h1>Archive</h1>
+      <div class="tools"><button class="icon-button" aria-label="Search" onclick={openSearch}><Icon name="search" /></button></div>
     </div>
   {:else}
     <div class="column" in:fade>
@@ -537,7 +592,8 @@
       <!-- With the list of matches open, there is room to bring even the oldest note out from under it. -->
       <div bind:this={top} style:height={results && listing ? "45vh" : null}></div>
       {#if !store.visible.length}
-        {#if store.local || store.complete}<p class="empty">Write something down, or drop a file here.{store.local ? "" : " It shows up on all your devices."}</p>
+        {#if archived}<p class="empty">Nothing is archived. Choose "Archive" in the menu of a message, and it moves from the chat to here.</p>
+        {:else if (store.local || store.complete) && store.atStart}<p class="empty">Write something down, or drop a file here.{store.local ? "" : " It shows up on all your devices."}</p>
         {:else}<p class="empty late">Loading your notes…</p>{/if}
       {/if}
       {#each days as day (day.key)}
@@ -549,9 +605,12 @@
       <div bind:this={bottom}></div>
     </div>
   </div>
-  {#if searching && (results ? listing : any)}
+  {#if searching && (results ? listing : any || shelf)}
     <div class="column results" bind:this={panel} out:fade onscroll={() => panel!.scrollHeight - panel!.scrollTop < panel!.clientHeight + 600 && rows < found.length && (rows += 100)}>
-      {#if any}<div class="kinds"><button aria-pressed={only} onclick={() => { only = !only; listing = true; if (!isTouch) input?.focus(); }}><Icon name="snippet" size={18} />Snippets</button></div>{/if}
+      {#if any || shelf}<div class="kinds">
+        {#if any}<button aria-pressed={only} onclick={() => { only = !only; listing = true; if (!isTouch) input?.focus(); }}><Icon name="snippet" size={18} />Snippets</button>{/if}
+        {#if shelf}<button onclick={() => { closeSearch(); void show(true); }}><Icon name="archive" size={18} />Archive</button>{/if}
+      </div>{/if}
       {#if found.length}
         <ul aria-label="Matches" bind:this={list}>
           {#each found.slice(0, Math.max(rows, index + 2)) as m, i (m.id)}
@@ -575,7 +634,8 @@
   <button class={["icon-button", "jump", { away: away || to !== Infinity, unseen }]} aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
 </div>
 
-<Composer signIn={signedOut} />
+<!-- Only hidden, because it has what somebody is writing. In the archive it's there for changes. -->
+<div class="composer" hidden={archived && !ui.editing}><Composer signIn={signedOut} /></div>
 <!-- Each time with another key, or what is opened next would get a dialog that is still closing. -->
 {#key ui.menu}{#if ui.menu}<Menu {...ui.menu} />{/if}{/key}
 {#key ui.reminding && {}}{#if dialogs && ui.reminding}<dialogs.Remind message={ui.reminding} />{/if}{/key}
@@ -590,6 +650,7 @@
 {#key ui.plans !== null && {}}{#if ui.plans !== null}{#await import("./Plans.svelte") then { default: Plans }}<Plans />{/await}{/if}{/key}
 
 <style>
+  .composer:not([hidden]) { display: contents; }
   .column { width: 100%; max-width: 760px; margin: 0 auto; }
   header { flex: none; background: var(--bar); padding-top: env(safe-area-inset-top); z-index: 2; }
   header .column { display: flex; align-items: center; min-height: 54px; padding: 0 6px; }
@@ -635,8 +696,9 @@
   .results button span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
   .results time { flex: none; font-size: 13px; color: var(--quiet); }
   .results [aria-current="true"] { background: color-mix(in srgb, var(--marigold) 26%, transparent); }
+  .results i { flex: none; align-self: center; display: flex; color: var(--quiet); }
   .results b { font-weight: 600; }
-  .results .kinds { padding: 8px 12px; border-bottom: 1px solid var(--line); }
+  .results .kinds { display: flex; gap: 8px; padding: 8px 12px; border-bottom: 1px solid var(--line); }
   .kinds:last-child { border: 0; }
   .results .kinds button { width: auto; min-height: 36px; padding: 0 14px 0 10px; align-items: center; gap: 7px; border-radius: 18px; background: var(--field); font-size: 15px; }
   .results .kinds [aria-pressed="true"] { background: var(--marigold); color: var(--on-marigold); }

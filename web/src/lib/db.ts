@@ -8,7 +8,7 @@ import { ui } from "./ui.svelte";
  */
 const opened: Promise<IDBDatabase | null> = new Promise((resolve) => {
   try {
-    const req = indexedDB.open("noteheim", 3);
+    const req = indexedDB.open("noteheim", 4);
     req.onupgradeneeded = ({ oldVersion }) => {
       const db = req.result;
       if (!oldVersion) {
@@ -23,7 +23,8 @@ const opened: Promise<IDBDatabase | null> = new Promise((resolve) => {
         messages.createIndex("remind_at", "remind_at");
         messages.createIndex("title", "preview.title");
       }
-      messages.createIndex("pinned_at", "pinned_at");
+      if (oldVersion < 3) messages.createIndex("pinned_at", "pinned_at");
+      messages.createIndex("archived_at", "archived_at");
     };
     req.onsuccess = () => {
       // Another tab has a newer version of the app and waits for this one.
@@ -90,6 +91,7 @@ export const getMessage = (id: string) => tx<Message>(["messages"], "readonly", 
 /** Those that have a reminder, also an old one. */
 export const withReminder = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("remind_at").getAll())) ?? [];
 export const withPin = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("pinned_at").getAll())) ?? [];
+export const archived = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("archived_at").getAll())) ?? [];
 /** Single links whose page nobody could open yet. */
 export const withoutTitle = async () => (await tx<Message[]>(["messages"], "readonly", (t) => t.objectStore("messages").index("title").getAll(""))) ?? [];
 /** Oldest first, or undefined when the browser refuses storage. */

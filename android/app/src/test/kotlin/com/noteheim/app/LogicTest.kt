@@ -184,7 +184,7 @@ class LogicTest {
                 execute("INSERT INTO message VALUES ('a', 1, 1, 0, '${json.encodeToString(a)}', 50)")
                 execute("INSERT INTO outbox VALUES (1, '${json.encodeToString(unsent)}')")
                 execute("INSERT INTO meta VALUES ('cursor', 7)")
-                (UPGRADE + PINS).forEach(::execute)
+                (UPGRADE + PINS + ARCHIVE).forEach(::execute)
                 assertEquals(a, json.decodeFromString<Message>(rows("SELECT json FROM message WHERE id = 'a' AND remind_at = 50 AND kind IS NULL").single().single()))
                 assertEquals(unsent, json.decodeFromString<Op>(rows("SELECT json FROM outbox").single().single()))
                 assertEquals(listOf(listOf("cursor", "7"), listOf("unindexed", "1")), rows("SELECT * FROM meta ORDER BY key"))
@@ -198,7 +198,7 @@ class LogicTest {
             }
             // A newer version replaces the old one, and an older one changes nothing.
             fun save(m: Message) = db.prepareStatement(SAVE).run {
-                listOf(m.id, m.created_at, m.seq, if (m.deleted) 1 else 0, json.encodeToString(m), m.remind_at, kind(m), m.pinned_at).forEachIndexed { i, v -> setObject(i + 1, v) }
+                listOf(m.id, m.created_at, m.seq, if (m.deleted) 1 else 0, json.encodeToString(m), m.remind_at, kind(m), m.pinned_at, m.archived_at).forEachIndexed { i, v -> setObject(i + 1, v) }
                 executeUpdate()
             }
             assertEquals(listOf(0, 1, 0, 1), listOf(a.copy(body = "same"), a.copy(seq = 3), a.copy(seq = 2), message("c", 1)).map(::save))
@@ -229,6 +229,20 @@ class LogicTest {
         assertEquals(listOf("b" to "b", "a" to "new"), pinned(notes, ops).map { it.id to it.body })
         assertEquals(9L, pinned(notes, listOf(op(1, Kind.Pin, "a").copy(pinned_at = 11))).first().remind_at)
         assertEquals(listOf("c"), pinned(notes, listOf(op(1, Kind.Delete, "a"))).map { it.id })
+        assertEquals(listOf("a"), pinned(notes, listOf(op(1, Kind.Archive, "c").copy(archived_at = 12))).map { it.id })
+    }
+
+    @Test
+    fun theArchiveIsPartOfTheNote() {
+        fun archive(n: Long, id: String, at: Long?) = op(n, Kind.Archive, id).copy(archived_at = at)
+        val notes = listOf(message("a", 1), message("b", 2).copy(archived_at = 5, remind_at = 9))
+        val ops = listOf(archive(1, "a", 7), op(2, Kind.Edit, "a", "edited"), archive(3, "b", 8), archive(4, "b", null), op(5, Kind.Create, "c"), archive(6, "c", 9))
+        assertEquals(listOf(7L, null, 9L), overlay(notes, ops).map { it.archived_at })
+        assertEquals(listOf("edited", 9L), overlay(notes, ops).let { listOf(it[0].body, it[1].remind_at) })
+        // It comes along to a server.
+        val moved = movedOps(notes, now = 100, n = 1)
+        assertEquals(listOf(Kind.Create, Kind.Create, Kind.Archive), moved.map { it.kind })
+        assertEquals(listOf(null, 5L), overlay(emptyList(), moved).map { it.archived_at })
     }
 
     @Test

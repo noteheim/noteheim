@@ -172,7 +172,7 @@ async function transcribe({ id, file }: Job) {
 }
 
 const blank = async (id: string) => {
-  const m = store.visible.find((m) => m.id === id) ?? (await db.getMessage(id));
+  const m = store.notes.find((m) => m.id === id) ?? (await db.getMessage(id));
   return !!m && !m.deleted && !m.body;
 };
 

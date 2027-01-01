@@ -90,7 +90,7 @@ export function stopLive(id: string, body = "") {
   const mine = here?.id === id ? here : null;
   // Positions that nobody has seen stay here.
   const place = mine ? (mine.sent ?? null) : (newest[id] ?? null);
-  const note = parsePlace(store.visible.find((m) => m.id === id)?.body ?? body);
+  const note = parsePlace(store.notes.find((m) => m.id === id)?.body ?? body);
   const end = place ?? note;
   if (end) {
     amend(id, formatPlace({ ...end, live: now, at: end.at ?? now }));
@@ -138,7 +138,7 @@ export async function resumeLive() {
 
 /** It may have been stopped or deleted on another device, or this one was signed out. */
 async function check(id: string) {
-  const m = store.visible.find((m) => m.id === id) ?? (await db.getMessage(id));
+  const m = store.notes.find((m) => m.id === id) ?? (await db.getMessage(id));
   if (read()?.id !== id) return ((here = read()), finish());
   if (!store.pending(id) && (!m || m.deleted || parsePlace(m.body)?.live !== here?.place.live)) return (keep(null), finish());
   tick();

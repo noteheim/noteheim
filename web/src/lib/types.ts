@@ -24,7 +24,7 @@ export interface Preview {
 /** A message as the server has it. */
 export interface WireMessage {
   id: string;
-  /** The encrypted `body`, `files`, `preview`, `remind_at` and `pinned_at`. Missing when deleted, and in answers to whoever has just sent it. */
+  /** The encrypted `body`, `files`, `preview`, `remind_at`, `pinned_at` and `archived_at`. Missing when deleted, and in answers to whoever has just sent it. */
   data?: string;
   created_at: number;
   edited_at?: number;
@@ -47,18 +47,22 @@ export interface Message {
   remind_at?: number | null;
   /** When it was pinned, in ms. */
   pinned_at?: number | null;
+  /** When it was put in the archive, in ms. Missing for what is in the chat. */
+  archived_at?: number | null;
 }
 
 /** A change waiting to reach the server. */
 export interface Op {
   /** Position in the queue. */
   n: number;
-  kind: "create" | "edit" | "remind" | "pin" | "delete";
+  kind: "create" | "edit" | "remind" | "pin" | "archive" | "delete";
   id: string;
   body: string;
   files: FileInfo[];
   remind_at?: number | null;
   pinned_at?: number | null;
+  /** Null brings it back to the chat. */
+  archived_at?: number | null;
   /** Written by the app and not by a person: a transcript, or the end of a live location. It isn't marked as edited, and never replaces what somebody wrote. */
   quiet?: true;
   /** What the note said before this change, so that it can be merged with other changes. */

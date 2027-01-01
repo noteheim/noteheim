@@ -16,7 +16,7 @@
   const opened = ui.snippet;
   // svelte-ignore state_referenced_locally
   const id = old ?? uuid();
-  const note = $derived(store.visible.find((m) => m.id === id));
+  const note = $derived(store.notes.find((m) => m.id === id));
   const op = $derived(store.pending(id));
   const read = (body: string): Snippet => parseSnippet(body = body.replace(/\r\n?/g, "\n")) ?? { title: "", text: body };
 

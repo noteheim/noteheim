@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount, tick, untrack } from "svelte";
+  import { flushSync, onMount, tick, untrack } from "svelte";
   import type { Edits } from "../lib/edit";
   import { blur, estimate, formatDuration, formatSize, isVideo, pick, transparent, type Prepared } from "../lib/media";
   import { isTouch, onNativeFiles, pastedFiles, sharedContent } from "../lib/platform";
@@ -126,7 +126,7 @@
   async function goOn() {
     if (!unfinished) return;
     const { id, text: body } = unfinished;
-    const old = store.visible.find((m) => m.id === id) ?? (await getMessage(id));
+    const old = store.notes.find((m) => m.id === id) ?? (await getMessage(id));
     const m = store.overlay(old && !old.deleted ? [old] : []).find((m) => m.id === id);
     if (m && m.body !== body.trim()) ui.editing = m;
     else {
@@ -139,6 +139,7 @@
 
   async function add(files: File[]) {
     if (!files.length) return;
+    if (!ui.editing) store.archive = null; // new notes are in the chat
     if (ui.editing) ui.say("Files go in a new note, after you save or cancel this change", 5000);
     preparing++;
     try {
@@ -243,6 +244,7 @@
   }
 
   function insert(s: string) {
+    if (!ui.editing && store.archive) (store.archive = null), flushSync();
     input.focus();
     // execCommand keeps the browser's undo history, which setting the value would erase.
     if (!document.execCommand("insertText", false, s)) input.setRangeText(s, input.selectionStart, input.selectionEnd, "end");
@@ -252,7 +254,7 @@
   // Typing anywhere starts a note.
   function typeAnywhere(e: KeyboardEvent) {
     if (e.key === "Escape" && picker && !elsewhere()) return (picker = false), input.focus();
-    if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey || elsewhere() || recording || adding || ui.menu || ui.selected.size) return;
+    if (e.key.length !== 1 || e.metaKey || e.ctrlKey || e.altKey || elsewhere() || (store.archive && !ui.editing) || recording || adding || ui.menu || ui.selected.size) return;
     if (e.key === " " && document.activeElement?.matches("button, a, audio, video")) return;
     input.focus();
   }
