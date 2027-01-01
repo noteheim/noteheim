@@ -11,7 +11,7 @@
   import { speech, startTranscript, stopTranscript } from "../lib/speech.svelte";
   import type { Shareable } from "../lib/linked";
   import { store } from "../lib/store.svelte";
-  import { editList, pin, remove } from "../lib/outbox";
+  import { archive, editList, pin, remove } from "../lib/outbox";
   import type { FileInfo, Message } from "../lib/types";
   import { ui } from "../lib/ui.svelte";
   import Popup, { type Item } from "./Popup.svelte";
@@ -69,9 +69,10 @@
       editList(m.id, m.body, formatSnippet(toSnippet(m.body)));
       ui.openSnippet({ id: m.id, write: true });
     }]);
-    list.push(["tack", m.pinned_at ? "Unpin" : "Pin", () => pin(m.id, !m.pinned_at)]);
+    if (!m.archived_at) list.push(["tack", m.pinned_at ? "Unpin" : "Pin", () => pin(m.id, !m.pinned_at)]);
     list.push(["bell", m.remind_at && m.remind_at > Date.now() ? "Change reminder" : "Remind me", () => (ui.reminding = m)]);
     list.push(["select", "Select", () => ui.toggle(m.id)]);
+    list.push(m.archived_at ? ["unarchive", "Unarchive", () => archive([m.id], false)] : ["archive", "Archive", () => archive([m.id], true)]);
     list.push(["trash", "Delete", async () => (await ui.ask(`Delete this message${store.local ? "" : " on all your devices"}?`, "Delete")) && remove(m.id), true]);
     return list;
   });

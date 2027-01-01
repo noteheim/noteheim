@@ -53,6 +53,7 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
@@ -86,7 +87,9 @@ import java.util.Date
 import kotlin.math.max
 
 /** What is looked for in the chat, and which match is shown there. */
-class Search(private val ui: Ui, private val scope: CoroutineScope, private val list: LazyListState) {
+class Search(private val ui: Ui, private val scope: CoroutineScope) {
+    /** The one that is on the screen, of the chat or of the archive. */
+    lateinit var list: LazyListState
     var on by mutableStateOf(false)
     val query = TextFieldState()
 
@@ -105,24 +108,31 @@ class Search(private val ui: Ui, private val scope: CoroutineScope, private val 
     var any by mutableStateOf(false)
         private set
 
-    /** The loaded notes, and what the chat shows of them: with unsent changes, newest first. */
-    var stored by mutableStateOf(emptyList<Message>(), referentialEqualityPolicy())
+    /** The archive is open, and not the chat. */
+    var archived by mutableStateOf(false)
+
+    /** Something is in the archive. */
+    private var stashed by mutableStateOf(false)
+
+    /** There is a button that opens the archive, until something is searched. */
+    val shelf get() = stashed && !archived && results == null
+
+    /** The loaded notes with unsent changes, and which of them are on the screen, newest first. */
+    var all by mutableStateOf(emptyList<Message>(), referentialEqualityPolicy())
     var chat by mutableStateOf(emptyList<Message>(), referentialEqualityPolicy())
 
-    /** See [Repo.gone]. */
+    /** See [Repo.gone]. Also those whose deletion is not sent yet. */
     var gone by mutableStateOf(emptySet<String>())
 
     /** The matches as they are on this phone now: with unsent edits, and without the deleted ones. */
     val found by derivedStateOf {
         val results = results ?: return@derivedStateOf emptyList()
-        val here = chat.associateBy { it.id }
-        val from = stored.firstOrNull()?.created_at ?: Long.MAX_VALUE
-        val to = stored.lastOrNull()?.created_at ?: Long.MAX_VALUE
-        results.mapNotNull { m -> here[m.id] ?: m.takeIf { (it.created_at < from || it.created_at > to) && it.id !in gone } }
+        val here = all.associateBy { it.id }
+        results.mapNotNull { m -> here[m.id] ?: m.takeIf { it.id !in gone } }
     }
     val index get() = minOf(at, found.lastIndex)
     val current get() = found.getOrNull(index)
-    val covers get() = on && listing && (results != null || any && query.text.isBlank())
+    val covers get() = on && listing && (results != null || (any || shelf) && query.text.isBlank())
     private var jumping: Job? = null
 
     fun open() {
@@ -157,6 +167,7 @@ class Search(private val ui: Ui, private val scope: CoroutineScope, private val 
         combine(snapshotFlow { query.text.trim().toString() to only }, Repo.complete) { what, _ -> what }.collect { what ->
             // collect waits for each search to finish, so results can't arrive out of order.
             val (q, some) = what
+            stashed = Repo.anyArchived()
             if (q.isEmpty() && !some) {
                 results = null
                 return@collect
@@ -169,15 +180,15 @@ class Search(private val ui: Ui, private val scope: CoroutineScope, private val 
             shown = what
             if (same >= 0) at = same else {
                 listing = true
-                go(0, newest)
+                go(0, newest, turn = false)
             }
         }
     }
 
-    /** Shows a match in the chat. Higher numbers are older. */
-    fun go(to: Int, matches: List<Message> = found) {
+    /** Shows a match in the chat or in the archive. Higher numbers are older. Only typing doesn't [turn] from one to the other. */
+    fun go(to: Int, matches: List<Message> = found, turn: Boolean = true) {
         at = to.coerceIn(0, maxOf(0, matches.lastIndex))
-        matches.getOrNull(at)?.let(::jump)
+        matches.getOrNull(at)?.let { jump(it, turn) }
     }
 
     fun pick(i: Int) {
@@ -187,13 +198,20 @@ class Search(private val ui: Ui, private val scope: CoroutineScope, private val 
     }
 
     /** Loads the notes around one, and puts it where the list of matches doesn't cover it. */
-    fun jump(m: Message) {
+    fun jump(m: Message, turn: Boolean = true) {
         jumping?.cancel()
-        jumping = scope.launch { reveal(m) }
+        jumping = scope.launch {
+            val inside = Repo.find(m.id)?.archived_at != null
+            if (inside != (Repo.archive.value != null)) {
+                if (!turn) return@launch
+                if (inside) Repo.openArchive() else Repo.archive.value = null
+            }
+            reveal(m)
+        }
     }
 
     private suspend fun reveal(m: Message) {
-        Repo.jump(m.created_at)
+        if (Repo.archive.value == null) Repo.jump(m.created_at)
         withTimeoutOrNull(1000) { snapshotFlow { chat.any { it.id == m.id } }.first { it } } ?: return
         withFrameNanos { } // it's in the list now, and so is the padding for the list of matches
         list.scrollToItem(chat.indexOfFirst { it.id == m.id }, -list.layoutInfo.viewportSize.height / if (listing) 6 else 3)
@@ -213,8 +231,9 @@ class Search(private val ui: Ui, private val scope: CoroutineScope, private val 
             }
             jumping?.cancel()
             jumping = scope.launch {
-                Repo.jump(time)
-                val all = overlay(Repo.messages.value, Repo.outbox.value)
+                val archived = Repo.archive.value
+                if (archived == null) Repo.jump(time)
+                val all = overlay(archived ?: Repo.messages.value, Repo.outbox.value).filter { (it.archived_at != null) == (archived != null) }
                 (all.find { it.created_at >= time } ?: all.lastOrNull())?.let { reveal(it) }
             }
         }, now.get(Calendar.YEAR), now.get(Calendar.MONTH), now.get(Calendar.DAY_OF_MONTH)).apply { datePicker.maxDate = now.timeInMillis }.show()
@@ -243,7 +262,7 @@ fun RowScope.SearchBar(search: Search, complete: Boolean, focus: FocusManager) {
 
 /** The matches over the top of the chat, one line each. */
 @Composable
-fun Matches(search: Search, complete: Boolean, pick: (Int) -> Unit) {
+fun Matches(search: Search, complete: Boolean, archive: () -> Unit, pick: (Int) -> Unit) {
     val c = LocalPalette.current
     val rows = rememberLazyListState()
     val found = search.found
@@ -257,15 +276,10 @@ fun Matches(search: Search, complete: Boolean, pick: (Int) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxWidth(), Alignment.TopCenter) {
         val shape = RoundedCornerShape(bottomStart = 14.dp, bottomEnd = 14.dp)
         Column(Modifier.widthIn(max = 760.dp).fillMaxWidth().shadow(6.dp, shape).background(c.bar, shape).smooth()) {
-            if (search.any) {
-                val color = if (only) OnMarigold else c.ink
-                Row(
-                    Modifier.padding(horizontal = 12.dp, vertical = 8.dp).clip(CircleShape).background(if (only) Marigold else c.field).toggleable(only, role = Role.Button) { search.only = !only }
-                        .heightIn(min = 40.dp).padding(start = 12.dp, end = 16.dp),
-                    Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
-                ) {
-                    Icon(Icons.snippet.value, null, Modifier.size(18.dp), color)
-                    Text("Snippets", color = color, fontSize = 15.sp)
+            if (search.any || search.shelf) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), Arrangement.spacedBy(8.dp)) {
+                    if (search.any) Chip(Icons.snippet.value, "Snippets", if (only) OnMarigold else c.ink, Modifier.background(if (only) Marigold else c.field).toggleable(only, role = Role.Button) { search.only = !only })
+                    if (search.shelf) Chip(Icons.archive.value, "Archive", c.ink, Modifier.background(c.field).clickable(role = Role.Button, onClick = archive))
                 }
                 if (search.results != null) HorizontalDivider(color = c.staff)
             }
@@ -294,8 +308,17 @@ fun NoteRow(m: Message, text: AnnotatedString, chosen: Boolean, pick: () -> Unit
         Arrangement.spacedBy(14.dp), Alignment.CenterVertically,
     ) {
         Text(text, Modifier.weight(1f), c.ink, fontSize = 16.sp, maxLines = 1, overflow = TextOverflow.Ellipsis)
+        if (m.archived_at != null) Icon(Icons.archive.value, "In the archive", Modifier.size(16.dp), c.quiet)
         Text(remember(m.created_at, LocalToday.current) { (if (DateUtils.isToday(m.created_at)) DateFormat.getTimeFormat(context) else DateFormat.getDateFormat(context)).format(Date(m.created_at)) }, color = c.quiet, fontSize = 13.sp, maxLines = 1)
     }
+}
+
+@Composable
+private fun Chip(icon: ImageVector, text: String, color: Color, modifier: Modifier) = Row(
+    Modifier.clip(CircleShape).then(modifier).heightIn(min = 40.dp).padding(start = 12.dp, end = 16.dp), Arrangement.spacedBy(8.dp), Alignment.CenterVertically,
+) {
+    Icon(icon, null, Modifier.size(18.dp), color)
+    Text(text, color = color, fontSize = 15.sp)
 }
 
 /** One line that starts shortly before the match. With [titled] it's one of a snippet, whose title is always there. */

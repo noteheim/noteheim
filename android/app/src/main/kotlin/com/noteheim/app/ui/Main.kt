@@ -68,6 +68,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.compositionLocalOf
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -156,16 +157,23 @@ fun Main(ui: Ui) {
     val update by Updates.found.collectAsState()
     val updating by Updates.busy.collectAsState()
     // Newest first, because the list is laid out from the bottom.
-    val messages = remember(stored, outbox) { overlay(stored, outbox).asReversed() }
-    // Not saved: opening the app always starts at the newest message.
-    val list = remember { LazyListState() }
-    val search = remember { Search(ui, scope, list) }
-    search.stored = stored
+    val archive by Repo.archive.collectAsState()
+    val archived = archive != null
+    val all = remember(stored, outbox, archive) { overlay(archive ?: stored, outbox).asReversed() }
+    val messages = remember(all) { all.filter { (it.archived_at != null) == archived } }
+    // Not saved: opening the app always starts at the newest message. Back from the archive, the chat is where it was.
+    val chat = remember { LazyListState() }
+    val list = if (archived) remember { LazyListState() } else chat
+    val search = remember { Search(ui, scope) }
+    search.list = list
+    search.archived = archived
     search.chat = messages
+    search.all = if (archive == null) all else remember(stored, outbox, archive) { overlay((archive.orEmpty() + stored).distinctBy { it.id }, outbox) }
     val gone by Repo.gone.collectAsState()
-    search.gone = gone
+    search.gone = remember(gone, outbox) { gone + outbox.filter { it.kind == Kind.Delete }.map { it.id } }
     LaunchedEffect(gone) { ui.selected -= gone }
-    val atEnd by Repo.atEnd.collectAsState()
+    val loaded by Repo.atEnd.collectAsState()
+    val atEnd = archived || loaded
     val focus = LocalFocusManager.current
     var ask by remember { mutableStateOf<Question?>(null) }
 
@@ -195,6 +203,10 @@ fun Main(ui: Ui) {
         }
     }
 
+    fun show(archive: Boolean) {
+        if (archive) scope.launch { Repo.openArchive() } else Repo.archive.value = null
+    }
+
     suspend fun toNewest() {
         Repo.toNewest()
         list.scrollToItem(0)
@@ -203,10 +215,10 @@ fun Main(ui: Ui) {
     // Your own new message always scrolls into view. One from another device doesn't move what you are reading.
     val newest = messages.firstOrNull()?.id
     // Before the list is measured with it, so that the others move up to make room.
-    val followed = remember { booleanArrayOf(true) }
+    val followed = remember(archived) { booleanArrayOf(true) }
     /** A note has come that is further down than what is on the screen. */
-    var unseen by remember { mutableStateOf(false) }
-    val latest = remember { longArrayOf(Long.MAX_VALUE) }
+    var unseen by remember(archived) { mutableStateOf(false) }
+    val latest = remember(archived) { longArrayOf(Long.MAX_VALUE) }
     DisposableEffect(newest) {
         val at = messages.firstOrNull()?.created_at ?: 0
         if (followed[0] && atEnd && at > latest[0] && list.firstVisibleItemIndex > 1) unseen = true
@@ -217,11 +229,12 @@ fun Main(ui: Ui) {
     }
     SideEffect { followed[0] = atEnd }
     LaunchedEffect(list) { snapshotFlow { list.firstVisibleItemIndex == 0 }.collect { if (it) unseen = false } }
-    LaunchedEffect(list) {
-        snapshotFlow { list.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 25 } to list.layoutInfo.totalItemsCount }
+    // Starts over when the history is complete: nothing of the first page may be in the chat.
+    LaunchedEffect(list, complete) {
+        if (!archived) snapshotFlow { list.layoutInfo.run { (visibleItemsInfo.lastOrNull()?.index ?: 0) >= totalItemsCount - 25 } to list.layoutInfo.totalItemsCount }
             .distinctUntilChanged().filter { it.first }.collect { Repo.loadOlder() }
     }
-    LaunchedEffect(atEnd) {
+    LaunchedEffect(list, atEnd) {
         if (!atEnd) snapshotFlow { (list.firstVisibleItemIndex < 25) to list.layoutInfo.totalItemsCount }.distinctUntilChanged().filter { it.first }.collect { Repo.loadNewer() }
     }
     LaunchedEffect(search.on) { if (search.on) search.run() else search.forget() }
@@ -255,7 +268,7 @@ fun Main(ui: Ui) {
     LaunchedEffect(reminders) { if (reminders && !ui.reminded) request() } // set on another device
 
     val pins by Repo.pins.collectAsState()
-    val pinned = remember(pins, outbox, gone) { pinned(pins.values.filter { it.id !in gone }, outbox) }
+    val pinned = remember(pins, outbox, gone, archived) { if (archived) emptyList() else pinned(pins.values.filter { it.id !in gone }, outbox) }
     /** The list of pinned notes is open. */
     var pinning by remember { mutableStateOf(false) }
     if (pinned.size < 2 || search.on) pinning = false
@@ -265,6 +278,7 @@ fun Main(ui: Ui) {
         search.jump(m)
     }
 
+    BackHandler(archived) { show(false) }
     BackHandler(search.on) { search.close() }
     BackHandler(pinning) { pinning = false }
     val slop = with(LocalDensity.current) { 10.dp.toPx() }
@@ -285,7 +299,7 @@ fun Main(ui: Ui) {
     }
 
     Column(Modifier.fillMaxSize().background(c.bar).windowInsetsPadding(WindowInsets.safeDrawing).then(receive).then(if (ui.list == null && ui.poll == null && ui.snippet == null) Modifier else Modifier.clearAndSetSemantics { }), horizontalAlignment = Alignment.CenterHorizontally) {
-        AnimatedContent(if (ui.selected.isNotEmpty()) Header.Selected else if (search.on) Header.Search else Header.Plain, Modifier.widthIn(max = 760.dp), { swap() }, label = "header") { header ->
+        AnimatedContent(if (ui.selected.isNotEmpty()) Header.Selected else if (search.on) Header.Search else if (archived) Header.Archive else Header.Plain, Modifier.widthIn(max = 760.dp), { swap() }, label = "header") { header ->
             Row(Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(horizontal = 4.dp), verticalAlignment = Alignment.CenterVertically) {
                 when (header) {
                     Header.Selected -> {
@@ -299,9 +313,18 @@ fun Main(ui: Ui) {
                             copy(context, messages.asReversed().filter { it.id in ui.selected && it.body.isNotEmpty() }.joinToString("\n\n") { if (parsePlace(it.body) == null && parsePoll(it.body) == null) it.body else readable(it.body) })
                             ui.selected = emptySet()
                         }, enabled = some) { Icon(Icons.copy.value, "Copy text") }
+                        IconButton({
+                            Repo.archive(ui.selected, !archived)
+                            ui.selected = emptySet()
+                        }, enabled = some) { Icon((if (archived) Icons.unarchive else Icons.archive).value, if (archived) "Unarchive" else "Archive") }
                         IconButton({ delete(ui.selected) }, enabled = some) { Icon(Icons.trash.value, "Delete") }
                     }
                     Header.Search -> SearchBar(search, complete, focus)
+                    Header.Archive -> {
+                        IconButton({ show(false) }) { Icon(Icons.back.value, "Back to the chat") }
+                        Title("Archive", Modifier.padding(start = 6.dp).weight(1f))
+                        IconButton(search::open) { Icon(Icons.search.value, "Search") }
+                    }
                     Header.Plain -> {
                         Box(Modifier.padding(start = 10.dp)) { Logo(30.dp) }
                         Title("Noteheim", Modifier.padding(start = 10.dp))
@@ -320,12 +343,13 @@ fun Main(ui: Ui) {
             PinBar(pinned, pinning) { if (pinned.size > 1) pinning = !pinning else pinned.firstOrNull()?.let(::showPin) }
         }
         Box(Modifier.weight(1f).fillMaxWidth().nestedScroll(passing).background(c.canvas).staff(c.staff), Alignment.TopCenter) {
-            if (messages.isEmpty() && !complete && !Repo.local) Late(300) { Empty("Loading your notes…") }
+            if (messages.isEmpty() && archived) Empty("Nothing is archived. Choose \"Archive\" in the menu of a message, and it moves from the chat to here.")
+            else if (messages.isEmpty() && !complete && !Repo.local) Late(300) { Empty("Loading your notes…") }
             else if (messages.isEmpty()) Empty("Write something down, or share a file here." + if (Repo.local) "" else " It shows up on all your devices.")
             // With the list of matches open, there is room to bring even the oldest note out from under it.
-            Stream(ui, messages, list, if (search.covers) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, search.current?.id, search.query.text.toString(), ::open, { ask = it }) { ids -> delete(ids) }
+            key(archived) { Stream(ui, messages, list, if (search.covers) LocalConfiguration.current.screenHeightDp.dp * .45f else 8.dp, search.current?.id, search.query.text.toString(), ::open, { ask = it }) { ids -> delete(ids) } }
             FloatingDay(list, messages)
-            val away by remember { derivedStateOf { list.firstVisibleItemIndex > 3 } }
+            val away by remember(list) { derivedStateOf { list.firstVisibleItemIndex > 3 } }
             ToNewest(away || !atEnd || unseen, unseen, Modifier.align(Alignment.BottomEnd)) {
                 scope.launch {
                     if (!atEnd) return@launch toNewest()
@@ -336,7 +360,10 @@ fun Main(ui: Ui) {
             }
             Notice(Modifier.align(Alignment.BottomCenter))
             androidx.compose.animation.AnimatedVisibility(search.covers, enter = fadeIn(tween(120)), exit = fadeOut(tween(120))) {
-                Matches(search, complete) {
+                Matches(search, complete, {
+                    search.close()
+                    show(true)
+                }) {
                     focus.clearFocus()
                     search.pick(it)
                 }
@@ -344,11 +371,12 @@ fun Main(ui: Ui) {
             if (pinning) Box(Modifier.fillMaxSize().pointerInput(Unit) { detectTapGestures { pinning = false } })
             androidx.compose.animation.AnimatedVisibility(pinning, enter = fadeIn(tween(120)), exit = fadeOut(tween(120))) { PinList(pinned, ::showPin) }
         }
-        Composer(ui) { scope.launch { toNewest() } }
+        // In the archive it's only there for changes.
+        if (!archived || ui.editing != null) Composer(ui) { scope.launch { toNewest() } }
     }
 
     Over(ui.list) { editor ->
-        val note = messages.find { it.id == editor.id }
+        val note = all.find { it.id == editor.id }
         // A new one is there a moment after it was sent.
         var known by remember { mutableStateOf(false) }
         LaunchedEffect(note?.body) {
@@ -369,7 +397,7 @@ fun Main(ui: Ui) {
         }
     }
     Over(ui.snippet) { editor ->
-        val note = messages.find { it.id == editor.id }
+        val note = all.find { it.id == editor.id }
         var known by remember { mutableStateOf(false) }
         LaunchedEffect(note?.body) {
             if (note != null) {
@@ -408,7 +436,7 @@ fun Main(ui: Ui) {
     }
 }
 
-private enum class Header { Plain, Search, Selected }
+private enum class Header { Plain, Archive, Search, Selected }
 
 /** Something that covers the chat, null without it. It grows from a [size]. */
 @Composable
@@ -520,9 +548,11 @@ private fun Menu(ui: Ui, shown: Boolean, m: Message, file: FileInfo?, sent: Bool
             Repo.editList(m.id, m.body, body)
             ui.openSnippet(m.copy(body = body), write = true)
         })
-        Item(Icons.tack, if (m.pinned_at == null) "Pin" else "Unpin", choose { Repo.pin(m.id, m.pinned_at == null) })
+        if (m.archived_at == null) Item(Icons.tack, if (m.pinned_at == null) "Pin" else "Unpin", choose { Repo.pin(m.id, m.pinned_at == null) })
         Item(Icons.bell, if (planned(m) != null) "Change reminder" else "Remind me", choose { remind(context, m) { ui.reminded = true } })
         Item(Icons.select, "Select", choose { ui.toggle(m.id) })
+        if (m.archived_at == null) Item(Icons.archive, "Archive", choose { Repo.archive(listOf(m.id), true) })
+        else Item(Icons.unarchive, "Unarchive", choose { Repo.archive(listOf(m.id), false) })
         Item(Icons.trash, "Delete", choose { delete(listOf(m.id)) }, danger = true)
     }
 }

@@ -4,6 +4,13 @@ import type { Me, Message, Op } from "./types";
 
 const PAGE = 100;
 
+/** Both lists as one, oldest first, with the newer version of what is in both. */
+function newer(a: Message[], b: Message[]) {
+  const byId = new Map(a.map((m) => [m.id, m]));
+  for (const m of b) if (!((byId.get(m.id)?.seq ?? -1) > m.seq!)) byId.set(m.id, m);
+  return [...byId.values()].sort((a, b) => a.created_at - b.created_at);
+}
+
 /** What the screen shows. `messages` is a window over the local database that grows as you scroll up. */
 class Store {
   me = $state.raw<Me | null>(null);
@@ -42,8 +49,13 @@ class Store {
     return map;
   });
 
-  /** Server state with this device's unsent changes on top, so the UI never waits for the network. */
-  visible = $derived(this.overlay(this.messages));
+  /** Everything in the archive, while it's open. */
+  archive = $state.raw<Message[] | null>(null);
+
+  /** Server state with this device's unsent changes on top, so the UI never waits for the network. Also what was archived. */
+  notes = $derived(this.overlay(this.archive ? newer(this.archive, this.messages) : this.messages));
+  /** What the screen shows: the chat or the archive. */
+  visible = $derived(this.notes.filter((m) => !m.archived_at === !this.archive));
 
   overlay(messages: Message[]) {
     const known = new Set<string>();
@@ -57,7 +69,8 @@ class Store {
         const edit = ops.findLast((o) => o.kind === "edit" && !o.quiet);
         const remind = ops.findLast((o) => o.kind === "remind");
         const pin = ops.findLast((o) => o.kind === "pin");
-        list.push({ ...m, ...(body !== m.body && { body, preview: null }), ...(edit && { edited_at: edit.created_at }), ...(remind && { remind_at: remind.remind_at }), ...(pin && { pinned_at: pin.pinned_at }) });
+        const archive = ops.findLast((o) => o.kind === "archive");
+        list.push({ ...m, ...(body !== m.body && { body, preview: null }), ...(edit && { edited_at: edit.created_at }), ...(remind && { remind_at: remind.remind_at }), ...(pin && { pinned_at: pin.pinned_at }), ...(archive && { archived_at: archive.archived_at }) });
       }
     }
     for (const o of this.outbox) {
@@ -66,7 +79,8 @@ class Store {
       const body = ops.reduce(written, o.body);
       const remind_at = ops.findLast((x) => x.kind === "remind")?.remind_at;
       const pinned_at = ops.findLast((x) => x.kind === "pin")?.pinned_at;
-      list.push({ id: o.id, body, created_at: o.created_at, files: o.files, remind_at, pinned_at });
+      const archived_at = ops.findLast((x) => x.kind === "archive")?.archived_at;
+      list.push({ id: o.id, body, created_at: o.created_at, files: o.files, remind_at, pinned_at, archived_at });
     }
     // Everything else in the outbox is newer than what the server has.
     return this.outbox.some((o) => o.moved) ? list.sort((a, b) => a.created_at - b.created_at) : list;
@@ -82,8 +96,8 @@ class Store {
     }
     this.pins = pins;
   }
-  /** What is pinned, the last one first. */
-  pinned = $derived(this.overlay([...this.pins.values()].filter((m) => !m.deleted && !this.gone.has(m.id))).filter((m) => m.pinned_at).sort((a, b) => b.pinned_at! - a.pinned_at!));
+  /** What is pinned in the chat, the last one first. Nothing while the archive is open. */
+  pinned = $derived(this.archive ? [] : this.overlay([...this.pins.values()].filter((m) => !m.deleted && !this.gone.has(m.id))).filter((m) => m.pinned_at && !m.archived_at).sort((a, b) => b.pinned_at! - a.pinned_at!));
 
   /** The whole database, while somebody searches. Reading 100,000 notes takes seconds, too long for every letter. */
   private kept?: Promise<Message[] | undefined>;
@@ -161,6 +175,13 @@ class Store {
     if (older.length < PAGE) this.atStart = true;
   }
 
+  async openArchive() {
+    // One that was just archived isn't marked in the database yet.
+    const waiting = this.outbox.filter((o) => o.kind === "archive").map((o) => db.getMessage(o.id));
+    const notes = [...(await db.archived()), ...(await Promise.all(waiting)).filter((m) => !!m)];
+    this.archive = newer([], notes.filter((m) => !m.deleted));
+  }
+
   /** The browser refuses storage, so this is the only place where the notes are. */
   volatile = false;
   /** Back to the latest messages, after somebody has looked at very old ones. */
@@ -187,6 +208,10 @@ class Store {
       // Older than the window: it is in the database and shows up when scrolled to.
     }
     this.messages = [...byId.values()].sort((a, b) => a.created_at - b.created_at);
+    if (this.archive) {
+      const archive = new Set(this.archive.map((m) => m.id));
+      this.archive = newer(this.archive, incoming.filter((m) => m.archived_at || archive.has(m.id))).filter((m) => !m.deleted);
+    }
     this.snapshot();
   }
 
@@ -195,6 +220,7 @@ class Store {
     this.forgetAll();
     this.gone = new Set([...this.gone, id]);
     this.messages = this.messages.filter((m) => m.id !== id);
+    this.archive &&= this.archive.filter((m) => m.id !== id);
   }
 
   markRemoved(files: string[]) {
@@ -227,6 +253,7 @@ class Store {
   reset() {
     this.forgetAll();
     this.messages = [];
+    this.archive = null;
     this.complete = this.atStart = false;
     this.removed = this.gone = new Set();
     this.pins = new Map();

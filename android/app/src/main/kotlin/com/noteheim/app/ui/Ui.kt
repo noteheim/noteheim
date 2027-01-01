@@ -235,14 +235,17 @@ class Ui : ViewModel() {
 
     /** To the draft, also while a note is being changed. */
     fun append(s: String) {
-        if (editing == null) return text.setTextAndPlaceCursorAtEnd(join(text.text, s))
+        if (editing == null) {
+            Repo.archive.value = null
+            return text.setTextAndPlaceCursorAtEnd(join(text.text, s))
+        }
         aside = join(aside, s)
         Repo.notice.value = WAITS
     }
 
     fun add(context: Context, uris: List<Uri>) {
         if (uris.isEmpty()) return
-        if (editing != null) Repo.notice.value = WAITS
+        if (editing != null) Repo.notice.value = WAITS else Repo.archive.value = null // new notes are in the chat
         preparing++
         viewModelScope.launch {
             // One after another: decoding many photos at once can exhaust a phone's memory.

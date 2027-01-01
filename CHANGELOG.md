@@ -3,7 +3,11 @@
 ## [Unreleased]
 
 ### Added
+- Messages can be archived. "Archive" in the menu of a message, or for several selected ones, takes them out of the chat on all your devices without deleting them. The archive opens from search, with a button that is there once something is archived. Everything works there like in the chat, "Unarchive" brings a message back to its old place, search always finds archived messages too and marks them, reminders still ring, and a pinned message leaves the bar above the chat until it is back. Older versions of the apps don't know the archive and still show these messages in the chat, so update all your devices
 - Pin messages from their menu. The one you pinned last stays above the chat, and a click on it takes you to the message; when there are several, it opens a list of them. It makes room while you scroll up and comes back when you scroll down. Pins are encrypted and the same on all your devices
+
+### Fixed
+- In browsers and apps built on WebKitGTK, Settings and the dialogs for plans, polls and checklists could show only their header
 
 ## [0.6.0] - 2027-01-01
 
