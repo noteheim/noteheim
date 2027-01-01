@@ -144,6 +144,9 @@ fn web_view(key: &str) -> webkit::WebView {
     settings.set_enable_mediasource(true);
     settings.set_media_playback_requires_user_gesture(false);
     settings.set_enable_back_forward_navigation_gestures(false);
+    // Lists in GTK go straight to the new place with every step of the wheel. The animation of WebKit lags behind and still moves
+    // when the wheel has stopped.
+    settings.set_enable_smooth_scrolling(false);
     settings.set_enable_developer_extras(cfg!(debug_assertions));
     settings.set_enable_write_console_messages_to_stdout(cfg!(debug_assertions));
 

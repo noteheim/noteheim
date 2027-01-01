@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Fixed
+- In the Linux app, the mouse wheel scrolls as in other apps for Linux: straight to the new place, without lagging behind the wheel or moving on after it has stopped. Touchpads keep their glide
+
 ## [0.6.0] - 2027-01-01
 
 ### Added
