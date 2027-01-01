@@ -1,6 +1,10 @@
+import com.android.build.api.artifact.SingleArtifact
 import com.android.tools.profgen.ArtProfile
 import com.android.tools.profgen.ArtProfileSerializer
 import com.android.tools.profgen.MetadataVersion
+import java.security.MessageDigest
+import java.util.HexFormat
+import java.util.Properties
 
 plugins {
     id("com.android.application")
@@ -131,4 +135,51 @@ abstract class InstallProfile : DefaultTask() {
 if (!play) androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
     val task = tasks.register<InstallProfile>("installProfile") { compiled.from(tasks.named { it == "compileReleaseArtProfile" }) }
     variant.sources.assets!!.addGeneratedSourceDirectory(task, InstallProfile::assets)
+}
+
+/**
+ * Compose brings a native library that AndroidX ships already stripped, so Gradle has no symbols to add to the bundle
+ * and Google Play warns about missing native debug symbols. These companions were rebuilt from the matching AndroidX
+ * source and match the shipped libraries byte for byte; the checksums tie each one to the library it describes.
+ */
+if (play) androidComponents.onVariants(androidComponents.selector().withBuildType("release")) { variant ->
+    val libraryName = "libandroidx.graphics.path.so"
+    val symbolFile = "$libraryName.dbg"
+    val abis = setOf("arm64-v8a", "armeabi-v7a", "x86", "x86_64")
+    val companions = layout.projectDirectory.dir("src/play/graphics-path-symbols")
+    val hashes = companions.file("checksums.properties")
+    val mergedLibraries = variant.artifacts.get(SingleArtifact.MERGED_NATIVE_LIBS)
+    val output = layout.buildDirectory.dir("graphics-path-symbols")
+    val prepareSymbols = tasks.register("prepareGraphicsPathDebugSymbols") {
+        inputs.dir(mergedLibraries)
+        inputs.file(hashes)
+        for (abi in abis) inputs.file(companions.file("$abi/$symbolFile"))
+        outputs.dir(output)
+        doLast {
+            val expected = Properties().apply { hashes.asFile.inputStream().use { load(it) } }
+            val libraries = mergedLibraries.get().dir("lib").asFile
+            val packagedAbis = libraries.listFiles().orEmpty()
+                .filter { it.resolve(libraryName).isFile }
+                .map { it.name }.toSet()
+            check(packagedAbis == abis) {
+                "Update graphics-path debug symbols for the packaged ABIs: $packagedAbis"
+            }
+            fun verify(file: File, key: String) {
+                val digest = MessageDigest.getInstance("SHA-256").digest(file.readBytes())
+                check(HexFormat.of().formatHex(digest) == expected.getProperty(key)) {
+                    "Update graphics-path debug symbols: checksum mismatch for $file"
+                }
+            }
+            for (abi in abis) {
+                verify(libraries.resolve("$abi/$libraryName"), "$abi.library")
+                val source = companions.file("$abi/$symbolFile").asFile
+                verify(source, "$abi.symbols")
+                source.copyTo(output.get().file("$abi/$symbolFile").asFile, overwrite = true)
+            }
+        }
+    }
+    for (abi in abis) {
+        val symbols = prepareSymbols.map { output.get().file("$abi/$symbolFile") }
+        variant.bundleConfig.addMetadataFile("com.android.tools.build.debugsymbols/$abi", symbols)
+    }
 }
