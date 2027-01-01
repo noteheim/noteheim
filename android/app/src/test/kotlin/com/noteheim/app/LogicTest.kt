@@ -184,7 +184,7 @@ class LogicTest {
                 execute("INSERT INTO message VALUES ('a', 1, 1, 0, '${json.encodeToString(a)}', 50)")
                 execute("INSERT INTO outbox VALUES (1, '${json.encodeToString(unsent)}')")
                 execute("INSERT INTO meta VALUES ('cursor', 7)")
-                UPGRADE.forEach(::execute)
+                (UPGRADE + PINS).forEach(::execute)
                 assertEquals(a, json.decodeFromString<Message>(rows("SELECT json FROM message WHERE id = 'a' AND remind_at = 50 AND kind IS NULL").single().single()))
                 assertEquals(unsent, json.decodeFromString<Op>(rows("SELECT json FROM outbox").single().single()))
                 assertEquals(listOf(listOf("cursor", "7"), listOf("unindexed", "1")), rows("SELECT * FROM meta ORDER BY key"))
@@ -198,7 +198,7 @@ class LogicTest {
             }
             // A newer version replaces the old one, and an older one changes nothing.
             fun save(m: Message) = db.prepareStatement(SAVE).run {
-                listOf(m.id, m.created_at, m.seq, if (m.deleted) 1 else 0, json.encodeToString(m), m.remind_at, kind(m)).forEachIndexed { i, v -> setObject(i + 1, v) }
+                listOf(m.id, m.created_at, m.seq, if (m.deleted) 1 else 0, json.encodeToString(m), m.remind_at, kind(m), m.pinned_at).forEachIndexed { i, v -> setObject(i + 1, v) }
                 executeUpdate()
             }
             assertEquals(listOf(0, 1, 0, 1), listOf(a.copy(body = "same"), a.copy(seq = 3), a.copy(seq = 2), message("c", 1)).map(::save))
@@ -209,15 +209,26 @@ class LogicTest {
     /** The expected values come from the JavaScript library that the web app uses. */
     @Test
     fun notesMoveToAServerWithTheirTimes() {
-        val photo = message("photo", 2, at = 20).copy(files = listOf(FileInfo("f", "a.jpg", "image/jpeg", 1)), remind_at = 2000)
+        val photo = message("photo", 2, at = 20).copy(files = listOf(FileInfo("f", "a.jpg", "image/jpeg", 1)), remind_at = 2000, pinned_at = 30)
         val ops = movedOps(listOf(message("a", 5, at = 10).copy(remind_at = 900), photo, message("gone", 1, deleted = true)), now = 1000, n = 7)
-        assertEquals(listOf(7L, 8L, 9L), ops.map { it.n })
-        assertEquals(listOf("a" to Kind.Create, "photo" to Kind.Create, "photo" to Kind.Remind), ops.map { it.id to it.kind })
+        assertEquals(listOf(7L, 8L, 9L, 10L), ops.map { it.n })
+        assertEquals(listOf("a" to Kind.Create, "photo" to Kind.Create, "photo" to Kind.Remind, "photo" to Kind.Pin), ops.map { it.id to it.kind })
         assertEquals(listOf(10L, 20L), ops.filter { it.moved }.map { it.created_at })
-        assertEquals(listOf(Lane.Text, Lane.Upload, Lane.Upload), ops.map { it.lane })
+        assertEquals(listOf(Lane.Text, Lane.Upload, Lane.Upload, Lane.Upload), ops.map { it.lane })
         // They stand where they belong, also between newer notes that are on the server already.
         assertEquals(listOf("a", "server", "photo"), overlay(listOf(message("server", 1, at = 15)), ops).map { it.id })
         assertEquals(listOf(null, null, 2000L), overlay(listOf(message("server", 1, at = 15)), ops).map { it.remind_at })
+        assertEquals(listOf("photo"), pinned(emptyList(), ops).map { it.id })
+    }
+
+    @Test
+    fun pinsAreShownBeforeTheyAreSaved() {
+        val notes = listOf(message("a", 1).copy(pinned_at = 5, remind_at = 9), message("b", 2), message("c", 3).copy(pinned_at = 7), message("d", 4, deleted = true).copy(pinned_at = 8))
+        assertEquals(listOf("c", "a"), pinned(notes, emptyList()).map { it.id })
+        val ops = listOf(op(1, Kind.Pin, "b").copy(pinned_at = 10), op(2, Kind.Pin, "c"), op(3, Kind.Edit, "a", "new"))
+        assertEquals(listOf("b" to "b", "a" to "new"), pinned(notes, ops).map { it.id to it.body })
+        assertEquals(9L, pinned(notes, listOf(op(1, Kind.Pin, "a").copy(pinned_at = 11))).first().remind_at)
+        assertEquals(listOf("c"), pinned(notes, listOf(op(1, Kind.Delete, "a"))).map { it.id })
     }
 
     @Test

@@ -56,7 +56,8 @@ class Store {
         const body = ops.reduce(written, m.body);
         const edit = ops.findLast((o) => o.kind === "edit" && !o.quiet);
         const remind = ops.findLast((o) => o.kind === "remind");
-        list.push({ ...m, ...(body !== m.body && { body, preview: null }), ...(edit && { edited_at: edit.created_at }), ...(remind && { remind_at: remind.remind_at }) });
+        const pin = ops.findLast((o) => o.kind === "pin");
+        list.push({ ...m, ...(body !== m.body && { body, preview: null }), ...(edit && { edited_at: edit.created_at }), ...(remind && { remind_at: remind.remind_at }), ...(pin && { pinned_at: pin.pinned_at }) });
       }
     }
     for (const o of this.outbox) {
@@ -64,11 +65,25 @@ class Store {
       const ops = this.ops.get(o.id)!;
       const body = ops.reduce(written, o.body);
       const remind_at = ops.findLast((x) => x.kind === "remind")?.remind_at;
-      list.push({ id: o.id, body, created_at: o.created_at, files: o.files, remind_at });
+      const pinned_at = ops.findLast((x) => x.kind === "pin")?.pinned_at;
+      list.push({ id: o.id, body, created_at: o.created_at, files: o.files, remind_at, pinned_at });
     }
     // Everything else in the outbox is newer than what the server has.
     return this.outbox.some((o) => o.moved) ? list.sort((a, b) => a.created_at - b.created_at) : list;
   }
+
+  /** Notes that are or were pinned or soon will be, also those that aren't in the window. */
+  private pins = $state.raw<ReadonlyMap<string, Message>>(new Map());
+  track(messages: Message[]) {
+    const pins = new Map(this.pins);
+    for (const m of messages) {
+      const have = pins.get(m.id);
+      if (have ? have.seq! < m.seq! : m.pinned_at || this.ops.get(m.id)?.some((o) => o.kind === "pin")) pins.set(m.id, m);
+    }
+    this.pins = pins;
+  }
+  /** What is pinned, the last one first. */
+  pinned = $derived(this.overlay([...this.pins.values()].filter((m) => !m.deleted && !this.gone.has(m.id))).filter((m) => m.pinned_at).sort((a, b) => b.pinned_at! - a.pinned_at!));
 
   /** The whole database, while somebody searches. Reading 100,000 notes takes seconds, too long for every letter. */
   private kept?: Promise<Message[] | undefined>;
@@ -115,17 +130,22 @@ class Store {
   }
 
   async load() {
-    const [messages, ops, complete, removed] = await Promise.all([
+    const [messages, ops, complete, removed, pins] = await Promise.all([
       db.messagesBefore(Infinity, PAGE),
       db.allOps(),
       db.getMeta<boolean>("complete"),
       db.getMeta<string[]>("removed"),
+      db.withPin(),
     ]);
     this.removed = new Set([...(removed ?? []), ...this.removed]);
     // Anything typed while the database was opening is already in memory. Keep it.
     const stored = new Set(ops.map((o) => o.n));
     this.outbox = [...ops, ...this.outbox.filter((o) => !stored.has(o.n) && o.n > (ops.at(-1)?.n ?? 0) && this.fresh.has(o.n))];
     if (messages.length) this.messages = messages;
+    this.pins = new Map();
+    this.track(pins);
+    // Those whose pin is still in the outbox.
+    for (const o of this.outbox) if (o.kind === "pin") void db.getMessage(o.id).then((m) => m && this.track([m]));
     this.complete = complete ?? false;
     this.atStart = messages.length < PAGE;
   }
@@ -154,6 +174,7 @@ class Store {
   merge(incoming: Message[], keep = false) {
     if (!incoming.length) return;
     this.forgetAll();
+    this.track(incoming);
     const gone = incoming.filter((m) => m.deleted);
     if (gone.length) this.gone = new Set([...this.gone, ...gone.map((m) => m.id)]);
     const byId = new Map(this.messages.map((m) => [m.id, m]));
@@ -208,6 +229,7 @@ class Store {
     this.messages = [];
     this.complete = this.atStart = false;
     this.removed = this.gone = new Set();
+    this.pins = new Map();
     this.lists = [];
     localStorage.removeItem("snapshot");
   }

@@ -96,6 +96,9 @@ object Repo {
     /** Goes up with every new one. What the server doesn't repeat has to be loaded again then. */
     val connection = MutableStateFlow(0)
 
+    /** Notes that are or were pinned or soon will be, by id, also those that aren't in [messages]. */
+    val pins = MutableStateFlow<Map<String, Message>>(emptyMap())
+
     /** All of the history is on this phone. */
     val complete = MutableStateFlow(false)
 
@@ -126,7 +129,7 @@ object Repo {
     /** And up to the newest one. Not after a jump far back. */
     val atEnd = MutableStateFlow(true)
 
-    private class Loaded(val messages: List<Message>, val outbox: List<Op>, val cursor: Long, val complete: Boolean, val removed: Set<String>)
+    private class Loaded(val messages: List<Message>, val outbox: List<Op>, val cursor: Long, val complete: Boolean, val removed: Set<String>, val pins: List<Message>)
 
     private lateinit var loading: FutureTask<Loaded>
 
@@ -139,7 +142,8 @@ object Repo {
             Live.load(app)
             Maps.load(app)
             Speech.load(app)
-            Loaded(db.before(Long.MAX_VALUE, PAGE), db.outbox(), db.meta("cursor") ?: 0, db.meta("complete") == 1L, db.removed())
+            val outbox = db.outbox()
+            Loaded(db.before(Long.MAX_VALUE, PAGE), outbox, db.meta("cursor") ?: 0, db.meta("complete") == 1L, db.removed(), db.pinned(outbox))
         }
         Thread(loading, "load").apply { priority = Thread.MAX_PRIORITY }.start()
     }
@@ -151,6 +155,7 @@ object Repo {
         me.value = api.session.me ?: return
         messages.value = l.messages
         outbox.value = l.outbox
+        track(l.pins)
         cursor = l.cursor
         complete.value = l.complete
         removed.value = l.removed
@@ -467,9 +472,17 @@ object Repo {
     /** Goes up with every change of [messages], see [read]. */
     private var shown = 0
 
+    private fun track(incoming: List<Message>) {
+        val waiting = outbox.value.filter { it.kind == Kind.Pin }.mapTo(HashSet()) { it.id }
+        pins.update { have ->
+            have + incoming.filter { m -> have[m.id]?.let { it.seq < m.seq } ?: (m.pinned_at != null || m.id in waiting) }.associateBy { it.id }
+        }
+    }
+
     private fun show(incoming: List<Message>) {
         if (incoming.isEmpty()) return
         shown++
+        track(incoming)
         gone.update { it + incoming.filter { m -> m.deleted }.map { m -> m.id } }
         val have = messages.value
         messages.value = merge(
@@ -490,6 +503,7 @@ object Repo {
         shown++
         gone.value = emptySet()
         messages.value = emptyList()
+        pins.value = emptyMap()
         cursor = 0
         complete.value = false
         atStart = false
@@ -554,7 +568,7 @@ object Repo {
             return
         }
         // The server ignores it if the note has changed in the meantime. The result arrives through the socket.
-        val data = withContext(Dispatchers.Default) { notes.seal(m.id, Content(m.body, m.files, m.preview, m.remind_at)) }
+        val data = withContext(Dispatchers.Default) { notes.seal(m.id, Content(m.body, m.files, m.preview, m.remind_at, m.pinned_at)) }
         api.call<WireMessage>("PATCH", "/api/messages/${m.id}", obj("data" to data, "seq" to m.seq, "push_at" to pushAt(future(m.remind_at))))
     }
 
@@ -578,6 +592,7 @@ object Repo {
                     if (page.more) next = load(before) // while this one is being decrypted
                     val messages = withContext(Dispatchers.Default) { open(page.messages) }
                     withContext(disk) { db.save(messages, "oldest" to before, "complete" to if (page.more) 0 else 1) }
+                    track(messages)
                     atStart = false // more to scroll to
                     complete.value = !page.more
                     if (messages.any { it.remind_at != null }) ring()
@@ -734,10 +749,10 @@ object Repo {
     private val running = HashSet<Lane>()
     private val sending = HashMap<String, Job>()
 
-    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false, base: String? = null, shrink: Map<String, Shape> = emptyMap()) {
+    private fun enqueue(kind: Kind, id: String, body: String, files: List<FileInfo>, lane: Lane, remindAt: Long? = null, quiet: Boolean = false, base: String? = null, shrink: Map<String, Shape> = emptyMap(), pinnedAt: Long? = null) {
         val now = System.currentTimeMillis()
         last = maxOf(last + 1, now * 1000)
-        val op = Op(last, kind, id, body, files, remindAt, lane, now, quiet = quiet, base = base, shrink = shrink)
+        val op = Op(last, kind, id, body, files, remindAt, lane, now, quiet = quiet, base = base, shrink = shrink, pinned_at = pinnedAt)
         outbox.update { it + op }
         scope.launch(disk) { db.put(op) }
         pump(lane)
@@ -809,6 +824,11 @@ object Repo {
     fun remind(id: String, at: Long?) {
         enqueue(Kind.Remind, id, "", emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, at)
         ring()
+    }
+
+    fun pin(id: String, on: Boolean) {
+        enqueue(Kind.Pin, id, "", emptyList(), outbox.value.find { it.id == id }?.lane ?: Lane.Text, pinnedAt = if (on) System.currentTimeMillis() else null)
+        track(messages.value.filter { it.id == id })
     }
 
     /** As the server has it. */
@@ -907,6 +927,7 @@ object Repo {
         if (op.kind != Kind.Create && !((typed || op.base != null && parseSnippet(op.body) != null) && e.status != 404)) {
             dequeue(listOf(op))
             if (op.kind == Kind.Remind) say(context, "The reminder couldn't be saved")
+            if (op.kind == Kind.Pin) say(context, "The message couldn't be ${if (op.pinned_at == null) "un" else ""}pinned")
             if (op.base != null) notice.value = "The ${if (parseSnippet(op.body) == null) "checklist" else "snippet"} couldn't be saved. ${e.message}"
             return
         }
@@ -1038,6 +1059,7 @@ object Repo {
         }
         val body = written(old.body, op)
         val m = if (op.kind == Kind.Remind) old.copy(remind_at = op.remind_at, seq = old.seq + 1)
+        else if (op.kind == Kind.Pin) old.copy(pinned_at = op.pinned_at, seq = old.seq + 1)
         else old.copy(body = body, edited_at = if (op.quiet) old.edited_at else op.created_at, preview = if (body == old.body) old.preview else preview(body, old.files), seq = old.seq + 1)
         keep(listOf(m))
     }
@@ -1084,6 +1106,7 @@ object Repo {
     suspend fun change(op: Op): Message {
         val notes = api.session.notes
         val edited = op.kind == Kind.Edit
+        val reminded = op.kind == Kind.Remind
         // The public link to a live location ends with it.
         val ended = op.quiet && parsePlace(op.body)?.live != null
         var m = saved(op.id) ?: throw ApiException(404, "This note no longer exists.")
@@ -1091,11 +1114,14 @@ object Repo {
             val body = written(m.body, op)
             if (op.quiet && !ended && body == m.body) break // somebody has written something in the meantime
             if (!edited && m.body == UNREADABLE) throw ApiException(400, UNREADABLE) // would replace what is there
-            val content = if (edited) Content(body, m.files, preview(body, m.files), m.remind_at) else Content(m.body, m.files, m.preview, op.remind_at)
+            val content = Content(
+                body, m.files, if (edited) preview(body, m.files) else m.preview,
+                if (reminded) op.remind_at else m.remind_at, if (op.kind == Kind.Pin) op.pinned_at else m.pinned_at,
+            )
             // A new reminder is sent even if it's due already, because this phone may have been offline until now.
-            val pushAt = pushAt(if (edited) future(m.remind_at) else op.remind_at)
+            val pushAt = pushAt(if (reminded) op.remind_at else future(m.remind_at))
             // Phones that are closed set their own alarm, so they have to know about the change now.
-            val wake = !edited || future(m.remind_at) != null
+            val wake = reminded || edited && future(m.remind_at) != null
             val now = api.call<WireMessage>("PATCH", "/api/messages/${op.id}", obj(
                 "data" to withContext(Dispatchers.Default) { notes.seal(op.id, content) }, "seq" to m.seq, "edited" to (edited && !op.quiet),
                 "push_at" to pushAt, "wake" to wake, "copy" to Lists.copy(m, content.body), "unlink" to true.takeIf { ended },
