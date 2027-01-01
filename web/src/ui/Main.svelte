@@ -108,6 +108,7 @@
   function onscroll() {
     away = scroller.scrollTop < -300;
     if (!away && to === Infinity) unseen = false;
+    passPins();
     clearTimeout(resting);
     // What somebody has scrolled past stays in the memory only until they are back for a moment.
     if (!away && to === Infinity && drawn.length > 3 * PART) resting = window.setTimeout(() => !searching && scroller && to === Infinity && void forgetOlder(), 1000);
@@ -119,7 +120,10 @@
     const before = reading?.getBoundingClientRect().top;
     change();
     await tick();
-    if (reading?.isConnected) scroller.scrollTop += reading.getBoundingClientRect().top - before!;
+    if (!reading?.isConnected) return;
+    const moved = reading.getBoundingClientRect().top - before!;
+    scroller.scrollTop += moved;
+    scrolled += moved;
   }
 
   const heights = () => [...scroller.querySelectorAll<HTMLElement>("article, h2")].map((el) => [el, el.getBoundingClientRect()] as const);
@@ -218,6 +222,35 @@
       to = store.visible[last + PART]?.created_at ?? Infinity;
     });
     look();
+  }
+
+  /* ---------- Pins ---------- */
+
+  /** The list of pinned notes is open. */
+  let pinning = $state(false);
+  const several = $derived(store.pinned.length > 1);
+  $effect(() => {
+    if (!several || searching) pinning = false;
+  });
+  /** The bar is out of the way while somebody scrolls up, and comes back when they scroll down. */
+  let passing = $state(false);
+  let scrolled = 0;
+  function passPins() {
+    const { scrollTop: now, scrollHeight, clientHeight } = scroller;
+    if (now > -40) passing = false;
+    else if (Math.abs(now - scrolled) < 10) return;
+    // Safari bounces back at the oldest note. Nobody has scrolled down then.
+    else if (now < scrolled || scrollHeight - clientHeight + now > 1) passing = now < scrolled;
+    scrolled = now;
+  }
+  const newestPin = $derived(store.pinned[0]?.id);
+  $effect(() => {
+    void newestPin;
+    passing = false;
+  });
+  function showPin(m: Message) {
+    pinning = false;
+    ui.reveal = m.id;
   }
 
   /* ---------- Search ---------- */
@@ -344,6 +377,7 @@
     closeSearch();
     if (!(await reach(m.created_at))) return;
     document.getElementById(`m-${id}`)?.scrollIntoView({ block: "center" });
+    scrolled = scroller.scrollTop;
     flash(id);
   }
 
@@ -413,7 +447,8 @@
       e.preventDefault();
       openSearch();
     } else if (e.key === "Escape") {
-      if (ui.selected.size) ui.selected = new Set();
+      if (pinning) pinning = false;
+      else if (ui.selected.size) ui.selected = new Set();
       else if (searching) closeSearch();
     }
   }
@@ -431,7 +466,15 @@
   const gallery = $derived(ui.viewing ? store.visible.flatMap((m) => (m.id && !store.pending(m.id) ? m.files.filter(isVisual) : [])) : []);
 </script>
 
-<svelte:window {onkeydown} />
+<svelte:window {onkeydown} onpointerdown={(e) => pinning && !(e.target as Element).closest(".pins, .results") && (pinning = false)} />
+
+{#snippet row(m: Message, title: string, said: string, chosen: boolean, onclick: () => void)}
+  <li>
+    <button aria-current={chosen} title={text(m).slice(0, 600)} {onclick}>
+      <span>{#if title}<b>{title}</b>&ensp;{/if}{said}</span><time datetime={new Date(m.created_at).toISOString()}>{shortDate(m.created_at)}</time>
+    </button>
+  </li>
+{/snippet}
 
 {#if !gtk || searching || ui.selected.size}
 <header data-tauri-drag-region="deep" transition:grow>
@@ -480,7 +523,15 @@
 </header>
 {/if}
 
-<div class={["stage", { under }]}>
+<div class={["stage", { under, pinned: store.pinned.length }]}>
+  {#if store.pinned.length && !searching && (pinning || !passing)}
+    {const last = $derived(store.pinned[0])}
+    <div class="pins" transition:grow>
+      <button class="column" title={several ? "Pinned messages" : "Pinned message"} aria-expanded={several ? pinning : undefined} onclick={() => (several ? (pinning = !pinning) : showPin(last))}>
+        <Icon name="tack" size={18} /><span>{excerpt(text(last), "")}</span>{#if several}<small>{store.pinned.length}</small><Icon name={pinning ? "older" : "newer"} size={18} />{/if}
+      </button>
+    </div>
+  {/if}
   <div class="scroller" bind:this={scroller} {onscroll}>
     <div class="column list">
       <!-- With the list of matches open, there is room to bring even the oldest note out from under it. -->
@@ -504,11 +555,7 @@
       {#if found.length}
         <ul aria-label="Matches" bind:this={list}>
           {#each found.slice(0, Math.max(rows, index + 2)) as m, i (m.id)}
-            <li>
-              <button aria-current={i === index} title={text(m).slice(0, 600)} onclick={() => pick(i)}>
-                <span>{#if only}<b>{parseSnippet(m.body)?.title || "Snippet"}</b>&ensp;{/if}{excerpt(text(only ? { ...m, body: unmarked(parseSnippet(m.body)?.text ?? m.body) } : m), query)}</span><time datetime={new Date(m.created_at).toISOString()}>{shortDate(m.created_at)}</time>
-              </button>
-            </li>
+            {@render row(m, only ? parseSnippet(m.body)?.title || "Snippet" : "", excerpt(text(only ? { ...m, body: unmarked(parseSnippet(m.body)?.text ?? m.body) } : m), query), i === index, () => pick(i))}
           {/each}
         </ul>
       {/if}
@@ -518,6 +565,11 @@
       {:else if !found.length}
         <p>Nothing found</p>
       {/if}
+    </div>
+  {/if}
+  {#if pinning}
+    <div class="column results pinlist" out:fade>
+      <ul aria-label="Pinned messages">{#each store.pinned as m (m.id)}{@render row(m, "", excerpt(text(m), ""), false, () => showPin(m))}{/each}</ul>
     </div>
   {/if}
   <button class={["icon-button", "jump", { away: away || to !== Infinity, unseen }]} aria-label="Go to the newest message" onclick={() => toBottom(true)}><Icon name="down" /></button>
@@ -547,6 +599,12 @@
   h1 small { font-size: 14px; font-weight: 400; color: var(--quiet); animation: appear 0.2s 1s both; }
   .update { flex: none; min-height: 34px; margin-right: 6px; padding: 0 14px; font-size: 15px; }
   .tools { display: contents; }
+  /* Over the notes, so that they stay where they are when it goes away. */
+  .pins { position: absolute; z-index: 2; inset: 0 0 auto; background: var(--bar); border-bottom: 1px solid var(--line); }
+  .pins button { display: flex; align-items: center; gap: 10px; min-height: 40px; padding: 0 16px; text-align: left; color: var(--quiet); }
+  .pins button:focus-visible { outline-offset: -2px; }
+  .pins span { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: 15px; color: var(--ink); }
+  .pins small { font-size: 13px; font-variant-numeric: tabular-nums; }
   .stage { flex: 1; min-height: 0; position: relative; background: var(--canvas); overflow: hidden; }
   /* Five staff lines, the one decoration in the app. */
   .stage::before {
@@ -555,7 +613,10 @@
   }
   .scroller { position: absolute; inset: 0; overflow: hidden auto; display: flex; flex-direction: column-reverse; overscroll-behavior: contain; }
   .list { margin: 0 auto auto; padding: 8px 0; }
-  h2 { position: sticky; top: 6px; z-index: 1; margin: 10px 0 6px; font-size: 13px; font-weight: 550; text-align: center; pointer-events: none; }
+  h2 { position: sticky; top: 6px; transition: top 0.18s; z-index: 1; margin: 10px 0 6px; font-size: 13px; font-weight: 550; text-align: center; pointer-events: none; }
+  .pinned .scroller { scroll-padding-top: 41px; }
+  .pinned .list { padding-top: 49px; }
+  .stage:has(.pins) h2 { top: 47px; }
   h2 span { display: inline-block; padding: 3px 11px; border-radius: 12px; background: rgb(60 74 80 / 0.72); color: #fff; }
   .field { flex: 1; min-width: 0; }
   .icon-button:disabled { opacity: 0.35; cursor: default; background: none; }
@@ -566,6 +627,7 @@
   .calendar input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; cursor: pointer; }
   .calendar input::-webkit-calendar-picker-indicator { position: absolute; inset: 0; width: 100%; height: 100%; cursor: pointer; }
   .results { position: absolute; z-index: 2; inset: 0 0 auto; max-height: 45%; overflow: hidden auto; overscroll-behavior: contain; background: var(--bar); border-radius: 0 0 14px 14px; box-shadow: 0 6px 18px rgb(0 0 0 / 0.18); animation: appear 0.12s; }
+  .pinlist { top: 41px; }
   .results ul { margin: 0; padding: 0; list-style: none; }
   .results li + li { border-top: 1px solid var(--line); }
   .results button { display: flex; align-items: baseline; gap: 14px; width: 100%; min-height: 46px; padding: 11px 16px; text-align: left; }

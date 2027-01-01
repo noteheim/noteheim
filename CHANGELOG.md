@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- Pin messages from their menu. The one you pinned last stays above the chat, and a click on it takes you to the message; when there are several, it opens a list of them. It makes room while you scroll up and comes back when you scroll down. Pins are encrypted and the same on all your devices
+
 ## [0.6.0] - 2027-01-01
 
 ### Added

@@ -8,7 +8,7 @@ import android.database.sqlite.SQLiteStatement
 
 /** The tables, also for the tests. */
 val SCHEMA = listOf(
-    "CREATE TABLE message (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL, json TEXT NOT NULL, remind_at INTEGER, kind INTEGER) WITHOUT ROWID",
+    "CREATE TABLE message (id TEXT PRIMARY KEY, created_at INTEGER NOT NULL, seq INTEGER NOT NULL, deleted INTEGER NOT NULL, json TEXT NOT NULL, remind_at INTEGER, kind INTEGER, pinned_at INTEGER) WITHOUT ROWID",
     "CREATE INDEX message_order ON message(created_at) WHERE deleted = 0",
     "CREATE INDEX message_remind ON message(remind_at) WHERE remind_at IS NOT NULL",
     "CREATE INDEX message_kind ON message(kind, created_at) WHERE kind IS NOT NULL",
@@ -16,6 +16,7 @@ val SCHEMA = listOf(
     "CREATE TABLE meta (key TEXT PRIMARY KEY, value INTEGER NOT NULL) WITHOUT ROWID",
     // What the search goes through. In its own table, so that the other queries don't have to read it.
     "CREATE TABLE search (id TEXT PRIMARY KEY, words TEXT NOT NULL) WITHOUT ROWID",
+    "CREATE INDEX message_pin ON message(pinned_at) WHERE pinned_at IS NOT NULL",
 )
 
 /** From version 0.2 (2), and from what came shortly after it (3). [Db.index] does the rest, because the app would wait for it here with an empty screen. */
@@ -29,8 +30,11 @@ val UPGRADE = listOf(
 /** From version 0.3 (4), whose search didn't know emoji and languages without spaces. */
 val REINDEX = UPGRADE.takeLast(1)
 
+/** From version 0.5 (5) and everything before it. */
+val PINS = listOf("ALTER TABLE message ADD COLUMN pinned_at INTEGER", SCHEMA.last())
+
 /** Never replaces a newer version. */
-const val SAVE = "INSERT OR REPLACE INTO message SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7 WHERE NOT EXISTS (SELECT 1 FROM message WHERE id = ?1 AND seq >= ?3)"
+const val SAVE = "INSERT OR REPLACE INTO message SELECT ?1, ?2, ?3, ?4, ?5, ?6, ?7, ?8 WHERE NOT EXISTS (SELECT 1 FROM message WHERE id = ?1 AND seq >= ?3)"
 
 private const val SNIPPET = 1L
 private const val UNTITLED = 2L
@@ -42,13 +46,13 @@ fun kind(m: Message) = if (parseSnippet(m) != null) SNIPPET else if (m.preview?.
 const val FOUND = 500
 
 /** This device's copy of everything. Rows hold the message as JSON next to the columns that are searched by. */
-class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 5) {
+class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 6) {
     init {
         setWriteAheadLoggingEnabled(true)
     }
 
     override fun onCreate(db: SQLiteDatabase) = SCHEMA.forEach(db::execSQL)
-    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = (if (from < 4) UPGRADE else REINDEX).forEach(db::execSQL)
+    override fun onUpgrade(db: SQLiteDatabase, from: Int, to: Int) = ((if (from < 4) UPGRADE else if (from < 5) REINDEX else emptyList()) + PINS).forEach(db::execSQL)
 
     /** Fills what [UPGRADE] has added. */
     @Synchronized fun index() {
@@ -84,6 +88,7 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 5) {
             sql.bindString(5, json.encodeToString(m))
             m.remind_at?.let { sql.bindLong(6, it) }
             kind(m)?.let { sql.bindLong(7, it) }
+            m.pinned_at?.let { sql.bindLong(8, it) }
             sql.executeInsert()
             index.bindLong(3, m.seq)
             index.index(m)
@@ -106,6 +111,10 @@ class Db(context: Context) : SQLiteOpenHelper(context, "noteheim.db", null, 5) {
     fun get(id: String): Message? = messages("SELECT json FROM message WHERE id = ?", id).firstOrNull()
 
     fun reminders(since: Long): List<Message> = messages("SELECT json FROM message WHERE deleted = 0 AND remind_at > ?", since)
+
+    /** Also those whose pin is still in the [outbox]. */
+    fun pinned(outbox: List<Op>): List<Message> =
+        messages("SELECT json FROM message WHERE deleted = 0 AND pinned_at IS NOT NULL") + outbox.filter { it.kind == Kind.Pin }.mapNotNull { get(it.id) }
 
     /** Links that still have no title. */
     fun withoutPreview(): List<Message> {

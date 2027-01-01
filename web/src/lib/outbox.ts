@@ -127,6 +127,11 @@ export function remind(id: string, remind_at: number | null) {
   enqueue({ kind: "remind", id, body: "", files: [], remind_at, lane: store.pending(id)?.lane ?? "text" });
 }
 
+export function pin(id: string, on: boolean) {
+  enqueue({ kind: "pin", id, body: "", files: [], pinned_at: on ? Date.now() : null, lane: store.pending(id)?.lane ?? "text" });
+  store.track(store.messages.filter((m) => m.id === id));
+}
+
 export function remove(id: string) {
   const ops = store.outbox.filter((o) => o.id === id);
   for (const o of ops) aborts.get(o.n)?.abort();
@@ -225,6 +230,7 @@ function refuse(lost: [Op, ApiError][]) {
     }
     dequeue([op]);
     if (op.kind === "remind") ui.say("The reminder couldn't be saved");
+    if (op.kind === "pin") ui.say(`The message couldn't be ${op.pinned_at ? "" : "un"}pinned`);
     if (op.base !== undefined) ui.say(`The ${isSnippet(op.body) ? "snippet" : "checklist"} couldn't be saved. ${message}`);
   }
   if (!failed.size) return;
@@ -363,14 +369,19 @@ export async function change(op: Op) {
   if (!known) throw new ApiError(404, "This note no longer exists.");
   let m: Message = known;
   const edited = op.kind === "edit";
+  const reminded = op.kind === "remind";
   for (let saved = false; !saved && !m.deleted; ) {
     if (op.quiet && written(m.body, op) === m.body) break; // somebody has written something in the meantime
     if (!edited && m.body === UNREADABLE) throw new ApiError(400, UNREADABLE); // would replace what is there
     const { files } = m;
     const body = written(m.body, op);
-    const content: Pick<Message, "body" | "files" | "preview" | "remind_at"> = edited
-      ? { body, files, preview: preview(body, files), remind_at: m.remind_at }
-      : { body: m.body, files, preview: m.preview, remind_at: op.remind_at };
+    const content: Pick<Message, "body" | "files" | "preview" | "remind_at" | "pinned_at"> = {
+      body,
+      files,
+      preview: edited ? preview(body, files) : m.preview,
+      remind_at: reminded ? op.remind_at : m.remind_at,
+      pinned_at: op.kind === "pin" ? op.pinned_at : m.pinned_at,
+    };
     // What is behind its public link goes along, so the server has to be asked only once.
     const link = store.lists.find((l) => l.id === op.id && l.seq && l.seq === m!.seq);
     const { linked, ...now }: WireMessage & { linked?: typeof link } = await api("PATCH", `/api/messages/${op.id}`, {
@@ -378,9 +389,9 @@ export async function change(op: Op) {
       seq: m.seq,
       edited: edited && !op.quiet,
       // A new reminder is sent even if it's due already, because this device may have been offline until now.
-      push_at: await pushAt(edited ? future(m.remind_at) : op.remind_at),
+      push_at: await pushAt(reminded ? op.remind_at : future(m.remind_at)),
       // Closed phones have to know about the change now, because they set their own alarm.
-      wake: !edited || !!future(m.remind_at),
+      wake: reminded || (edited && !!future(m.remind_at)),
       copy: link && fitsLink(content.body) ? { data: lock(shareKey(key, op.id)).seal({ body: content.body, note: content.body }), version: link.version } : undefined,
       // The public link to a live location ends with it.
       unlink: (op.quiet && !!parsePlace(op.body)?.live) || undefined,
@@ -432,6 +443,7 @@ async function settle(op: Op): Promise<Message | undefined> {
   } else {
     m = { ...old!, seq: old!.seq! + 1 };
     if (op.kind === "remind") m.remind_at = op.remind_at;
+    else if (op.kind === "pin") m.pinned_at = op.pinned_at;
     else {
       const body = written(m.body, op);
       Object.assign(m, { body, ...(!op.quiet && { edited_at: op.created_at }), ...(body !== m.body && { preview: preview(body, m.files) }) });
@@ -472,9 +484,12 @@ export async function moveToOutbox() {
   const ops = (messages ?? []).flatMap((m): Op[] => {
     const lane = m.files.length ? "upload" : "text";
     const create: Op = { n: nextN(), kind: "create", id: m.id, body: m.body, files: m.files, lane, created_at: m.created_at, moved: true };
+    const change = { id: m.id, body: "", files: [], lane, created_at: Date.now() } satisfies Partial<Op>;
+    const ops = [create];
     // Other devices would ring again for the ones that are over.
-    if (!future(m.remind_at)) return [create];
-    return [create, { n: nextN(), kind: "remind", id: m.id, body: "", files: [], remind_at: m.remind_at, lane, created_at: Date.now() }];
+    if (future(m.remind_at)) ops.push({ ...change, n: nextN(), kind: "remind", remind_at: m.remind_at });
+    if (m.pinned_at) ops.push({ ...change, n: nextN(), kind: "pin", pinned_at: m.pinned_at });
+    return ops;
   });
   if (!messages || !(await db.toOutbox(ops))) {
     void start(store.me!);
