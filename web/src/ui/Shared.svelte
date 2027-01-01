@@ -241,7 +241,7 @@
         </div>
         <div class="start"><a class="button" href="/">Create free account</a><a href="{SITE}/download">Android, Windows, macOS and Linux apps</a></div>
       </div>
-      <img src="/devices.webp" srcset="/devices-1200.webp 1200w, /devices.webp 2400w" sizes="(max-width: 860px) 118vw, min(100vw, 1160px)" loading="lazy" width="2400" height="1200" alt="The same chat with notes, photos and files is open on a laptop and on an Android phone" />
+      <img src="/devices.webp" srcset="/devices-1200.webp 1200w, /devices.webp 2400w" sizes="(max-width: 860px) 118vw, min(100vw, 1160px)" loading="lazy" width="2400" height="1200" alt="The same chat with a file, a voice memo and a checklist is open on a laptop and on an Android phone" />
     </section>
     {#if sealed}
       <section class="ours">

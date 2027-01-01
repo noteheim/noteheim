@@ -1,4 +1,4 @@
-<p align="center"><a href="https://noteheim.com/download"><img src="assets/hero.webp" width="100%" alt="Noteheim, an end-to-end encrypted notes app. The same chat with notes, photos and files is open on a laptop and on an Android phone"></a></p>
+<p align="center"><a href="https://noteheim.com/download"><img src="assets/hero.webp" width="100%" alt="Noteheim, an end-to-end encrypted notes app. The same chat with a file, a voice memo and a checklist is open on a laptop and on an Android phone"></a></p>
 
 <h1 align="center">End-to-end encrypted notes, like a chat with yourself</h1>
 
