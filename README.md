@@ -2,7 +2,10 @@
 
 <h1 align="center">End-to-end encrypted notes, like a chat with yourself</h1>
 
-<p align="center"><a href="https://noteheim.com/download"><img src="assets/download.svg" alt="Download Noteheim for Android, iPhone, Windows, macOS and Linux"></a></p>
+<p align="center">
+  <a href="https://noteheim.com/download"><img src="assets/download.svg" alt="Download Noteheim for Android, iPhone, Windows, macOS and Linux" align="middle"></a>
+  <a href="https://play.google.com/store/apps/details?id=com.noteheim.app"><img src="https://play.google.com/intl/en_us/badges/static/images/badges/en_badge_web_generic.png" height="83" alt="Get it on Google Play" align="middle"></a>
+</p>
 
 <p align="center">
   <a href="https://github.com/noteheim/noteheim/releases/latest"><img src="https://img.shields.io/github/v/release/noteheim/noteheim?label=release&color=F6B21B&labelColor=1C2326" alt="Latest release"></a>&nbsp;

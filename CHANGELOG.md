@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- The Android app is now [on Google Play](https://play.google.com/store/apps/details?id=com.noteheim.app)
+
 ### Fixed
 - In the Linux app, the mouse wheel scrolls as in other apps for Linux: straight to the new place, without lagging behind the wheel or moving on after it has stopped. Touchpads keep their glide
 

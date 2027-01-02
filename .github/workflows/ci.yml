@@ -248,7 +248,7 @@ jobs:
           find files -type f -print0 | xargs -0 gh release create "$TAG" --verify-tag --title "$TAG" --notes-file notes.md
 
   # Everybody on Google Play gets the release after Google has reviewed it. The secret is the key of a service account that
-  # may release Noteheim in the Play Console. Google refuses this until the app has been published there once by hand.
+  # may release Noteheim to production in the Play Console.
   google-play:
     needs: release
     runs-on: ubuntu-24.04
